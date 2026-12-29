@@ -36,6 +36,8 @@ pub enum Key {
     Mouse,
     Sidebar,
     SidebarWidth,
+    SidebarSide,
+    Theme,
     Blink,
     SubmitPause,
     ReactionTimeout,
@@ -133,6 +135,16 @@ pub struct Spec {
 /// Níveis de log, do mais calado ao mais falante.
 pub const LOG_LEVELS: &[&str] = &["error", "warn", "info", "debug", "trace"];
 
+/// Os temas de cores da interface. O primeiro é o de fábrica.
+pub const THEMES: &[&str] = &["clt", "roxo", "verde", "azul", "dracula"];
+
+/// De que lado a barra lateral fica.
+pub const SIDES: &[&str] = &["esquerda", "direita"];
+
+/// Nome, no banco, do perfil aberto quando nenhum é escolhido. Não é uma
+/// [`Key`]: o valor é o número de um perfil, e não uma opção fixa.
+pub const DEFAULT_AGENT: &str = "agents.default";
+
 /// O valor que apaga uma configuração guardada: volta a valer o padrão.
 pub const DEFAULT_WORD: &str = "padrão";
 
@@ -177,6 +189,22 @@ const SPECS: &[Spec] = &[
         },
         default: Value::Int(0),
         summary: "Largura da barra lateral (0: automática; de 12 a metade da janela)",
+        applies: Applies::Now,
+    },
+    Spec {
+        key: Key::SidebarSide,
+        name: "interface.sidebar_side",
+        kind: Kind::Choice(SIDES),
+        default: Value::Choice("esquerda"),
+        summary: "Lado da janela em que a barra lateral fica",
+        applies: Applies::Now,
+    },
+    Spec {
+        key: Key::Theme,
+        name: "interface.theme",
+        kind: Kind::Choice(THEMES),
+        default: Value::Choice("clt"),
+        summary: "Tema de cores da interface",
         applies: Applies::Now,
     },
     Spec {
@@ -389,6 +417,8 @@ impl Value {
 /// O que a linha de comando define para esta execução.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Overrides {
+    /// `--theme`: o tema desta execução.
+    pub theme: Option<&'static str>,
     pub scrollback: Option<usize>,
     /// `Some(false)` com `--no-mouse`.
     pub mouse: Option<bool>,
@@ -404,6 +434,8 @@ pub struct Settings {
     /// O `config.toml` existe (mesmo que com erros).
     file_found: bool,
     problems: Vec<String>,
+    /// Número do perfil aberto quando nenhum é escolhido.
+    default_agent: Option<u32>,
 }
 
 impl Settings {
@@ -420,6 +452,10 @@ impl Settings {
             settings.problems = problems;
         }
         for (name, text) in stored {
+            if name == DEFAULT_AGENT {
+                settings.default_agent = text.trim().parse().ok();
+                continue;
+            }
             // Uma chave ou um valor que esta versão não entende pode ter
             // sido gravado por outra: fica no banco, sem uso.
             let Some(key) = Key::named(name) else {
@@ -447,6 +483,7 @@ impl Settings {
             .map(|lines| Value::Int(i64::try_from(lines).unwrap_or(i64::MAX).min(100_000)));
         flag(Key::Scrollback, lines);
         flag(Key::Mouse, flags.mouse.map(Value::Bool));
+        flag(Key::Theme, flags.theme.map(Value::Choice));
         flag(Key::LogLevel, flags.log_level.map(Value::Choice));
         settings
     }
@@ -553,6 +590,34 @@ impl Settings {
         u16::try_from(self.int(Key::SidebarWidth))
             .ok()
             .filter(|width| *width > 0)
+    }
+
+    /// A barra lateral fica à direita.
+    pub fn sidebar_right(&self) -> bool {
+        self.value(Key::SidebarSide).0 == Value::Choice("direita")
+    }
+
+    /// Nome do tema de cores em uso.
+    pub fn theme(&self) -> &'static str {
+        match self.value(Key::Theme).0 {
+            Value::Choice(name) => name,
+            _ => THEMES[0],
+        }
+    }
+
+    /// O tema já foi escolhido por alguém (no CLT, no arquivo ou na linha
+    /// de comando)? Sem isso, a primeira abertura oferece a escolha.
+    pub fn theme_chosen(&self) -> bool {
+        self.value(Key::Theme).1 != Source::Default
+    }
+
+    /// Número do perfil aberto quando nenhum é escolhido.
+    pub fn default_agent(&self) -> Option<u32> {
+        self.default_agent
+    }
+
+    pub fn set_default_agent(&mut self, profile: Option<u32>) {
+        self.default_agent = profile;
     }
 
     pub fn blink(&self) -> bool {
@@ -814,6 +879,7 @@ mod tests {
             scrollback: Some(70),
             mouse: Some(false),
             log_level: Some("trace"),
+            theme: None,
         };
         let settings = Settings::load(Some(file), &db, &flags);
         assert_eq!(

@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1028 596" width="1028" height="596" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14">
+<rect width="100%" height="100%" rx="8" fill="#0D1117"/>
+<rect x="10.0" y="10" width="999.9" height="18" fill="#1B1728"/>
+<text x="10.0" y="23" fill="#8FA4FF" font-weight="bold" textLength="33.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> CLT</text>
+<text x="43.6" y="23" fill="#8A80A8" textLength="966.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> • Command Line Team                                                                                 ~/projetos/app</text>
+<rect x="10.0" y="28" width="428.7" height="18" fill="#13101C"/>
+<text x="10.0" y="41" fill="#B8C2CC" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> SESSÕES</text>
+<text x="236.8" y="41" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="245.2" y="41" fill="#8A80A8" textLength="193.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> nenhum terminal aberto</text>
+<rect x="52.0" y="46" width="966.3" height="18" fill="#13101C"/>
+<text x="26.8" y="59" fill="#B98CFF" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">APP</text>
+<text x="236.8" y="59" fill="#3E3560" textLength="781.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</text>
+<rect x="10.0" y="64" width="227.1" height="18" fill="#2A2340"/>
+<rect x="236.8" y="64" width="8.7" height="18" fill="#13101C"/>
+<text x="10.0" y="77" fill="#8FA4FF" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">▌</text>
+<text x="18.4" y="77" fill="#8A80A8" textLength="42.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">○ 01 </text>
+<text x="60.4" y="77" fill="#C4BEDB" font-weight="bold" textLength="75.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Novo chat</text>
+<text x="236.8" y="77" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="95" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="113" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="131" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="149" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="167" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="185" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="203" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="312.4" y="208" width="403.5" height="18" fill="#1B1728"/>
+<text x="236.8" y="221" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="312.4" y="221" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">╭</text>
+<text x="320.8" y="221" fill="#8FA4FF" font-weight="bold" textLength="126.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Tema de cores </text>
+<text x="446.8" y="221" fill="#3E3560" textLength="268.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">───────────────────────────────╮</text>
+<rect x="312.4" y="226" width="159.9" height="18" fill="#1B1728"/>
+<rect x="648.4" y="226" width="67.5" height="18" fill="#1B1728"/>
+<text x="236.8" y="239" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="312.4" y="239" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="329.2" y="239" fill="#8A80A8" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> 1 </text>
+<text x="354.4" y="239" fill="#C4BEDB" font-weight="bold" textLength="117.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">CLT (padrão)  </text>
+<text x="472.0" y="239" fill="#B8C2CC" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="497.2" y="239" fill="#7D8590" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="522.4" y="239" fill="#3FB950" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="547.6" y="239" fill="#F59E0B" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="572.8" y="239" fill="#F85149" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="598.0" y="239" fill="#58A6FF" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="623.2" y="239" fill="#A371F7" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="707.2" y="239" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="312.4" y="244" width="17.1" height="18" fill="#1B1728"/>
+<rect x="329.2" y="244" width="143.1" height="18" fill="#2A2340"/>
+<rect x="472.0" y="244" width="176.7" height="18" fill="#13101C"/>
+<rect x="648.4" y="244" width="50.7" height="18" fill="#2A2340"/>
+<rect x="698.8" y="244" width="17.1" height="18" fill="#1B1728"/>
+<text x="236.8" y="257" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="312.4" y="257" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="329.2" y="257" fill="#8A80A8" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> 2 </text>
+<text x="354.4" y="257" fill="#C4BEDB" font-weight="bold" textLength="117.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Roxo          </text>
+<text x="472.0" y="257" fill="#C4BEDB" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="497.2" y="257" fill="#8A80A8" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="522.4" y="257" fill="#4FC38A" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="547.6" y="257" fill="#F0A64A" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="572.8" y="257" fill="#F2607A" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="598.0" y="257" fill="#8FA4FF" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="623.2" y="257" fill="#B98CFF" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="707.2" y="257" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="312.4" y="262" width="159.9" height="18" fill="#1B1728"/>
+<rect x="472.0" y="262" width="176.7" height="18" fill="#0C1410"/>
+<rect x="648.4" y="262" width="67.5" height="18" fill="#1B1728"/>
+<rect x="715.6" y="262" width="67.5" height="18" fill="#13101C"/>
+<text x="236.8" y="275" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="312.4" y="275" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="329.2" y="275" fill="#8A80A8" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> 3 </text>
+<text x="354.4" y="275" fill="#C4BEDB" font-weight="bold" textLength="117.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Verde         </text>
+<text x="472.0" y="275" fill="#B7C9BD" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="497.2" y="275" fill="#76907F" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="522.4" y="275" fill="#4ADE80" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="547.6" y="275" fill="#E9B44C" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="572.8" y="275" fill="#F26D5B" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="598.0" y="275" fill="#5FC9B4" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="623.2" y="275" fill="#B5D96A" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="707.2" y="275" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="715.6" y="275" fill="#8A80A8" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">onários.</text>
+<rect x="312.4" y="280" width="159.9" height="18" fill="#1B1728"/>
+<rect x="472.0" y="280" width="176.7" height="18" fill="#0B1220"/>
+<rect x="648.4" y="280" width="67.5" height="18" fill="#1B1728"/>
+<text x="236.8" y="293" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="312.4" y="293" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="329.2" y="293" fill="#8A80A8" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> 4 </text>
+<text x="354.4" y="293" fill="#C4BEDB" font-weight="bold" textLength="117.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Azul          </text>
+<text x="472.0" y="293" fill="#B6C4DA" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="497.2" y="293" fill="#7386A6" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="522.4" y="293" fill="#45C4A0" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="547.6" y="293" fill="#F2A65A" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="572.8" y="293" fill="#F2616D" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="598.0" y="293" fill="#5AB0FF" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="623.2" y="293" fill="#8C9EFF" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="707.2" y="293" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="312.4" y="298" width="159.9" height="18" fill="#1B1728"/>
+<rect x="472.0" y="298" width="176.7" height="18" fill="#282A36"/>
+<rect x="648.4" y="298" width="67.5" height="18" fill="#1B1728"/>
+<rect x="715.6" y="298" width="243.9" height="18" fill="#13101C"/>
+<text x="236.8" y="311" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="304.0" y="311" fill="#8A80A8" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">╭</text>
+<text x="312.4" y="311" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="329.2" y="311" fill="#8A80A8" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> 5 </text>
+<text x="354.4" y="311" fill="#C4BEDB" font-weight="bold" textLength="117.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Drácula       </text>
+<text x="472.0" y="311" fill="#D8D8D0" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="497.2" y="311" fill="#8088B0" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="522.4" y="311" fill="#50FA7B" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="547.6" y="311" fill="#FFB86C" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="572.8" y="311" fill="#FF5555" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="598.0" y="311" fill="#8BE9FD" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="623.2" y="311" fill="#BD93F9" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">██ </text>
+<text x="707.2" y="311" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="715.6" y="311" fill="#8A80A8" textLength="243.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">────────────────────────────╮</text>
+<rect x="312.4" y="316" width="403.5" height="18" fill="#1B1728"/>
+<rect x="715.6" y="316" width="243.9" height="18" fill="#13101C"/>
+<text x="236.8" y="329" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="304.0" y="329" fill="#8A80A8" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="312.4" y="329" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="707.2" y="329" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="715.6" y="329" fill="#8A80A8" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ixo</text>
+<text x="950.8" y="329" fill="#8A80A8" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="312.4" y="334" width="403.5" height="18" fill="#1B1728"/>
+<rect x="715.6" y="334" width="243.9" height="18" fill="#13101C"/>
+<text x="236.8" y="347" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="304.0" y="347" fill="#8A80A8" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">╰</text>
+<text x="312.4" y="347" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="329.2" y="347" fill="#8A80A8" textLength="319.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Enter usa o tema · /theme muda depois</text>
+<text x="707.2" y="347" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="715.6" y="347" fill="#8A80A8" textLength="243.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">────────────────────────────╯</text>
+<rect x="312.4" y="352" width="403.5" height="18" fill="#1B1728"/>
+<rect x="715.6" y="352" width="243.9" height="18" fill="#13101C"/>
+<text x="236.8" y="365" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="312.4" y="365" fill="#3E3560" textLength="403.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">╰──────────────────────────────────────────────╯</text>
+<text x="715.6" y="365" fill="#C4BEDB" textLength="58.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">      i</text>
+<text x="774.4" y="365" fill="#8A80A8" textLength="92.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> escrever  </text>
+<text x="866.8" y="365" fill="#C4BEDB" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">n</text>
+<text x="875.2" y="365" fill="#8A80A8" textLength="84.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> escolher </text>
+<text x="236.8" y="383" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="401" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="379.6" y="401" fill="#4FC38A" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">n</text>
+<text x="388.0" y="401" fill="#8A80A8" textLength="235.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> abrir um agente ou shell   </text>
+<text x="623.2" y="401" fill="#4FC38A" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">c</text>
+<text x="631.6" y="401" fill="#8A80A8" textLength="109.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> novo chat   </text>
+<text x="740.8" y="401" fill="#4FC38A" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">?</text>
+<text x="749.2" y="401" fill="#8A80A8" textLength="75.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> ajuda   </text>
+<text x="824.8" y="401" fill="#4FC38A" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">q</text>
+<text x="833.2" y="401" fill="#8A80A8" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> sair   </text>
+<text x="236.8" y="419" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="437" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="455" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="473" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="491" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="509" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="527" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="236.8" y="545" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="245.2" y="550" width="294.3" height="18" fill="#1B1728"/>
+<text x="236.8" y="563" fill="#3E3560" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="245.2" y="563" fill="#8A80A8" textLength="168.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Chat 01 · Novo chat</text>
+<text x="438.4" y="563" fill="#8A80A8" textLength="100.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Branch: main</text>
+<rect x="10.0" y="568" width="50.7" height="18" fill="#B98CFF"/>
+<rect x="60.4" y="568" width="353.1" height="18" fill="#1B1728"/>
+<text x="10.0" y="581" fill="#13101C" font-weight="bold" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> TEMA </text>
+<text x="68.8" y="581" fill="#C4BEDB" textLength="16.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">↑↓</text>
+<text x="85.6" y="581" fill="#8A80A8" textLength="109.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Experimentar</text>
+<text x="220.0" y="581" fill="#C4BEDB" textLength="42.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Enter</text>
+<text x="262.0" y="581" fill="#8A80A8" textLength="42.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Usar</text>
+<text x="329.2" y="581" fill="#C4BEDB" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Esc</text>
+<text x="354.4" y="581" fill="#8A80A8" textLength="58.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Manter</text>
+</svg>

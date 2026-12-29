@@ -149,6 +149,8 @@ impl App {
             // Lidos de `settings` por quem os usa (a tela, o histórico, a
             // abertura de um agente), ou só valem ao reabrir (o mouse, o log).
             Key::SidebarWidth
+            | Key::SidebarSide
+            | Key::Theme
             | Key::Blink
             | Key::PromptHistory
             | Key::MemoryNotice

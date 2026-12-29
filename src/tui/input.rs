@@ -182,6 +182,14 @@ fn overlay_key(key: KeyEvent, overlay: &Overlay, confirm_ready: bool) -> Option<
     match overlay {
         Overlay::None => None,
         Overlay::Help => Some(Action::OverlayCancel),
+        Overlay::Themes { .. } => Some(match key.code {
+            KeyCode::Up | KeyCode::Char('k') => Action::OverlayUp,
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => Action::OverlayDown,
+            KeyCode::Enter => Action::OverlayAccept,
+            KeyCode::Char('q') => Action::OverlayCancel,
+            KeyCode::Char(c @ '1'..='9') => Action::OverlayPick(c as usize - '1' as usize),
+            _ => return None,
+        }),
         Overlay::Launcher { .. } => Some(match key.code {
             KeyCode::Up | KeyCode::Char('k') => Action::OverlayUp,
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => Action::OverlayDown,

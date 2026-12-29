@@ -80,6 +80,7 @@ e no modo bruto do simulador.
 | `app/persist.rs` | Persistência dentro do `App`: o que volta ao abrir (abas guardadas, rascunhos), quando cada coisa é gravada, a retomada de uma conversa no lugar da aba, o histórico de prompts | `storage`, `agents`, `local_use` |
 | `app/memory.rs` | A memória dentro do `App`: o aviso de cada abertura e o motivo quando ele não vai, as janelas `/memory` e `/context`, a busca, a referência e o pedido de consolidação postos na área de entrada | `memory`, `agents`, `config/settings.rs` |
 | `app/team.rs` | A equipe dentro do `App`: os comandos `/team`, a conferência do plano contra os perfis, a execução dos passos do agendador (abrir um agente ao fundo, entregar o pedido, encerrar), a janela de acompanhamento e o relatório | `team`, `agents`, `config/settings.rs` |
+| `app/home.rs` | A tela inicial de um chat sem abas (o agente padrão, a troca com Tab, o prompt que espera o agente abrir) e a escolha do tema, com a prévia | `agents`, `config/settings.rs` |
 | `app/settings.rs` | Configurações dentro do `App`: a janela `/settings`, mudar e desfazer, aplicar o que vale na hora | `config/settings.rs`, `storage` |
 | `app/usage.rs` | Modelo e consumo dentro do `App`: quando ler o título e o arquivo de sessão de cada aba, as perguntas aos CLIs em segundo plano, a janela `/usage` | `agents`, `local_use`, `terminal` |
 | `app/states.rs` | Estados dentro do `App`: de que fatos sai o estado de cada aba, o que vira aviso, quando um resultado conta como visto, a recusa de prompts a quem espera o usuário, a tecla `a` | `agents/state.rs`, `terminal` |
@@ -676,7 +677,8 @@ redimensionada, barra lateral mostrada ou oculta).
 
 | Módulo | Desenha |
 |---|---|
-| `tui/sidebar.rs` | sessões e chats: seleção, indicador de estado, número, ícones dos agentes, nome, `+N`, atividade |
+| `tui/sidebar.rs` | sessões (em maiúsculas) e chats: seleção, indicador de estado, número, nome, `+N`, atividade; à esquerda ou à direita |
+| `tui/home.rs` | tela inicial de um chat sem abas: a marca e, abaixo da caixa do prompt, o agente que ele abre |
 | `tui/tabs.rs` | abas do chat selecionado, cada uma com o indicador de estado, e a régua |
 | `tui/indicator.rs` | a marca e a cor de cada estado; o relógio do pisca-pisca |
 | `tui/terminal.rs` | a tela do programa (cópia do `Snapshot`), o resumo de uma sessão e o estado vazio |

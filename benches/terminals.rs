@@ -40,7 +40,7 @@ const CLT: &str = env!("CARGO_BIN_EXE_clt");
 /// Fase 6 a janela tinha 41 linhas; a moldura da área de entrada, da Fase 7,
 /// ocupa mais duas.
 const COLS: u16 = 148;
-const ROWS: u16 = 43;
+const ROWS: u16 = 44;
 const CHILD_ENV: &str = "CLT_BENCH_CHILD";
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// Pausa entre interações medidas, para não medir o limitador de quadros.

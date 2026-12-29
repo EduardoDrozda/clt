@@ -191,11 +191,17 @@ fn empty_state_shows_identity_and_shortcuts() {
         "Contrate agentes, não funcionários.",
         "nenhum terminal aberto",
         "NAVEGAÇÃO",
-        "n  abrir um agente ou shell",
-        "c  novo chat",
+        // A marca, em letras de bloco, acima da caixa do prompt.
+        "█▀▀ █   ▀█▀",
+        "n abrir um agente ou shell",
+        "c novo chat",
+        // Abaixo da caixa, o agente que o prompt abre (o primeiro perfil:
+        // nenhum CLI está instalado nos testes) e as teclas.
+        "⌘ Codex · indisponível: o CLI não está instalado",
+        "i escrever  n escolher",
         "SESSÕES",
         "○ 01 Novo chat",
-        "> Abra um agente ou shell (n) para enviar prompts",
+        "> Tecle i e escreva: o prompt abre o agente abaixo",
         "Chat 01 · Novo chat",
     ] {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
@@ -429,16 +435,16 @@ fn panel_shows_the_program_screen_and_context() {
     let (buffer, state) = render(&app, 100, 30);
     let screen = text(&buffer);
     assert!(screen.contains("✦ agente simulado pronto"), "{screen}");
-    assert!(screen.contains("Processo: em execução │ PID: "), "{screen}");
+    assert!(screen.contains("Processo: em execução   PID: "), "{screen}");
     // Janela de 100×30: a barra lateral fica com 25 colunas e a moldura
     // com 8 linhas (a área de entrada é uma caixa de três).
-    assert!(screen.contains("75×22"), "{screen}");
+    assert!(screen.contains("75×21"), "{screen}");
     assert!(screen.contains("TERMINAL"), "{screen}");
     // Abas de comando/shell não têm métricas de agente, nem como N/D.
     assert!(!screen.contains("Modelo:"), "{screen}");
     assert_eq!(state.snapshot.cols, 75);
-    assert_eq!(state.snapshot.rows, 22);
-    assert_eq!(state.regions.panel, Rect::new(25, 3, 75, 22));
+    assert_eq!(state.snapshot.rows, 21);
+    assert_eq!(state.regions.panel, Rect::new(25, 3, 75, 21));
     // O programa é pintado dentro do painel, à direita da barra lateral.
     let panel = region_text(&buffer, state.regions.panel);
     assert!(
@@ -524,7 +530,7 @@ fn sidebar_lists_chats_with_status_and_terminal_count() {
     let (buffer, state) = render(&app, 100, 30);
     let sidebar = region_text(&buffer, state.regions.sidebar);
     assert!(sidebar[0].starts_with(" SESSÕES"), "{sidebar:?}");
-    assert!(sidebar[1].trim().starts_with("view-"), "{sidebar:?}");
+    assert!(sidebar[1].trim().starts_with("VIEW-"), "{sidebar:?}");
     // Chat 1: dois terminais comuns em execução. Chat 2: vazio e selecionado.
     // Chat 3: um terminal que saiu com erro.
     assert!(sidebar[2].starts_with(" ● 01 Novo chat"), "{sidebar:?}");
@@ -540,6 +546,8 @@ fn sidebar_lists_chats_with_status_and_terminal_count() {
     assert_eq!(cell(2, 1).fg, theme.color(theme::BLUE));
     assert_eq!(cell(3, 1).fg, theme.color(theme::TEXT_DIM));
     assert_eq!(cell(4, 1).fg, theme.color(theme::RED));
+    // O nome da sessão: em maiúsculas e em roxo.
+    assert_eq!(cell(1, 2).fg, theme.color(theme::PURPLE));
     // Só o chat selecionado tem o fundo de seleção, em toda a largura.
     for col in 0..region.width {
         assert_eq!(cell(3, col).bg, theme.color(theme::SELECTED));
@@ -594,7 +602,7 @@ fn sidebar_is_hidden_in_narrow_windows_and_on_request() {
 
     // A pedido do usuário, em qualquer largura.
     let mut wide = app(100, 30);
-    assert_eq!(layout::panel_size(100, 30, true), TermSize::new(75, 22));
+    assert_eq!(layout::panel_size(100, 30, true), TermSize::new(75, 21));
     wide.apply(Action::ToggleSidebar);
     let (buffer, state) = render(&wide, 100, 30);
     assert_eq!(state.regions.sidebar.width, 0);
@@ -602,7 +610,7 @@ fn sidebar_is_hidden_in_narrow_windows_and_on_request() {
     assert!(!text(&buffer).contains("SESSÕES"));
     assert_eq!(
         layout::panel_size(100, 30, wide.sidebar_enabled()),
-        TermSize::new(100, 22)
+        TermSize::new(100, 21)
     );
 }
 
@@ -642,7 +650,7 @@ fn sidebar_scrolls_to_keep_the_selected_chat_visible() {
     assert!(sidebar[0].contains("2/31"), "{sidebar:?}");
     app.apply(Action::SelectRow(0));
     let sidebar = draw(&app, &mut state);
-    assert!(sidebar[1].starts_with("▌ view-"), "{sidebar:?}");
+    assert!(sidebar[1].starts_with("▌ VIEW-"), "{sidebar:?}");
     assert!(sidebar[2].starts_with(" ○ 01"), "{sidebar:?}");
     assert!(sidebar[0].contains("1/31"), "{sidebar:?}");
 }
@@ -673,8 +681,8 @@ fn input_area_shows_where_the_prompt_goes() {
         let (buffer, state) = render(app, 100, 30);
         region_text(&buffer, state.regions.input).remove(0)
     };
-    assert!(input(&app).starts_with("> Abra um agente ou shell (n)"));
-    assert!(border(&app).starts_with("╭ Prompt (nenhuma aba aberta) ─"));
+    assert!(input(&app).starts_with("> Tecle i e escreva: o prompt abre"));
+    assert!(border(&app).starts_with("╭ Prompt para ⌘ Codex ─"));
     open_agent(&mut app);
     assert!(
         border(&app).starts_with("╭ Prompt para > clt ─"),
@@ -757,7 +765,7 @@ fn input_area_grows_over_the_panel_without_resizing_the_program() {
     let (buffer, state) = render(&app, 100, 30);
     // Quatro linhas de texto, mais a borda da caixa.
     assert_eq!(state.regions.input.height, 6);
-    assert_eq!(state.regions.panel.height, 19);
+    assert_eq!(state.regions.panel.height, 18);
     assert_eq!(
         prompt_text(&buffer, state.regions.input),
         ["> um", "  dois", "  três", "  quatro"].map(|row| format!("{row:<71}"))
@@ -772,7 +780,7 @@ fn input_area_grows_over_the_panel_without_resizing_the_program() {
     app.apply(Action::FocusNavigation);
     let (buffer, state) = render(&app, 100, 30);
     assert_eq!(state.regions.input.height, 3);
-    assert_eq!(state.regions.panel.height, 22);
+    assert_eq!(state.regions.panel.height, 21);
     let row = prompt_text(&buffer, state.regions.input).remove(0);
     assert!(row.starts_with("> um"), "{row:?}");
     assert!(row.trim_end().ends_with("+3 linhas"), "{row:?}");
@@ -948,12 +956,12 @@ fn session_row_shows_a_summary_instead_of_a_terminal() {
     );
     // A linha da sessão está selecionada na barra lateral.
     let sidebar = region_text(&buffer, state.regions.sidebar);
-    assert!(sidebar[1].starts_with("▌ view-"), "{sidebar:?}");
+    assert!(sidebar[1].starts_with("▌ VIEW-"), "{sidebar:?}");
     assert!(state.cursor.is_none());
     // O rodapé só anuncia o que vale para uma sessão.
     let footer = region_text(&buffer, state.regions.footer).remove(0);
     assert!(
-        footer.contains("↑↓ Sessões e chats │ Enter Abrir │ c Novo chat │ r Renomear │ d Remover"),
+        footer.contains("↑↓ Sessões e chats   Enter Abrir   c Novo chat   r Renomear   d Remover"),
         "{footer}"
     );
     for absent in ["Abas", "Prompt", "Terminal", "Fechar aba"] {
@@ -1175,7 +1183,7 @@ fn worktree_chat_is_identified_in_the_bars_and_in_the_confirmation() {
     let screen = text(&buffer);
     assert!(screen.contains("Chat 02 · Login"), "{screen}");
     assert!(
-        screen.contains("worktree │ Branch: feature/login"),
+        screen.contains("worktree   Branch: feature/login"),
         "{screen}"
     );
     // O cabeçalho mostra o diretório em uso: o do worktree.
@@ -1658,7 +1666,7 @@ fn context_bar_shows_what_the_profile_asked_for() {
     // O modelo é o pedido pelo perfil, e diz isso; o que não foi pedido nem
     // tem fonte continua N/D.
     assert!(
-        context.contains("Modelo: modelo-x (perfil) │ Esforço: N/D │ Contexto: N/D │ Tokens: N/D"),
+        context.contains("Modelo: modelo-x (perfil)   Esforço: N/D   Contexto: N/D   Tokens: N/D"),
         "{context}"
     );
     assert!(context.contains("Papel: Arquiteto"), "{context}");
@@ -1852,18 +1860,18 @@ fn command_library_fits_a_standard_window() {
     let screen = text(&buffer);
     for expected in [
         "╭ Comandos ",
-        "│ /                ",
+        "│  /                ",
         "/help [comando]           Lista os comandos ou detalha um",
         "/create-session [nome]    Cria uma sessão para um projeto · /department",
         "/rename-session [nome]    Renomeia a sessão selecionada",
         "/create-chat [nome]       Cria um chat na sessão selecionada · /meeting",
         "/rename-chat [nome]       Renomeia o chat selecionado",
         "/remove-agent [perfil]    Remove um perfil de agente",
-        "↓ +15",
+        "↓ +17",
         // O pé acompanha a opção marcada: a sintaxe e o que o comando faz.
-        "│ /help [comando]   ",
-        "│ Lista os comandos ou detalha um.",
-        " COMANDOS  ↑↓ Escolher │ Tab Completar │ Enter Executar │ Esc Fechar",
+        "│  /help [comando]   ",
+        "│  Lista os comandos ou detalha um.",
+        " COMANDOS  ↑↓ Escolher   Tab Completar   Enter Executar   Esc Fechar",
     ] {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
     }
@@ -1875,9 +1883,9 @@ fn command_library_fits_a_standard_window() {
     // O cursor fica logo depois da barra, na linha de comando.
     let line = screen
         .lines()
-        .position(|line| line.contains("│ /   "))
+        .position(|line| line.contains("│  /   "))
         .expect("linha de comando") as u16;
-    let column = line_with(&screen, "│ /   ")
+    let column = line_with(&screen, "│  /   ")
         .chars()
         .position(|c| c == '/')
         .unwrap() as u16;
@@ -1889,9 +1897,9 @@ fn command_library_fits_a_standard_window() {
     }
     let screen = text(&render(&app, 80, 24).0);
     assert!(screen.contains("/create-terminal"), "{screen}");
-    assert!(screen.contains("↑ +5 · ↓ +10"), "{screen}");
+    assert!(screen.contains("↑ +5 · ↓ +12"), "{screen}");
     assert!(
-        screen.contains("│ Abre um shell no chat selecionado."),
+        screen.contains("│  Abre um shell no chat selecionado."),
         "{screen}"
     );
     assert!(!screen.contains("/help [comando]"), "{screen}");
@@ -1961,16 +1969,19 @@ fn command_library_tells_apart_what_cannot_run_now() {
     let (buffer, _) = render(&app, 100, 30);
     let screen = text(&buffer);
     assert!(
-        screen.contains("│ Escreva o nome aqui, depois do comando, e tecle Enter."),
+        screen.contains("│  Escreva o nome aqui, depois do comando, e tecle Enter."),
         "{screen}"
     );
     assert!(
-        screen.contains("│ nome: nome da sessão; o diretório do projeto é pedido em seguida."),
+        screen.contains("│  nome: nome da sessão; o diretório do projeto é pedido em seguida."),
         "{screen}"
     );
     type_form(&mut app, "Scalare");
     let screen = text(&render(&app, 100, 30).0);
-    assert!(screen.contains("│ Tecle Enter para confirmar."), "{screen}");
+    assert!(
+        screen.contains("│  Tecle Enter para confirmar."),
+        "{screen}"
+    );
     assert_no_white(&buffer, "biblioteca à espera de um nome");
 
     // Os argumentos são completados com o que existe, e explicados no pé.
@@ -1981,9 +1992,9 @@ fn command_library_tells_apart_what_cannot_run_now() {
     let screen = text(&buffer);
     assert!(screen.contains("Codex   OpenAI Codex CLI"), "{screen}");
     assert!(screen.contains("Claude  Anthropic Claude Code"), "{screen}");
-    assert!(screen.contains("│ /add-agent [perfil]"), "{screen}");
+    assert!(screen.contains("│  /add-agent [perfil]"), "{screen}");
     assert!(
-        screen.contains("│ perfil: perfil a abrir; sem ele, mostra o seletor."),
+        screen.contains("│  perfil: perfil a abrir; sem ele, mostra o seletor."),
         "{screen}"
     );
     assert_no_white(&buffer, "biblioteca com argumentos");
@@ -2036,7 +2047,7 @@ fn information_window_lists_the_commands_and_scrolls() {
         "╭ Comandos ",
         "/help [comando]            Lista os comandos ou detalha um",
         "/remove-session [sessão]   Remove uma sessão e os chats dela",
-        " CONSULTA  ↑↓ PgUp PgDn Rolar │ Esc Fechar",
+        " CONSULTA  ↑↓ PgUp PgDn Rolar   Esc Fechar",
         "↓ +",
     ] {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
@@ -2079,8 +2090,8 @@ fn information_window_lists_the_commands_and_scrolls() {
     let screen = text(&buffer);
     for expected in [
         "╭ /stop-agent ",
-        "│ /stop-agent [aba]",
-        "│ Encerra o agente de uma aba.",
+        "│  /stop-agent [aba]",
+        "│  Encerra o agente de uma aba.",
         "aba       posição da aba; sem ela, a ativa",
         "apelido   /fire",
         "contexto  requer uma aba aberta no chat selecionado",
@@ -2395,7 +2406,7 @@ fn the_context_bar_names_the_state_and_never_guesses_it() {
     wait_for_text(app.active_terminal().unwrap(), "sim>");
     wait_state(&app, AgentState::Unknown);
     let bar = context(&app);
-    assert!(bar.contains("Estado: N/D │ Processo: em execução"), "{bar}");
+    assert!(bar.contains("Estado: N/D   Processo: em execução"), "{bar}");
     assert!(!bar.contains("trabalhando"), "{bar}");
 
     // Um shell sem informação não tem estado a mostrar: só o processo.
@@ -2685,7 +2696,7 @@ fn context_bar_shows_what_the_cli_reports_about_itself() {
     let bar = state.regions.context;
     let context = region_text(&buffer, bar).join("");
     assert!(
-        context.contains("Modelo: N/D │ Esforço: N/D │ Contexto: N/D │ Tokens: N/D"),
+        context.contains("Modelo: N/D   Esforço: N/D   Contexto: N/D   Tokens: N/D"),
         "{context}"
     );
     let color_at = |buffer: &Buffer, context: &str, needle: &str| {
@@ -2696,7 +2707,7 @@ fn context_bar_shows_what_the_cli_reports_about_itself() {
         buffer[(bar.x + column, bar.y)].fg
     };
     assert_eq!(
-        color_at(&buffer, &context, "N/D │ Esforço"),
+        color_at(&buffer, &context, "N/D   Esforço"),
         theme.color(theme::TEXT_DIM)
     );
 
@@ -2706,7 +2717,7 @@ fn context_bar_shows_what_the_cli_reports_about_itself() {
     let context = region_text(&buffer, bar).join("");
     assert!(
         context.contains(
-            "Modelo: GPT-6.3 Astra │ Esforço: low │ Contexto: 12 % │ \
+            "Modelo: GPT-6.3 Astra   Esforço: low   Contexto: 12 %   \
              Tokens: 12.3K entrada · 950 saída"
         ),
         "{context}"
@@ -2730,12 +2741,12 @@ fn context_bar_shows_what_the_cli_reports_about_itself() {
     assert!(!context.contains("(perfil)"), "{context}");
     // Do título, a barra só repete o nome da conversa: os números já estão
     // nos campos.
-    assert!(context.contains("│ Corrigir o login"), "{context}");
+    assert!(context.contains("   Corrigir o login"), "{context}");
     assert!(!context.contains("Context 12% used"), "{context}");
     assert!(!context.contains("weekly"), "{context}");
     // O chat passa a ter o nome que o CLI deu à conversa.
     let sidebar = region_text(&buffer, state.regions.sidebar).join("\n");
-    assert!(sidebar.contains("01 ⌘ Corrigir o login"), "{sidebar}");
+    assert!(sidebar.contains("01 Corrigir o login"), "{sidebar}");
     assert_no_white(&buffer, "barra de contexto com métricas");
 
     // Com menos largura, saem primeiro os tokens, depois o contexto; o
@@ -2770,7 +2781,7 @@ fn usage_window_fits_a_standard_window_and_marks_what_is_unknown() {
         "╭ Uso — Codex Dev ",
         " Agente",
         " Consumo de tokens",
-        " CONSULTA  ↑↓ PgUp PgDn Rolar │ Esc Fechar",
+        " CONSULTA  ↑↓ PgUp PgDn Rolar   Esc Fechar",
         "↓ +",
     ] {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
@@ -2864,8 +2875,8 @@ fn command_library_lists_the_models_the_cli_offers() {
         "padrão  no perfil · deixa a escolha com o CLI",
         "gpt-a   GPT A · Rápido.",
         "gpt-b   GPT B",
-        "│ /model [modelo]",
-        "│ modelo: nome do modelo, ou padrão; sem ele, mostra a lista.",
+        "│  /model [modelo]",
+        "│  modelo: nome do modelo, ou padrão; sem ele, mostra a lista.",
     ] {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
     }
@@ -2978,7 +2989,7 @@ fn a_saved_tab_is_drawn_as_a_card_that_says_what_enter_will_do() {
         "x      fechar a aba (o CLI continua com a conversa)",
         "n      abrir outro agente ou shell",
         // O chat aparece parado na barra lateral, e a aba, na barra de abas.
-        "■ 01 ⌘ Novo chat",
+        "■ 01 Novo chat",
         "│ ■ ⌘ Codex Dev",
         "1 conversa de agente guardada da última vez: Enter na aba retoma",
     ] {
@@ -3104,7 +3115,7 @@ fn the_settings_window_fits_and_has_no_white() {
         "terminal.scrollback",
         "2000 linhas · padrão",
         "interface.mouse",
-        " CONSULTA  ↑↓ PgUp PgDn Rolar │ Esc Fechar",
+        " CONSULTA  ↑↓ PgUp PgDn Rolar   Esc Fechar",
     ] {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
     }
@@ -3151,7 +3162,7 @@ fn the_memory_window_fits_a_standard_window_and_marks_what_is_blank() {
         "/.clt/memory",
         "DECISIONS.md",
         "2 seções · agora há pouco",
-        " CONSULTA  ↑↓ PgUp PgDn Rolar │ Esc Fechar",
+        " CONSULTA  ↑↓ PgUp PgDn Rolar   Esc Fechar",
         "↓ +",
     ] {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
@@ -3181,7 +3192,7 @@ fn the_memory_window_fits_a_standard_window_and_marks_what_is_blank() {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
     }
     // Nenhuma linha da janela é cortada na largura padrão.
-    for line in screen.lines().filter(|line| line.contains("│ /memory ")) {
+    for line in screen.lines().filter(|line| line.contains("│  /memory ")) {
         assert!(!line.contains('…'), "linha cortada: {line}");
     }
 
@@ -3253,7 +3264,7 @@ fn the_context_window_and_the_clear_confirmation_fit_and_have_no_white() {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
     }
     // O que o CLI não informa fica N/D, apagado.
-    let row = line_with(&screen, "│ Contexto  ");
+    let row = line_with(&screen, "│  Contexto  ");
     assert!(row.contains("N/D"), "{row}");
     let y = screen.lines().position(|line| line == row).unwrap() as u16;
     let x = row.chars().position(|c| c == 'N').unwrap() as u16;
@@ -3463,4 +3474,208 @@ fn a_plan_that_waits_for_the_user_stays_in_the_header() {
     app.apply(Action::OverlayAccept);
     assert!(!header(&app, 100).contains("plano"));
     app.shutdown();
+}
+
+// -- tela inicial, temas e lado da barra lateral ------------------------------
+
+fn render_themed(app: &App, width: u16, height: u16) -> (Buffer, ViewState) {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    let theme = Theme::named(ColorDepth::TrueColor, app.theme_name());
+    let mut state = ViewState::default();
+    terminal
+        .draw(|frame| view::render(frame, app, &theme, &mut state))
+        .unwrap();
+    (terminal.backend().buffer().clone(), state)
+}
+
+fn command(app: &mut App, line: &str) {
+    open_commands(app, line);
+    app.apply(Action::OverlayAccept);
+}
+
+#[test]
+fn the_home_screen_has_the_prompt_in_the_middle_and_the_agent_below_it() {
+    let mut app = app(120, 32);
+    let (buffer, state) = render(&app, 120, 32);
+    let regions = state.regions;
+    // A caixa do prompt: mais estreita que o painel, centralizada nele e
+    // longe do pé; a barra de contexto fica na última linha antes do rodapé.
+    assert_eq!(regions.input.width, 78);
+    let panel_end = regions.panel.x + regions.panel.width;
+    assert_eq!(
+        regions.input.x - regions.panel.x,
+        panel_end - (regions.input.x + regions.input.width)
+    );
+    assert_eq!(regions.below.y, regions.input.y + regions.input.height);
+    assert_eq!(regions.context.y + 1, regions.footer.y);
+    assert!(regions.below.y + regions.below.height < regions.context.y);
+    // A marca termina logo acima da caixa.
+    let above = region_text(&buffer, regions.panel);
+    assert!(
+        above[above.len() - 2].contains("Contrate agentes"),
+        "{above:?}"
+    );
+    assert!(above[above.len() - 5].contains("█▀▀ █   ▀█▀"), "{above:?}");
+    let below = region_text(&buffer, regions.below);
+    assert!(below[0].starts_with(" ⌘ Codex · "), "{below:?}");
+    assert!(
+        below[0].trim_end().ends_with("i escrever  n escolher"),
+        "{below:?}"
+    );
+
+    // Escrevendo: as teclas mudam, e o cursor fica dentro da caixa.
+    app.apply(Action::FocusInput);
+    type_prompt(&mut app, "olá");
+    let (buffer, state) = render(&app, 120, 32);
+    let below = region_text(&buffer, state.regions.below);
+    assert!(
+        below[0].trim_end().ends_with("tab agentes  / comandos"),
+        "{below:?}"
+    );
+    let input = region_text(&buffer, state.regions.input);
+    assert!(input[0].starts_with("╭ Prompt para ⌘ Codex ─"), "{input:?}");
+    assert!(input[1].starts_with("│ > olá"), "{input:?}");
+    let (x, y) = cursor_after(&app, 120, 32);
+    assert_eq!(y, state.regions.input.y + 1);
+    assert_eq!(x, state.regions.input.x + 4 + 3);
+    // Tab troca o agente mostrado.
+    app.apply(Action::FocusNext);
+    let (buffer, state) = render(&app, 120, 32);
+    let below = region_text(&buffer, state.regions.below);
+    assert!(below[0].starts_with(" ✳ Claude · "), "{below:?}");
+    assert_no_white(&buffer, "tela inicial");
+
+    // Com uma aba aberta, a caixa volta para o pé, na largura do painel.
+    open_agent(&mut app);
+    let (_, state) = render(&app, 120, 32);
+    assert_eq!(state.regions.input.width, state.regions.panel.width);
+    assert_eq!(state.regions.below.height, 0);
+    assert_eq!(
+        state.regions.input.y + state.regions.input.height,
+        state.regions.footer.y
+    );
+}
+
+#[test]
+fn the_home_screen_shrinks_with_the_window() {
+    // Do mais alto ao mínimo: a caixa e o agente ficam, a marca encolhe.
+    for height in (layout::MIN_HEIGHT..=30).rev() {
+        let app = app(80, height);
+        let (buffer, state) = render(&app, 80, height);
+        let regions = state.regions;
+        assert_eq!(regions.input.height, 3, "{height}");
+        assert!(regions.input.y >= regions.panel.y, "{height}");
+        assert!(
+            regions.below.y + regions.below.height <= regions.context.y,
+            "{height}: {regions:?}"
+        );
+        assert_eq!(regions.context.y + 1, regions.footer.y, "{height}");
+        if regions.below.height > 0 {
+            let below = region_text(&buffer, regions.below);
+            assert!(below[0].contains("⌘ Codex"), "{height}: {below:?}");
+        }
+        assert_no_white(&buffer, "tela inicial pequena");
+    }
+}
+
+#[test]
+fn the_sidebar_can_stay_on_the_right() {
+    let mut app = app(100, 30);
+    open_agent(&mut app);
+    let (_, left) = render(&app, 100, 30);
+    command(&mut app, "settings interface.sidebar_side direita");
+    let (buffer, state) = render(&app, 100, 30);
+    let regions = state.regions;
+    // O mesmo tamanho de painel: o programa não é redimensionado.
+    assert_eq!(regions.panel.width, left.regions.panel.width);
+    assert_eq!(regions.panel.x, 0);
+    assert_eq!(regions.divider.x, regions.panel.width);
+    assert_eq!(regions.sidebar.x, regions.divider.x + 1);
+    assert_eq!(regions.sidebar.x + regions.sidebar.width, 100);
+    let sidebar = region_text(&buffer, regions.sidebar);
+    assert!(sidebar[0].starts_with(" SESSÕES"), "{sidebar:?}");
+    assert!(sidebar[2].starts_with("▌● 01 Novo chat"), "{sidebar:?}");
+    assert_eq!(
+        buffer[(regions.divider.x, regions.divider.y + 5)].symbol(),
+        "│"
+    );
+    let panel = region_text(&buffer, regions.panel);
+    assert!(
+        panel[0].starts_with("✦ agente simulado pronto"),
+        "{panel:?}"
+    );
+    // Os cliques seguem as linhas desenhadas.
+    // A largura escolhida vale dos dois lados.
+    command(&mut app, "settings interface.sidebar_width 30");
+    let (_, state) = render(&app, 100, 30);
+    assert_eq!(state.regions.sidebar.width, 29);
+    assert_eq!(state.regions.sidebar.x, 71);
+}
+
+#[test]
+fn a_theme_changes_every_color_of_the_interface() {
+    let mut app = app(100, 30);
+    open_agent(&mut app);
+    for name in ["roxo", "verde", "azul", "dracula"] {
+        command(&mut app, &format!("theme {name}"));
+        assert_eq!(app.theme_name(), name);
+        let (buffer, state) = render_themed(&app, 100, 30);
+        assert_no_white(&buffer, name);
+        let scheme = theme::scheme_named(name);
+        let rgb = |index: usize| {
+            let color = scheme.colors[index];
+            Color::Rgb(color.r, color.g, color.b)
+        };
+        // O fundo, a faixa do cabeçalho e o nome da sessão são os do tema…
+        let header = state.regions.header;
+        assert_eq!(buffer[(header.x, header.y)].bg, rgb(1), "{name}");
+        let sidebar = state.regions.sidebar;
+        assert_eq!(buffer[(sidebar.x, sidebar.y + 5)].bg, rgb(0), "{name}");
+        assert_eq!(buffer[(sidebar.x + 2, sidebar.y + 1)].fg, rgb(10), "{name}");
+        // …e nenhuma cor de fábrica sobra na tela.
+        let factory: Vec<Color> = theme::UI_COLORS
+            .iter()
+            .map(|color| Color::Rgb(color.r, color.g, color.b))
+            .collect();
+        for cell in buffer.content() {
+            assert!(!factory.contains(&cell.fg), "{name}: {:?}", cell.fg);
+            assert!(!factory.contains(&cell.bg), "{name}: {:?}", cell.bg);
+        }
+    }
+}
+
+#[test]
+fn the_theme_window_lists_the_themes_with_a_sample_of_each() {
+    let mut app = app(100, 30);
+    assert!(app.offer_theme());
+    app.apply(Action::OverlayDown);
+    let (buffer, _) = render_themed(&app, 100, 30);
+    let screen = text(&buffer);
+    for expected in [
+        "Tema de cores",
+        "1 CLT (padrão)",
+        "2 Roxo",
+        "3 Verde",
+        "4 Azul",
+        "5 Drácula",
+        "Enter usa o tema · /theme muda depois",
+        " TEMA  ↑↓ Experimentar",
+    ] {
+        assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
+    }
+    assert_no_white(&buffer, "janela de temas");
+    // A amostra de cada linha é do tema da linha, mesmo com outro em uso.
+    let row = screen
+        .lines()
+        .position(|line| line.contains("1 CLT (padrão)"))
+        .unwrap() as u16;
+    let column = line_with(&screen, "1 CLT (padrão)")
+        .chars()
+        .position(|c| c == '█')
+        .unwrap() as u16;
+    let text_color = theme::TEXT;
+    assert_eq!(
+        buffer[(column, row)].fg,
+        Color::Rgb(text_color.r, text_color.g, text_color.b)
+    );
 }

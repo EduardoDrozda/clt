@@ -38,6 +38,84 @@ pub const UI_COLORS: [Rgb; 11] = [
     BG, BG_ALT, SELECTED, BORDER, TEXT, TEXT_DIM, GREEN, ORANGE, RED, BLUE, PURPLE,
 ];
 
+/// Um tema: as cores que tomam o lugar das de fábrica, na ordem de
+/// [`UI_COLORS`]. Nenhum tem branco.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Scheme {
+    /// O nome, como na configuração `interface.theme`.
+    pub name: &'static str,
+    /// Como o tema é apresentado a quem escolhe.
+    pub title: &'static str,
+    pub colors: [Rgb; 11],
+}
+
+const fn scheme(name: &'static str, title: &'static str, hex: [u32; 11]) -> Scheme {
+    let mut colors = [Rgb::from_hex(0); 11];
+    let mut index = 0;
+    while index < hex.len() {
+        colors[index] = Rgb::from_hex(hex[index]);
+        index += 1;
+    }
+    Scheme {
+        name,
+        title,
+        colors,
+    }
+}
+
+/// Os temas, na ordem de `config::settings::THEMES`. Em cada um: fundo,
+/// fundo das faixas, seleção, bordas, texto, texto secundário, verde,
+/// laranja, vermelho, a cor da navegação e a cor da entrada.
+pub const SCHEMES: [Scheme; 5] = [
+    Scheme {
+        name: "clt",
+        title: "CLT (padrão)",
+        colors: UI_COLORS,
+    },
+    scheme(
+        "roxo",
+        "Roxo",
+        [
+            0x13101C, 0x1B1728, 0x2A2340, 0x3E3560, 0xC4BEDB, 0x8A80A8, 0x4FC38A, 0xF0A64A,
+            0xF2607A, 0x8FA4FF, 0xB98CFF,
+        ],
+    ),
+    scheme(
+        "verde",
+        "Verde",
+        [
+            0x0C1410, 0x121D17, 0x1C2C23, 0x2C4436, 0xB7C9BD, 0x76907F, 0x4ADE80, 0xE9B44C,
+            0xF26D5B, 0x5FC9B4, 0xB5D96A,
+        ],
+    ),
+    scheme(
+        "azul",
+        "Azul",
+        [
+            0x0B1220, 0x111B2E, 0x1B2A45, 0x2B3F63, 0xB6C4DA, 0x7386A6, 0x45C4A0, 0xF2A65A,
+            0xF2616D, 0x5AB0FF, 0x8C9EFF,
+        ],
+    ),
+    // As cores do Dracula, com o texto um tom abaixo do original (que é
+    // quase branco).
+    scheme(
+        "dracula",
+        "Drácula",
+        [
+            0x282A36, 0x21222C, 0x44475A, 0x565A76, 0xD8D8D0, 0x8088B0, 0x50FA7B, 0xFFB86C,
+            0xFF5555, 0x8BE9FD, 0xBD93F9,
+        ],
+    ),
+];
+
+/// O tema de nome `name`; o de fábrica, se não houver um com esse nome.
+pub fn scheme_named(name: &str) -> &'static Scheme {
+    SCHEMES
+        .iter()
+        .find(|scheme| scheme.name == name)
+        .unwrap_or(&SCHEMES[0])
+}
+
 /// Quantas cores o terminal hospedeiro aceita.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorDepth {
@@ -84,14 +162,52 @@ impl ColorDepth {
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub depth: ColorDepth,
+    scheme: &'static Scheme,
 }
 
 impl Theme {
+    /// Com as cores de fábrica.
     pub fn new(depth: ColorDepth) -> Self {
-        Self { depth }
+        Self {
+            depth,
+            scheme: &SCHEMES[0],
+        }
     }
 
+    /// Com as cores do tema `name`.
+    pub fn named(depth: ColorDepth, name: &str) -> Self {
+        Self {
+            depth,
+            scheme: scheme_named(name),
+        }
+    }
+
+    pub fn set_scheme(&mut self, name: &str) {
+        self.scheme = scheme_named(name);
+    }
+
+    pub fn scheme(&self) -> &'static Scheme {
+        self.scheme
+    }
+
+    /// A cor que vai para a tela. As cores da interface são escritas no
+    /// código pelas de fábrica (`theme::BG`, `theme::BLUE`…): aqui cada
+    /// uma dá lugar à do tema em uso. O que não é da interface — a cor
+    /// que um programa pediu — passa como veio.
     pub fn color(&self, rgb: Rgb) -> Color {
+        let rgb = UI_COLORS
+            .iter()
+            .position(|known| *known == rgb)
+            .map_or(rgb, |index| self.scheme.colors[index]);
+        match self.depth {
+            ColorDepth::TrueColor => Color::Rgb(rgb.r, rgb.g, rgb.b),
+            ColorDepth::Ansi256 => Color::Indexed(nearest_256(rgb)),
+        }
+    }
+
+    /// A cor como é, sem passar pelo tema (para mostrar a amostra de outro
+    /// tema).
+    pub fn raw(&self, rgb: Rgb) -> Color {
         match self.depth {
             ColorDepth::TrueColor => Color::Rgb(rgb.r, rgb.g, rgb.b),
             ColorDepth::Ansi256 => Color::Indexed(nearest_256(rgb)),
@@ -222,6 +338,34 @@ mod tests {
             ColorDepth::from_env(Some("truecolor"), None, None, false),
             TrueColor
         );
+    }
+
+    #[test]
+    fn every_theme_swaps_the_interface_colors_and_has_no_white() {
+        use crate::config::settings::THEMES;
+        let names: Vec<&str> = SCHEMES.iter().map(|scheme| scheme.name).collect();
+        assert_eq!(names, THEMES);
+        for scheme in &SCHEMES {
+            let theme = Theme::named(ColorDepth::TrueColor, scheme.name);
+            for (index, color) in UI_COLORS.iter().enumerate() {
+                let Rgb { r, g, b } = scheme.colors[index];
+                assert_eq!(theme.color(*color), Color::Rgb(r, g, b), "{}", scheme.name);
+                // Nem branco, nem perto disso.
+                assert!(
+                    r.min(g).min(b) < 0xE0,
+                    "{}: {r:02X}{g:02X}{b:02X}",
+                    scheme.name
+                );
+            }
+            // Onze cores diferentes: um papel não se confunde com outro.
+            for (index, color) in scheme.colors.iter().enumerate() {
+                assert!(!scheme.colors[..index].contains(color), "{}", scheme.name);
+            }
+            // O que não é da interface passa como veio.
+            let other = Rgb::new(1, 2, 3);
+            assert_eq!(theme.color(other), Color::Rgb(1, 2, 3));
+        }
+        assert_eq!(scheme_named("não existe").name, "clt");
     }
 
     #[test]

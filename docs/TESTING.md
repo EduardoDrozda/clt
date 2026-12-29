@@ -46,7 +46,7 @@
 ```sh
 cargo fmt --check
 cargo clippy --all-targets      # sem avisos
-cargo test                      # 775 testes, ~15 s depois de compilado
+cargo test                      # 787 testes, ~15 s depois de compilado
 cargo test --test engine        # só uma suíte
 ```
 
@@ -80,6 +80,37 @@ aplicação, 67 de renderização, 42 do motor, 41 de ponta a ponta e 7 do
 instalador —, todos passando, com `cargo fmt --check` e `cargo clippy`
 limpos. Uma execução; sem repetição sob carga e sem revisão independente.
 As contagens por nível nas seções abaixo são as do fim da Fase 10.
+
+Depois, com o layout novo, a tela inicial, o agente padrão, os temas e o
+lado da barra lateral ([ADR-107](DECISIONS.md#adr-107) a
+[ADR-109](DECISIONS.md#adr-109)): **787 ao todo** — 456 de unidade, 167 de
+aplicação, 72 de renderização, 42 do motor, 43 de ponta a ponta e 7 do
+instalador —, todos passando, com `cargo fmt --check` e `cargo clippy`
+limpos. Os testes existentes foram ajustados às posições novas (o painel
+uma linha menor, os separadores, a barra lateral); os novos conferem:
+
+- unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
+  um tema são diferentes entre si, e o que não é da interface passa como
+  veio;
+- aplicação: o prompt da tela inicial abre o agente padrão e chega a ele
+  uma vez só; o padrão é guardado, sobrevive a reabrir e deixa de valer
+  quando o perfil é removido; a janela de temas mostra o marcado sem
+  mudar a configuração, Enter guarda, Esc mantém e conta como escolha; o
+  lado da barra lateral é uma configuração, e um valor que não existe é
+  recusado;
+- renderização: a caixa do prompt no meio com o agente abaixo e o cursor
+  dentro dela; a tela inicial em todas as alturas de janela, da mínima a
+  30 linhas; a barra lateral à direita com o mesmo tamanho de painel; em
+  cada tema, nenhuma cor de fábrica sobra na tela e nada é branco; a
+  janela de temas com a amostra de cada um;
+- ponta a ponta, com o binário real: a primeira abertura oferece o tema, a
+  escolha fica e a segunda abertura não pergunta; um prompt na tela
+  inicial abre o agente (simulado) e é respondido.
+
+Uma execução; sem repetição sob carga, sem verificação por mutação e sem
+revisão independente. O pedido de cor de fundo ao terminal hospedeiro
+(OSC 11) não tem teste: foi visto só que o CLT abre e fecha normalmente
+no tmux.
 
 Da Fase 10, além da bateria comum:
 

@@ -52,8 +52,13 @@ impl Host {
         // em teste recebe um sem eles, a menos que o teste informe outro.
         // Os dados dos CLIs de agentes (arquivos de sessão) também são
         // procurados dentro da pasta do teste, nunca na de quem o roda.
+        // O tema vem escolhido: sem isso, a primeira abertura de cada
+        // teste começaria pela janela de temas (que tem o seu teste).
+        let chosen = args.iter().any(|arg| arg == "--first-run");
+        let theme: &[&str] = if chosen { &[] } else { &["--theme", "clt"] };
         let mut spec = SpawnSpec::new(clt_bin())
-            .args(args.iter().cloned())
+            .args(theme.iter().map(|arg| arg.to_string()))
+            .args(args.iter().filter(|arg| *arg != "--first-run").cloned())
             .env("CLT_HOME", home.display().to_string())
             .env(
                 "CODEX_HOME",
@@ -199,7 +204,7 @@ fn full_session_with_a_simulated_agent() {
     host.expect("✦ agente simulado pronto");
     let text = host.expect("TERMINAL");
     assert!(text.contains("● > clt"), "aba com indicador: {text}");
-    assert!(text.contains("Processo: em execução │ PID: "), "{text}");
+    assert!(text.contains("Processo: em execução   PID: "), "{text}");
 
     // Entrada do usuário chega ao programa e a resposta é desenhada.
     type_line(host.terminal(), "ola");
@@ -208,13 +213,13 @@ fn full_session_with_a_simulated_agent() {
     // O painel tem o tamanho da janela menos as 6 linhas de interface e as
     // 25 colunas da barra lateral.
     type_line(host.terminal(), "/size");
-    host.expect("SIZE 75x22");
+    host.expect("SIZE 75x21");
     host.resize(TermSize::new(90, 24));
     // O aviso de redimensionamento é um sinal, assíncrono em relação às
     // teclas: espera o CLT aplicá-lo antes de perguntar o tamanho ao programa.
-    host.expect("68×16");
+    host.expect("68×15");
     type_line(host.terminal(), "/size");
-    host.expect("SIZE 68x16");
+    host.expect("SIZE 68x15");
 
     // Tela alternativa dentro do painel.
     type_line(host.terminal(), "/alt");
@@ -311,20 +316,20 @@ fn tabs_switch_by_mouse_and_keyboard_while_hidden_ones_keep_running() {
     // Clique na segunda aba: o painel passa a mostrar o outro processo.
     let col = host.column_of(tabs_row, "clt 2");
     host.click(col, tabs_row);
-    let text = host.expect("SIZE 75x22");
+    let text = host.expect("SIZE 75x21");
     assert!(!text.contains("agente simulado"), "{text}");
 
     // Volta pelo teclado; a tela da primeira aba foi preservada.
     host.leave_terminal_mode();
     host.press(Key::Left);
     let text = host.expect("✦ agente simulado pronto");
-    assert!(!text.contains("SIZE 75x22"), "{text}");
+    assert!(!text.contains("SIZE 75x21"), "{text}");
 
     // Redimensiona com a segunda aba oculta: ela recebe o novo tamanho mesmo
     // sem estar na tela, e mostra isso quando volta a ser exibida.
     host.resize(TermSize::new(90, 24));
     host.press(Key::Char('2'));
-    host.expect("SIZE 68x16");
+    host.expect("SIZE 68x15");
 
     host.press(Key::Char('q'));
     host.expect("Sair do CLT");
@@ -438,7 +443,7 @@ fn agent_tab_shows_unavailable_metrics_as_nd() {
     assert!(text.contains("● ⌘ Codex"), "aba do agente: {text}");
     // Nenhuma métrica é inventada: sem fonte de dados, aparece N/D.
     assert!(
-        text.contains("Modelo: N/D │ Esforço: N/D │ Contexto: N/D │ Tokens: N/D"),
+        text.contains("Modelo: N/D   Esforço: N/D   Contexto: N/D   Tokens: N/D"),
         "{text}"
     );
 
@@ -768,9 +773,7 @@ fn chats_are_created_and_selected_from_the_sidebar() {
     host.expect("✦ agente simulado pronto");
     // Chat 01: ícone do agente antes do nome, "+1" pelo terminal comum. O
     // indicador é o de quem está em execução sem informar estado.
-    let chat_one = host.expect_row(3, "linha do chat 01", |row| {
-        row.contains("● 01 ⌘ Novo chat")
-    });
+    let chat_one = host.expect_row(3, "linha do chat 01", |row| row.contains("● 01 Novo chat"));
     assert!(chat_one.contains("+1"), "{chat_one:?}");
 
     type_line(host.terminal(), "ola do um");
@@ -794,9 +797,7 @@ fn chats_are_created_and_selected_from_the_sidebar() {
     host.expect("Novo terminal");
     host.press(Key::Enter);
     host.expect("✦ agente simulado pronto");
-    host.expect_row(4, "ícone no chat 02", |row| {
-        row.contains("● 02 ⌘ Novo chat")
-    });
+    host.expect_row(4, "ícone no chat 02", |row| row.contains("● 02 Novo chat"));
 
     // ↑ volta ao chat 01, com a tela dele preservada.
     host.leave_terminal_mode();
@@ -819,12 +820,12 @@ fn chats_are_created_and_selected_from_the_sidebar() {
 #[test]
 fn hiding_the_sidebar_gives_its_columns_to_the_program() {
     let host = Host::launch(&[sim_command("size")], TermSize::new(100, 30));
-    host.expect("SIZE 75x22");
+    host.expect("SIZE 75x21");
     host.expect("SESSÕES");
 
     host.leave_terminal_mode();
     host.press(Key::Char('b'));
-    let text = host.expect("SIZE 100x22");
+    let text = host.expect("SIZE 100x21");
     assert!(!text.contains("SESSÕES"), "{text}");
     // Sem a barra lateral, o chat selecionado aparece no cabeçalho.
     assert!(
@@ -839,7 +840,7 @@ fn hiding_the_sidebar_gives_its_columns_to_the_program() {
         screen(host.terminal())
             .lines()
             .rfind(|line| line.contains("SIZE "))
-            .is_some_and(|line| line.contains("SIZE 75x22"))
+            .is_some_and(|line| line.contains("SIZE 75x21"))
     });
     host.quit();
 }
@@ -847,13 +848,13 @@ fn hiding_the_sidebar_gives_its_columns_to_the_program() {
 #[test]
 fn narrow_window_starts_without_the_sidebar() {
     let mut host = Host::launch(&[sim_command("size")], TermSize::new(60, 20));
-    let text = host.expect("SIZE 60x12");
+    let text = host.expect("SIZE 60x11");
     assert!(!text.contains("SESSÕES"), "{text}");
 
     // Ao alargar a janela a barra lateral aparece e o programa é avisado.
     host.resize(TermSize::new(100, 30));
     host.expect("SESSÕES");
-    host.expect("SIZE 75x22");
+    host.expect("SIZE 75x21");
     host.leave_terminal_mode();
     host.quit();
 }
@@ -978,7 +979,7 @@ fn worktree_chat_runs_in_its_own_folder_and_survives_its_removal() {
     host.expect("branch nova, criada a partir de main");
     host.press(Key::Enter);
     host.expect_row(4, "chat do worktree", |row| row.starts_with("▌○ 02 Login"));
-    host.expect("worktree │ Branch: feature/login");
+    host.expect("worktree   Branch: feature/login");
     let project = repo.file_name().unwrap().to_string_lossy().into_owned();
     let worktree = home
         .join("worktrees")
@@ -1115,8 +1116,8 @@ fn a_second_session_is_created_and_removed_from_the_interface() {
     host.expect("> Loja");
     host.type_text(&other.display().to_string());
     host.press(Key::Enter);
-    host.expect_row(4, "sessão nova selecionada", |row| {
-        row.starts_with("▌ Loja")
+    host.expect_row(5, "sessão nova selecionada", |row| {
+        row.starts_with("▌ LOJA")
     });
     let text = host.expect("novo chat nesta sessão");
     assert!(text.contains("Chats      nenhum"), "{text}");
@@ -1125,16 +1126,16 @@ fn a_second_session_is_created_and_removed_from_the_interface() {
     host.press(Key::Enter);
     host.expect("Novo chat em Loja");
     host.press(Key::Enter);
-    host.expect_row(5, "chat da sessão nova", |row| {
+    host.expect_row(6, "chat da sessão nova", |row| {
         row.starts_with("▌○ 02 Novo chat")
     });
 
     host.press(Key::Up);
-    host.expect_row(4, "sessão selecionada", |row| row.starts_with("▌ Loja"));
+    host.expect_row(5, "sessão selecionada", |row| row.starts_with("▌ LOJA"));
     host.press(Key::Char('d'));
     host.expect("Remover a sessão \"Loja\" e o chat dela?");
     host.confirm();
-    host.expect_row(4, "sessão removida", |row| !row.contains("Loja"));
+    host.expect_row(5, "sessão removida", |row| !row.contains("LOJA"));
     assert!(!screen(host.terminal()).contains("02 Novo chat"));
     assert!(other.is_dir(), "o diretório do projeto não é tocado");
     host.quit_idle();
@@ -1166,18 +1167,22 @@ fn a_session_created_without_a_directory_stays_where_clt_was_opened() {
         // Enter: a sessão nova fica nesse diretório, ao lado da que já
         // existia para ele.
         host.press(Key::Enter);
-        host.expect_row(4, "sessão nova selecionada", |row| {
-            row.starts_with("▌ Scalare")
+        host.expect_row(5, "sessão nova selecionada", |row| {
+            row.starts_with("▌ SCALARE")
         });
         let text = host.expect("novo chat nesta sessão");
         assert!(text.contains("Chats      nenhum"), "{text}");
-        assert!(host.row(2).contains(&folder[..8]), "{:?}", host.row(2));
+        assert!(
+            host.row(2).contains(&folder[..8].to_uppercase()),
+            "{:?}",
+            host.row(2)
+        );
 
         host.press(Key::Enter);
         host.expect("Novo chat em Scalare");
         host.type_text("Relatório");
         host.press(Key::Enter);
-        host.expect_row(5, "chat da sessão nova", |row| {
+        host.expect_row(6, "chat da sessão nova", |row| {
             row.starts_with("▌○ 02 Relatório")
         });
         host.quit_idle();
@@ -1186,10 +1191,10 @@ fn a_session_created_without_a_directory_stays_where_clt_was_opened() {
         // Abrir de novo no mesmo diretório: nenhuma sessão é criada, e a
         // seleção volta para a sessão usada por último.
         let host = Host::launch_in(&home, &cwd, &[], &[], size);
-        host.expect_row(5, "chat 02 selecionado", |row| {
+        host.expect_row(6, "chat 02 selecionado", |row| {
             row.starts_with("▌○ 02 Relatório")
         });
-        assert!(host.row(4).contains("Scalare"), "{:?}", host.row(4));
+        assert!(host.row(5).contains("SCALARE"), "{:?}", host.row(5));
         assert!(host.row(3).contains("01 Novo chat"), "{:?}", host.row(3));
         // (Uma sessão criada na partida viria com o seu primeiro chat.)
         assert!(!screen(host.terminal()).contains("03 Novo chat"));
@@ -1266,7 +1271,7 @@ fn a_profile_created_in_the_interface_opens_its_cli_and_survives_a_restart() {
         let text = host.expect("Processo: em execução");
         assert!(text.contains("● ⌘ Codex Backend"), "aba do agente: {text}");
         assert!(
-            text.contains("Modelo: modelo-x (perfil) │ Esforço: N/D │ Contexto: N/D │ Tokens: N/D"),
+            text.contains("Modelo: modelo-x (perfil)   Esforço: N/D   Contexto: N/D   Tokens: N/D"),
             "{text}"
         );
         assert!(text.contains("Papel: Backend"), "{text}");
@@ -1485,7 +1490,7 @@ fn the_command_library_opens_with_a_slash_and_runs_commands() {
         "/help [comando]",
         "/create-session [nome]",
         "Cria uma sessão para um projeto · /department",
-        "↓ +15",
+        "↓ +17",
         "Lista os comandos ou detalha um.",
     ] {
         assert!(text.contains(shown), "faltou {shown:?}: {text}");
@@ -1638,19 +1643,19 @@ fn a_chat_is_named_by_its_first_tab_and_renamed_by_command() {
         host.type_text("/title ⠋ Corrigir o login");
         host.press(Key::Enter);
         host.expect_row(3, "chat com o nome da aba", |row| {
-            row.contains("01 ⌘ Corrigir o login")
+            row.contains("01 Corrigir o login")
         });
         host.type_text("/title ⠙ Revisar o PR");
         host.press(Key::Enter);
         host.expect_row(3, "o nome acompanha o título", |row| {
-            row.contains("01 ⌘ Revisar o PR")
+            row.contains("01 Revisar o PR")
         });
 
         // Renomear fixa o nome: o título seguinte não o troca.
         host.leave_terminal_mode();
         command(&host, "rename-chat Login");
         host.expect("chat 01 renomeado: Login");
-        host.expect_row(3, "chat renomeado", |row| row.contains("01 ⌘ Login"));
+        host.expect_row(3, "chat renomeado", |row| row.contains("01 Login"));
         host.press(Key::Enter);
         host.expect(" TERMINAL ");
         host.type_text("/title Outro assunto");
@@ -1660,7 +1665,7 @@ fn a_chat_is_named_by_its_first_tab_and_renamed_by_command() {
         host.type_text("eco");
         host.press(Key::Enter);
         host.expect("resposta: ECO");
-        assert!(host.row(3).contains("01 ⌘ Login"), "{}", host.row(3));
+        assert!(host.row(3).contains("01 Login"), "{}", host.row(3));
 
         // Um segundo chat, sem nome, para conferir depois do reinício.
         host.leave_terminal_mode();
@@ -1674,7 +1679,7 @@ fn a_chat_is_named_by_its_first_tab_and_renamed_by_command() {
         host.type_text("/title Segundo assunto");
         host.press(Key::Enter);
         host.expect_row(4, "chat 02 com o nome da aba", |row| {
-            row.contains("02 ⌘ Segundo assunto")
+            row.contains("02 Segundo assunto")
         });
 
         host.leave_terminal_mode();
@@ -1688,9 +1693,9 @@ fn a_chat_is_named_by_its_first_tab_and_renamed_by_command() {
     let host = Host::launch_in(&home, &cwd, &[], &env, size);
     // Cada chat volta com a aba do agente guardada (sem processo): o
     // indicador é o de quem está encerrado, e o nome é o que foi gravado.
-    host.expect_row(3, "chat 01 restaurado", |row| row.contains("■ 01 ⌘ Login"));
+    host.expect_row(3, "chat 01 restaurado", |row| row.contains("■ 01 Login"));
     host.expect_row(4, "chat 02 restaurado", |row| {
-        row.contains("■ 02 ⌘ Segundo assunto")
+        row.contains("■ 02 Segundo assunto")
     });
     assert!(
         screen(host.terminal()).contains("conversa guardada — o processo não está em execução"),
@@ -1822,19 +1827,19 @@ fn the_state_an_agent_reports_reaches_the_screen_and_approval_stays_with_the_use
     // Trabalhando: o indicador do chat pisca de verdade — cheio e vazado.
     type_line(host.terminal(), "/work");
     host.expect("Estado: trabalhando");
-    host.expect_row(3, "indicador apagado", |row| row.contains("○ 01 ⌘"));
-    host.expect_row(3, "indicador aceso", |row| row.contains("● 01 ⌘"));
-    host.expect_row(3, "indicador apagado de novo", |row| row.contains("○ 01 ⌘"));
+    host.expect_row(3, "indicador apagado", |row| row.contains("○ 01 "));
+    host.expect_row(3, "indicador aceso", |row| row.contains("● 01 "));
+    host.expect_row(3, "indicador apagado de novo", |row| row.contains("○ 01 "));
     host.press(Key::Enter);
     host.expect("Estado: concluído");
     // Concluído é fixo.
-    host.expect_row(3, "indicador fixo", |row| row.contains("● 01 ⌘"));
+    host.expect_row(3, "indicador fixo", |row| row.contains("● 01 "));
 
     // O agente pede uma aprovação: a marca do chat muda, o cabeçalho avisa.
     type_line(host.terminal(), "/approve");
     host.expect("Estado: aguardando aprovação");
     host.expect("▲ 1 aguardando · a");
-    host.expect_row(3, "marca de aprovação", |row| row.contains("▲ 01 ⌘"));
+    host.expect_row(3, "marca de aprovação", |row| row.contains("▲ 01 "));
 
     // De outro chat, `a` leva ao agente e para na navegação.
     host.leave_terminal_mode();
@@ -1932,7 +1937,7 @@ fn model_tokens_and_usage_come_from_what_the_cli_reports() {
     assert_eq!(fake.args(0), ["--config", CODEX_TITLE]);
     let text = host.expect("Processo: em execução");
     assert!(
-        text.contains("Modelo: N/D │ Esforço: N/D │ Contexto: N/D │ Tokens: N/D"),
+        text.contains("Modelo: N/D   Esforço: N/D   Contexto: N/D   Tokens: N/D"),
         "{text}"
     );
 
@@ -1949,10 +1954,10 @@ fn model_tokens_and_usage_come_from_what_the_cli_reports() {
     );
     let text = host.expect("Tokens: 12.3K entrada · 950 saída");
     assert!(
-        text.contains("Modelo: GPT-6.3 Astra │ Esforço: low │ Contexto: 12 % │"),
+        text.contains("Modelo: GPT-6.3 Astra   Esforço: low   Contexto: 12 %   "),
         "{text}"
     );
-    assert!(text.contains("01 ⌘ Corrigir o login"), "{text}");
+    assert!(text.contains("01 Corrigir o login"), "{text}");
 
     // A janela de uso, pelo apelido.
     host.leave_terminal_mode();
@@ -2242,7 +2247,7 @@ fn the_project_memory_reaches_the_agent_as_a_pointer_and_clear_restarts_it() {
     assert!(text.contains("fala de 1 arquivo"), "{text}");
     let row = text
         .lines()
-        .find(|line| line.contains("│ Contexto "))
+        .find(|line| line.contains("│  Contexto "))
         .expect("a linha do contexto");
     assert!(row.contains("N/D"), "{row}");
     host.press(Key::Esc);
@@ -2362,5 +2367,58 @@ fn a_team_plan_runs_from_the_interface_and_approval_stays_with_the_user() {
     let text = host.expect("concluída — 2 de 2 tarefas concluídas");
     assert!(text.contains(".clt/chats/01/run-1/REPORT.md"), "{text}");
     host.press(Key::Esc);
+    host.quit();
+}
+
+#[test]
+fn the_first_run_offers_a_theme_and_the_choice_is_kept() {
+    let home = temp_dir("e2e-tema-home");
+    let cwd = temp_dir("e2e-tema-cwd");
+    let size = TermSize::new(100, 30);
+    // Sem `--theme`: como alguém que acabou de instalar.
+    let first = ["--first-run".to_string()];
+    {
+        let host = Host::launch_in(&home, &cwd, &first, &[], size);
+        let text = host.expect("Tema de cores");
+        for name in ["1 CLT (padrão)", "2 Roxo", "3 Verde", "4 Azul", "5 Drácula"] {
+            assert!(text.contains(name), "faltou {name}: {text}");
+        }
+        host.press(Key::Down);
+        host.press(Key::Enter);
+        host.expect("interface.theme: roxo");
+        host.quit_idle();
+    }
+    {
+        // Da segunda vez em diante a janela não aparece: o tema já foi
+        // escolhido, e é o que está em uso.
+        let host = Host::launch_in(&home, &cwd, &first, &[], size);
+        let text = host.expect("NAVEGAÇÃO");
+        assert!(!text.contains("Tema de cores"), "{text}");
+        host.press(Key::Char('/'));
+        host.expect(" COMANDOS ");
+        host.type_text("settings interface.theme");
+        host.press(Key::Enter);
+        host.expect("interface.theme: roxo");
+        host.quit_idle();
+    }
+}
+
+#[test]
+fn a_prompt_on_the_home_screen_opens_the_default_agent() {
+    let env = [("PATH", fake_agents_path())];
+    let host = Host::launch_with(&[], &env, TermSize::new(120, 30));
+    // Sem abas: a marca, a caixa do prompt e, abaixo dela, o agente que
+    // ela abre — o primeiro perfil instalado.
+    let text = host.expect("⌘ Codex · OpenAI Codex CLI");
+    assert!(text.contains("█▀▀ █   ▀█▀"), "{text}");
+    assert!(text.contains("Prompt para ⌘ Codex"), "{text}");
+    host.press(Key::Char('i'));
+    host.expect("tab agentes");
+    host.type_text("ola do inicio");
+    host.press(Key::Enter);
+    // O agente abre e, pronto, recebe o prompt.
+    host.expect("✦ agente simulado pronto");
+    host.expect("resposta: OLA DO INICIO");
+    host.leave_terminal_mode();
     host.quit();
 }

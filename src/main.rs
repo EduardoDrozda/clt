@@ -11,7 +11,7 @@ use anyhow::Context;
 use clap::Parser;
 use clt::agents;
 use clt::app::{self, App, Setup};
-use clt::cli::{Cli, Command, LogLevel};
+use clt::cli::{Cli, Command, LogLevel, ThemeName};
 use clt::config;
 use clt::config::settings::{Overrides, Settings};
 use clt::profile_cli;
@@ -123,6 +123,7 @@ fn run_tui(cli: &Cli) -> anyhow::Result<()> {
         config_file.as_deref(),
         &stored,
         &Overrides {
+            theme: cli.theme.map(ThemeName::key),
             scrollback: cli.scrollback,
             mouse: cli.no_mouse.then_some(false),
             log_level: cli.log_level.map(LogLevel::key),
@@ -165,6 +166,7 @@ fn run_tui(cli: &Cli) -> anyhow::Result<()> {
     let side = Side {
         enabled: settings.sidebar(),
         width: settings.sidebar_width(),
+        right: settings.sidebar_right(),
     };
     let panel = ui.panel_size(side).context("obter o tamanho do terminal")?;
     let (mut app, events) = App::new(Setup {

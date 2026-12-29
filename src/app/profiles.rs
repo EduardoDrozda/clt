@@ -550,6 +550,9 @@ impl App {
     /// Esc (ou uma negativa) na janela aberta. O que saiu do seletor volta a
     /// ele; um formulário de perfil com alterações avisa antes de fechar.
     pub(super) fn cancel_overlay(&mut self) -> bool {
+        if matches!(self.overlay, Overlay::Themes { .. }) {
+            return self.cancel_themes();
+        }
         match &mut self.overlay {
             Overlay::Form(form) if form.is_profile() => {
                 if !form.try_cancel() {

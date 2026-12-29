@@ -14,137 +14,137 @@
 <text x="455.2" y="41" fill="#F59E0B" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> ● </text>
 <text x="480.4" y="41" fill="#7D8590" textLength="92.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">✳ Tech Lead</text>
 <text x="572.8" y="41" fill="#A371F7" textLength="16.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> •</text>
-<rect x="194.8" y="46" width="638.7" height="18" fill="#161B22"/>
-<text x="26.8" y="59" fill="#B8C2CC" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">app</text>
-<text x="194.8" y="59" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">╭</text>
-<text x="203.2" y="59" fill="#58A6FF" font-weight="bold" textLength="151.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Equipe — chat 01 </text>
-<text x="354.4" y="59" fill="#30363D" textLength="663.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">────────────────────────────────────────────────────────╮━━━━━━━━━━━━━━━━━━━━━━</text>
-<rect x="10.0" y="64" width="185.1" height="18" fill="#21262D"/>
-<rect x="194.8" y="64" width="638.7" height="18" fill="#161B22"/>
+<text x="26.8" y="59" fill="#A371F7" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">APP</text>
+<text x="236.8" y="59" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="245.2" y="59" fill="#58A6FF" textLength="109.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">━━━━━━━━━━━━━</text>
+<text x="354.4" y="59" fill="#30363D" textLength="663.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</text>
+<rect x="10.0" y="64" width="176.7" height="18" fill="#21262D"/>
+<rect x="186.4" y="64" width="655.5" height="18" fill="#161B22"/>
 <text x="10.0" y="77" fill="#58A6FF" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">▌</text>
 <text x="18.4" y="77" fill="#F59E0B" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">●</text>
 <text x="26.8" y="77" fill="#7D8590" textLength="33.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> 01 </text>
-<text x="60.4" y="77" fill="#A371F7" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">⌘ ⌘ ✳ </text>
-<text x="110.8" y="77" fill="#B8C2CC" font-weight="bold" textLength="75.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Novo chat</text>
-<text x="194.8" y="77" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="77" fill="#A371F7" font-weight="bold" textLength="285.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Execução 1 — Cadastro de clientes</text>
-<text x="824.8" y="77" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="82" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="95" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="95" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Situação             </text>
-<text x="388.0" y="95" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  concluída — 3 de 3 tarefas concluídas             </text>
-<text x="824.8" y="95" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="833.2" y="95" fill="#B8C2CC" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">emente o endpoint de c</text>
-<rect x="194.8" y="100" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="113" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="113" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Duração              </text>
-<text x="388.0" y="113" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  12 s                                              </text>
-<text x="824.8" y="113" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="833.2" y="113" fill="#B8C2CC" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">do em .clt/chats/01/ru</text>
-<rect x="194.8" y="118" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="131" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="131" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   api                </text>
-<text x="388.0" y="131" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  concluída                                         </text>
-<text x="824.8" y="131" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="833.2" y="131" fill="#B8C2CC" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ente. Escreva esse arq</text>
-<rect x="194.8" y="136" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="149" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="149" fill="#7D8590" textLength="327.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   Backend · aba Backend · trabalho 0 s</text>
-<text x="824.8" y="149" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="833.2" y="149" fill="#B8C2CC" textLength="176.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">o puder concluir, não</text>
-<rect x="194.8" y="154" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="167" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="167" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   testes             </text>
-<text x="388.0" y="167" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  concluída                                         </text>
-<text x="824.8" y="167" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="172" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="185" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="185" fill="#7D8590" textLength="243.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   QA · aba QA · trabalho 0 s</text>
-<text x="824.8" y="185" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="190" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="203" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="203" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   revisao            </text>
-<text x="388.0" y="203" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  concluída                                         </text>
-<text x="824.8" y="203" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="208" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="221" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="221" fill="#7D8590" textLength="361.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   Tech Lead · aba Tech Lead · trabalho 0 s</text>
-<text x="824.8" y="221" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="226" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="239" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="239" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Resultados           </text>
-<text x="388.0" y="239" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  .clt/chats/01/run-1                               </text>
-<text x="824.8" y="239" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="244" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="257" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="257" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Relatório            </text>
-<text x="388.0" y="257" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  .clt/chats/01/run-1/REPORT.md                     </text>
-<text x="824.8" y="257" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="262" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="275" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="824.8" y="275" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="280" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="293" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="293" fill="#A371F7" font-weight="bold" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Plano</text>
-<text x="824.8" y="293" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="298" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="311" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="311" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Arquivo              </text>
-<text x="388.0" y="311" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  .clt/chats/01/plan.toml                           </text>
-<text x="824.8" y="311" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="316" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="329" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="329" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Situação             </text>
-<text x="388.0" y="329" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  pronto: 3 tarefas                                 </text>
-<text x="824.8" y="329" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="334" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="347" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="347" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Nome                 </text>
-<text x="388.0" y="347" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  Cadastro de clientes                              </text>
-<text x="824.8" y="347" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="352" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="365" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="365" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   api                </text>
-<text x="388.0" y="365" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  Backend                                           </text>
-<text x="824.8" y="365" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="370" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="383" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="383" fill="#7D8590" textLength="562.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   Implemente o endpoint de cadastro e rode os testes. sim: aprovar</text>
-<text x="824.8" y="383" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="388" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="401" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="401" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   testes             </text>
-<text x="388.0" y="401" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  QA · depois de api                                </text>
-<text x="824.8" y="401" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="406" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="419" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="419" fill="#7D8590" textLength="394.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   Escreva os testes de integração do cadastro.</text>
-<text x="824.8" y="419" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="424" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="437" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="437" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   revisao            </text>
-<text x="388.0" y="437" fill="#B8C2CC" textLength="436.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  Tech Lead · depois de api, testes                 </text>
-<text x="824.8" y="437" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="442" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="455" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="455" fill="#7D8590" textLength="394.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   Revise o que foi feito e aponte o que falta.</text>
-<text x="824.8" y="455" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="460" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="473" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="824.8" y="473" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="478" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="491" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="491" fill="#A371F7" font-weight="bold" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Limites</text>
-<text x="824.8" y="491" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<rect x="194.8" y="496" width="781.5" height="18" fill="#161B22"/>
-<text x="194.8" y="509" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
-<text x="203.2" y="509" fill="#7D8590" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> ↓ +17</text>
-<text x="824.8" y="509" fill="#30363D" textLength="33.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│ │ </text>
+<text x="60.4" y="77" fill="#B8C2CC" font-weight="bold" textLength="75.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Novo chat</text>
+<text x="186.4" y="77" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">╭</text>
+<text x="194.8" y="77" fill="#58A6FF" font-weight="bold" textLength="151.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Equipe — chat 01 </text>
+<text x="346.0" y="77" fill="#30363D" textLength="495.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">──────────────────────────────────────────────────────────╮</text>
+<rect x="186.4" y="82" width="655.5" height="18" fill="#161B22"/>
+<text x="10.0" y="95" fill="#7D8590" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> ○ 02 </text>
+<text x="60.4" y="95" fill="#B8C2CC" textLength="84.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Pagamentos</text>
+<text x="186.4" y="95" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="95" fill="#A371F7" font-weight="bold" textLength="285.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Execução 1 — Cadastro de clientes</text>
+<text x="833.2" y="95" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="841.6" y="95" fill="#B8C2CC" textLength="176.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">mente o endpoint de c</text>
+<rect x="186.4" y="100" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="113" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="113" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Situação             </text>
+<text x="388.0" y="113" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  concluída — 3 de 3 tarefas concluídas              </text>
+<text x="833.2" y="113" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="841.6" y="113" fill="#B8C2CC" textLength="176.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">o em .clt/chats/01/ru</text>
+<rect x="186.4" y="118" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="131" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="131" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Duração              </text>
+<text x="388.0" y="131" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  12 s                                               </text>
+<text x="833.2" y="131" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="841.6" y="131" fill="#B8C2CC" textLength="176.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">nte. Escreva esse arq</text>
+<rect x="186.4" y="136" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="149" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="149" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   api                </text>
+<text x="388.0" y="149" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  concluída                                          </text>
+<text x="833.2" y="149" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="841.6" y="149" fill="#B8C2CC" textLength="168.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> puder concluir, não</text>
+<rect x="186.4" y="154" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="167" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="167" fill="#7D8590" textLength="327.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   Backend · aba Backend · trabalho 0 s</text>
+<text x="833.2" y="167" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="172" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="185" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="185" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   testes             </text>
+<text x="388.0" y="185" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  concluída                                          </text>
+<text x="833.2" y="185" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="190" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="203" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="203" fill="#7D8590" textLength="243.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   QA · aba QA · trabalho 0 s</text>
+<text x="833.2" y="203" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="208" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="221" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="221" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   revisao            </text>
+<text x="388.0" y="221" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  concluída                                          </text>
+<text x="833.2" y="221" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="226" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="239" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="239" fill="#7D8590" textLength="361.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   Tech Lead · aba Tech Lead · trabalho 0 s</text>
+<text x="833.2" y="239" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="244" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="257" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="257" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Resultados           </text>
+<text x="388.0" y="257" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  .clt/chats/01/run-1                                </text>
+<text x="833.2" y="257" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="262" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="275" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="275" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Relatório            </text>
+<text x="388.0" y="275" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  .clt/chats/01/run-1/REPORT.md                      </text>
+<text x="833.2" y="275" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="280" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="293" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="833.2" y="293" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="298" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="311" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="311" fill="#A371F7" font-weight="bold" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Plano</text>
+<text x="833.2" y="311" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="316" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="329" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="329" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Arquivo              </text>
+<text x="388.0" y="329" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  .clt/chats/01/plan.toml                            </text>
+<text x="833.2" y="329" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="334" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="347" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="347" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Situação             </text>
+<text x="388.0" y="347" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  pronto: 3 tarefas                                  </text>
+<text x="833.2" y="347" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="352" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="365" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="365" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Nome                 </text>
+<text x="388.0" y="365" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  Cadastro de clientes                               </text>
+<text x="833.2" y="365" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="370" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="383" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="383" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   api                </text>
+<text x="388.0" y="383" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  Backend                                            </text>
+<text x="833.2" y="383" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="388" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="401" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="401" fill="#7D8590" textLength="562.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   Implemente o endpoint de cadastro e rode os testes. sim: aprovar</text>
+<text x="833.2" y="401" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="406" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="419" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="419" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   testes             </text>
+<text x="388.0" y="419" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  QA · depois de api                                 </text>
+<text x="833.2" y="419" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="424" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="437" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="437" fill="#7D8590" textLength="394.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   Escreva os testes de integração do cadastro.</text>
+<text x="833.2" y="437" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="442" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="455" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="455" fill="#58A6FF" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   revisao            </text>
+<text x="388.0" y="455" fill="#B8C2CC" textLength="445.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">  Tech Lead · depois de api, testes                  </text>
+<text x="833.2" y="455" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="460" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="473" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="473" fill="#7D8590" textLength="352.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   Revise o que foi feito e aponte riscos.</text>
+<text x="833.2" y="473" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="478" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="491" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="833.2" y="491" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="186.4" y="496" width="789.9" height="18" fill="#161B22"/>
+<text x="186.4" y="509" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="203.2" y="509" fill="#7D8590" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> ↓ +18</text>
+<text x="833.2" y="509" fill="#30363D" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│  </text>
 <text x="858.4" y="509" fill="#7D8590" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Estado: </text>
 <text x="925.6" y="509" fill="#B8C2CC" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ocioso</text>
-<rect x="194.8" y="514" width="638.7" height="18" fill="#161B22"/>
-<text x="194.8" y="527" fill="#30363D" textLength="638.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">╰──────────────────────────────────────────────────────────────────────────╯</text>
-<text x="833.2" y="527" fill="#7D8590" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">─────────────────────╮</text>
+<rect x="186.4" y="514" width="655.5" height="18" fill="#161B22"/>
+<text x="186.4" y="527" fill="#30363D" textLength="655.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">╰────────────────────────────────────────────────────────────────────────────╯</text>
+<text x="841.6" y="527" fill="#7D8590" textLength="176.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">────────────────────╮</text>
 <text x="236.8" y="545" fill="#30363D" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
 <text x="245.2" y="545" fill="#7D8590" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
 <text x="262.0" y="545" fill="#7D8590" textLength="453.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">&gt; Tecle i para escrever um prompt · / abre os comandos</text>
@@ -156,7 +156,6 @@
 <text x="10.0" y="581" fill="#0D1117" font-weight="bold" textLength="84.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> CONSULTA </text>
 <text x="102.4" y="581" fill="#B8C2CC" textLength="100.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">↑↓ PgUp PgDn</text>
 <text x="203.2" y="581" fill="#7D8590" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Rolar</text>
-<text x="253.6" y="581" fill="#30363D" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> │ </text>
 <text x="278.8" y="581" fill="#B8C2CC" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Esc</text>
 <text x="304.0" y="581" fill="#7D8590" textLength="58.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve"> Fechar</text>
 </svg>

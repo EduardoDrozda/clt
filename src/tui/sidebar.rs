@@ -4,11 +4,12 @@
 //! um por linha:
 //!
 //! ```text
-//!   Nome da sessão
-//! ▌● 01 ⌘ ✳ Nome do chat  +2 •
+//!   NOME DA SESSÃO
+//! ▌● 01 Nome do chat  +2 •
 //! ```
 //!
-//! indicador de seleção, estado do chat, número, ícones dos agentes, nome,
+//! O nome da sessão vai em maiúsculas e em roxo, com uma linha em branco
+//! antes de cada sessão. No chat: indicador de seleção, estado, número, nome,
 //! quantidade de terminais comuns (`+N`) e um marcador de saída não vista
 //! (`•`) ou de campainha (`!`).
 //!
@@ -35,8 +36,6 @@ use crate::terminal::Rgb;
 const HEADER_ROWS: u16 = 1;
 /// Colunas do começo da linha: seleção, situação, espaço, id (2), espaço.
 const PREFIX_COLS: usize = 6;
-/// Colunas mínimas reservadas ao nome antes de cortar ícones.
-const MIN_NAME_COLS: usize = 4;
 const TITLE: &str = " SESSÕES";
 
 pub fn render(
@@ -61,20 +60,33 @@ pub fn render(
     let selected = app.selected_row();
     let visible = usize::from(area.height.saturating_sub(HEADER_ROWS));
 
+    // O que é desenhado, linha a linha: as sessões e os chats, com uma
+    // linha em branco antes de cada sessão que não seja a primeira.
+    let mut shown: Vec<Option<usize>> = Vec::with_capacity(rows.len() + 4);
+    for (index, row) in rows.iter().enumerate() {
+        if index > 0 && matches!(row, Row::Session(_)) {
+            shown.push(None);
+        }
+        shown.push(Some(index));
+    }
+    let selected_line = selected.and_then(|s| shown.iter().position(|line| *line == Some(s)));
+
     // A lista rola o mínimo necessário para manter a seleção à vista.
-    let mut offset = state.sidebar_offset.min(rows.len().saturating_sub(visible));
-    if let Some(selected) = selected {
-        if selected < offset {
-            offset = selected;
-        } else if visible > 0 && selected >= offset + visible {
-            offset = selected + 1 - visible;
+    let mut offset = state
+        .sidebar_offset
+        .min(shown.len().saturating_sub(visible));
+    if let Some(line) = selected_line {
+        if line < offset {
+            offset = line;
+        } else if visible > 0 && line >= offset + visible {
+            offset = line + 1 - visible;
         }
     }
     state.sidebar_offset = offset;
 
     // Título e, quando a lista não cabe, a posição dentro dela.
     let mut title = vec![Span::styled(TITLE, theme.dim())];
-    if rows.len() > visible {
+    if shown.len() > visible {
         let position = format!("{}/{} ", selected.map_or(0, |s| s + 1), rows.len());
         let gap = usize::from(area.width).saturating_sub(TITLE.width() + position.width());
         title.push(Span::styled(" ".repeat(gap), theme.dim()));
@@ -94,13 +106,11 @@ pub fn render(
     }
 
     let width = usize::from(area.width);
-    for (line, (index, row)) in rows
-        .iter()
-        .enumerate()
-        .skip(offset)
-        .take(visible)
-        .enumerate()
-    {
+    for (line, index) in shown.iter().skip(offset).take(visible).enumerate() {
+        let Some(index) = *index else {
+            continue;
+        };
+        let row = &rows[index];
         let y = area.y + HEADER_ROWS + line as u16;
         let is_selected = selected == Some(index);
         let content = match row {
@@ -130,14 +140,16 @@ fn session_line<'a>(
     width: usize,
 ) -> Line<'a> {
     let bg = if selected { theme::SELECTED } else { theme::BG };
-    let name = truncate(&session.name, width.saturating_sub(2));
+    // O nome da sessão vai em maiúsculas e em roxo: é o título de um grupo
+    // de chats, e não se confunde com eles.
+    let name = truncate(&session.name.to_uppercase(), width.saturating_sub(2));
     let padding = width.saturating_sub(2 + name.width());
     Line::from(vec![
         selection_bar(app, theme, selected, bg),
         Span::styled(" ", theme.style(theme::TEXT, bg)),
         Span::styled(
             name,
-            theme.style(theme::TEXT, bg).add_modifier(Modifier::BOLD),
+            theme.style(theme::PURPLE, bg).add_modifier(Modifier::BOLD),
         ),
         Span::styled(" ".repeat(padding), theme.style(theme::TEXT, bg)),
     ])
@@ -191,24 +203,8 @@ fn chat_line<'a>(
     }
     let suffix_cols: usize = suffix.iter().map(Span::width).sum();
 
-    // Ícones dos agentes: entram os que couberem sem espremer o nome.
-    let icons: Vec<&str> = chat.agents().map(|tab| tab.icon()).collect();
-    let room = width.saturating_sub(PREFIX_COLS + suffix_cols + MIN_NAME_COLS);
-    let mut shown = icons.len().min(room / 2);
-    let cut = shown < icons.len();
-    if cut && shown > 0 {
-        // Uma das posições passa a indicar que há mais agentes.
-        shown -= 1;
-    }
-    let mut icon_text: String = icons[..shown]
-        .iter()
-        .map(|icon| format!("{icon} "))
-        .collect();
-    if cut && room >= 2 {
-        icon_text.push_str("… ");
-    }
-
-    let used = PREFIX_COLS + icon_text.width() + suffix_cols;
+    // Os agentes do chat não aparecem aqui: estão nas abas dele.
+    let used = PREFIX_COLS + suffix_cols;
     let name = truncate(chat.name(), width.saturating_sub(used));
     let padding = width.saturating_sub(used + name.width());
 
@@ -216,7 +212,6 @@ fn chat_line<'a>(
         bar,
         Span::styled(mark, over(mark_color)),
         Span::styled(format!(" {:02} ", chat.id()), secondary),
-        Span::styled(icon_text, over(theme::PURPLE)),
         Span::styled(name, name_style),
         Span::styled(" ".repeat(padding), secondary),
     ];

@@ -3582,6 +3582,8 @@ na biblioteca de comandos.
 | `interface.mouse` | sim | sim/não | ao reabrir o CLT |
 | `interface.sidebar` | sim | sim/não | na hora |
 | `interface.sidebar_width` | automática (0) | 0 a 60 colunas; a largura usada fica entre 12 e metade da janela | na hora |
+| `interface.sidebar_side` | esquerda | esquerda, direita ([ADR-109](#adr-109)) | na hora |
+| `interface.theme` | clt | clt, roxo, verde, azul, dracula ([ADR-109](#adr-109)) | na hora |
 | `interface.blink` | sim | sim/não | na hora |
 | `prompt.submit_pause_ms` | 150 | 0 a 5000 ms | nos terminais abertos a partir da mudança |
 | `prompt.reaction_timeout_ms` | 1000 | 200 a 10000 ms | nos terminais abertos a partir da mudança |
@@ -5339,3 +5341,113 @@ lista de processos do sistema enquanto o comando roda, e fica no histórico
 do shell: para instruções que não devam ficar ali, `--prompt-file`. Seis
 testes de unidade e um de ponta a ponta, com o binário real; não houve
 revisão independente.
+
+<a id="adr-107"></a>
+
+## ADR-107 — Respiro no layout e sessões destacadas na barra lateral
+
+**Contexto.** Pedido do usuário em 2026-12-29, vendo as telas: "as
+informações estão muito coladas uma na outra, precisamos de um respiro
+entre as funcionalidades"; e, sobre a barra lateral: sessões sempre em
+maiúsculas, em roxo, e sem o ícone do CLI (Claude, Codex…) na frente do
+nome do chat.
+
+**Decisão.**
+
+- **Uma linha em branco entre o terminal e a barra de contexto.** O painel
+  do programa fica uma linha menor (janela de 100×30: 75×21).
+- **Os campos das barras são separados por três espaços**, sem o traço
+  vertical: a barra de contexto, o rodapé e o cabeçalho ficam mais leves, e
+  cabem os mesmos campos.
+- **Uma coluna de margem dentro das janelas** (comandos, formulários,
+  avisos), quando a janela do terminal comporta.
+- **Na barra lateral**, o nome da sessão vai em maiúsculas e em roxo, com
+  uma linha em branco antes de cada sessão a partir da segunda. A linha do
+  chat tem o indicador de estado, o número e o nome — o ícone do provedor
+  continua na aba, que é onde ele distingue um agente do outro.
+- Uma linha em branco logo abaixo do título "SESSÕES" foi experimentada e
+  retirada a pedido do usuário no mesmo dia: afastava demais o título da
+  lista.
+
+**Limites.** O nome em maiúsculas é só como ele é desenhado: o nome
+guardado, os comandos e as buscas não mudam. Em janelas estreitas a barra
+de contexto continua descartando os campos que não cabem.
+
+<a id="adr-108"></a>
+
+## ADR-108 — Tela inicial com o prompt no meio e agente padrão
+
+**Contexto.** Pedido do usuário em 2026-12-29: ter um agente padrão — "caso
+eu não escolha um ele já abre o default" — e uma tela inicial como a dos
+assistentes de chat, com a caixa do prompt no meio e, abaixo dela, o
+agente que vai responder.
+
+**Decisão.**
+
+- **Um chat sem abas mostra a tela inicial**: a marca, a caixa do prompt
+  centralizada (até 78 colunas) e, abaixo dela, o agente que o prompt vai
+  abrir — ícone, nome, CLI, modelo e esforço do perfil. A barra de
+  contexto fica na última linha. Com uma aba aberta, tudo volta ao lugar
+  de sempre.
+- **Enter com um prompt escrito abre esse agente e entrega o prompt.** O
+  prompt espera o CLI abrir: é entregue quando o programa já escreveu algo
+  e a tela dele ficou 700 ms parada, pelo mesmo caminho de um prompt
+  digitado (a guarda do [ADR-014](#adr-014) continua valendo — um diálogo
+  de confirmação do CLI não é respondido). Um prompt de várias linhas
+  espera também a colagem delimitada. Se o agente encerrar antes, ou não
+  ficar pronto em 60 s, o texto volta para a área de entrada, com um
+  aviso.
+- **O agente padrão** é o definido com `/default-agent <perfil>`; sem
+  isso, o primeiro perfil cujo CLI está instalado. `/default-agent nenhum`
+  desfaz. Fica no banco (chave `agents.default`, o número do perfil): um
+  perfil renomeado continua sendo o padrão, e um removido deixa de ser.
+- **Tab, na caixa do prompt da tela inicial, troca o agente** só daquela
+  vez (vale até fechar o CLT); o padrão não muda. Ali, quem volta à
+  navegação é o Esc.
+- **O CLT continua abrindo em modo de navegação**: `i` leva à caixa do
+  prompt. Abrir já escrevendo tiraria as teclas de navegação de quem abre o
+  CLT para retomar um chat.
+
+**Limites.** "Pronto" é um indício (a tela parou), não uma garantia: um CLI
+que demore mais de 700 ms calado antes de aceitar texto pode receber o
+prompt cedo. O agente padrão não é configurável pelo `config.toml` nem pela
+linha de comando. Nenhum CLI real foi usado para conferir a entrega do
+primeiro prompt — só o simulador.
+
+<a id="adr-109"></a>
+
+## ADR-109 — Temas, lado da barra lateral e fundo do terminal
+
+**Contexto.** Pedido do usuário em 2026-12-29: escolher o lado da barra
+lateral (e a largura, que já existia), ter temas prontos — "roxo, verde,
+azul, drácula" — oferecidos na primeira execução, e tirar as "barras
+pretas nas laterais" da janela.
+
+**Decisão.**
+
+- **`interface.sidebar_side`**: `esquerda` (padrão) ou `direita`. O painel
+  tem o mesmo tamanho nos dois casos — trocar de lado não redimensiona os
+  programas.
+- **`interface.theme`**: `clt` (o de fábrica), `roxo`, `verde`, `azul` e
+  `dracula`. Um tema troca as onze cores da interface — fundos, bordas,
+  textos e as cores de estado e de modo. No código as cores continuam
+  escritas pelos nomes de fábrica; a troca acontece em um ponto só, na
+  conversão para a cor que vai à tela.
+- **Nenhum tema tem branco** (a especificação não permite): o texto do
+  Drácula é um tom abaixo do original, que é quase branco.
+- **Na primeira abertura, o CLT oferece a escolha** (a janela de `/theme`):
+  o tema marcado já aparece na tela, Enter adota e Esc fica com o de
+  fábrica. Qualquer das duas respostas é guardada, e a janela não volta
+  sozinha. "Primeira" quer dizer: ninguém definiu o tema — nem no CLT, nem
+  no `config.toml`, nem com `--theme`.
+- **O fundo do terminal hospedeiro recebe a cor do tema** (OSC 11) e volta
+  ao que era na saída (OSC 111). O terminal deixa uma margem em volta das
+  células, pintada com a cor dele: eram as faixas de outra cor nas bordas.
+
+**Limites.** As cores que os programas emulados pedem não mudam com o tema,
+a não ser as que coincidem com as de fábrica do CLT (o fundo e o texto
+padrão dos terminais, por exemplo), que acompanham. Um terminal que ignore
+OSC 11 continua com as faixas; se o CLT for morto sem chance de sair
+(SIGKILL), o fundo só volta ao reabrir o terminal ou a aba. Não há temas
+definidos pelo usuário. Os temas foram conferidos por testes e por captura
+de tela no tmux, não em cada emulador de terminal.

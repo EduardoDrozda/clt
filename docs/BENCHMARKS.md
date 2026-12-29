@@ -142,7 +142,10 @@ contínua e na latência de uma tecla, sempre para o mesmo lado) também: ver
 - Kernel: 6.18.58.1-microsoft-standard-WSL2
 - Compilador: rustc 1.101.0 (4fe83d837 2026-12-22)
 - CLT: 0.1.0 (perfil de release, LTO)
-- Janela: 148×43 (painel dos programas: 120×35); scrollback padrão: 2000 linhas
+- Janela: 148×43 (painel dos programas: 120×35) nas medições registradas
+  aqui; desde o [ADR-107](DECISIONS.md#adr-107) a interface tem uma linha a
+  mais, e o benchmark passou a usar 148×44 para manter o painel — nenhuma
+  medição foi refeita depois disso; scrollback padrão: 2000 linhas
 - Binário `clt`: 4.95 MiB
 
 ### Binário `clt` real (medido de fora, em um PTY)

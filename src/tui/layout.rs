@@ -5,6 +5,7 @@
 //! │ barra   │ abas                                       │
 //! │ lateral │ régua                                      │
 //! │         │ painel do terminal                         │
+//! │         │ (uma linha em branco: o respiro)           │
 //! │         │ barra de contexto                          │
 //! │         │ ╭ área de entrada: uma caixa com ──────────╮ │
 //! │         │ │ 1 ou mais linhas de texto                │ │
@@ -32,9 +33,12 @@ pub const MIN_HEIGHT: u16 = 10;
 
 /// Linhas da borda da área de entrada (em cima e embaixo).
 pub const INPUT_FRAME_ROWS: u16 = 2;
-/// Linhas fixas da moldura: cabeçalho, abas, régua, contexto, a área de
-/// entrada com uma linha de texto e o rodapé.
-const CHROME_ROWS: u16 = 6 + INPUT_FRAME_ROWS;
+/// Linha em branco entre o painel do terminal e a barra de contexto: separa
+/// o que o programa desenha do que é do CLT.
+pub const PANEL_GAP_ROWS: u16 = 1;
+/// Linhas fixas da moldura: cabeçalho, abas, régua, o respiro, contexto, a
+/// área de entrada com uma linha de texto e o rodapé.
+const CHROME_ROWS: u16 = 6 + PANEL_GAP_ROWS + INPUT_FRAME_ROWS;
 /// Máximo de linhas de texto da área de entrada.
 pub const MAX_INPUT_ROWS: u16 = 8;
 /// Largura da barra lateral (com a coluna divisória): um quarto da janela,
@@ -53,6 +57,8 @@ pub struct Side {
     pub enabled: bool,
     /// Largura escolhida nas configurações. `None`: automática.
     pub width: Option<u16>,
+    /// À direita da janela, e não à esquerda.
+    pub right: bool,
 }
 
 impl Side {
@@ -61,6 +67,7 @@ impl Side {
         Self {
             enabled: app.sidebar_enabled(),
             width: app.settings().sidebar_width(),
+            right: app.settings().sidebar_right(),
         }
     }
 }
@@ -71,6 +78,7 @@ impl From<bool> for Side {
         Self {
             enabled,
             width: None,
+            right: false,
         }
     }
 }
@@ -104,6 +112,9 @@ pub struct Regions {
     pub panel: Rect,
     pub context: Rect,
     pub input: Rect,
+    /// Só na tela inicial de um chat sem abas: o que fica logo abaixo da
+    /// caixa do prompt (o agente que ele abre, as teclas).
+    pub below: Rect,
     pub footer: Rect,
 }
 
@@ -114,9 +125,15 @@ impl Regions {
     pub fn compute(area: Rect, sidebar: impl Into<Side>, input_rows: u16) -> Self {
         let body_y = area.y + 1;
         let body_height = area.height.saturating_sub(2);
+        let sidebar = sidebar.into();
         let side = sidebar_width(area.width, sidebar);
-        let x = area.x + side;
         let width = area.width - side;
+        // À direita, a divisória vem antes da barra; à esquerda, depois.
+        let (x, bar_x, divider_x) = if sidebar.right {
+            (area.x, area.x + width + side.min(1), area.x + width)
+        } else {
+            (area.x + side, area.x, area.x + side.saturating_sub(1))
+        };
 
         let pty_rows = area.height.saturating_sub(CHROME_ROWS);
         let input_rows = input_rows.clamp(1, max_input_rows(pty_rows));
@@ -125,18 +142,17 @@ impl Regions {
 
         Self {
             header: Rect::new(area.x, area.y, area.width, 1),
-            sidebar: Rect::new(area.x, body_y, side.saturating_sub(1), body_height),
-            divider: Rect::new(
-                area.x + side.saturating_sub(1),
-                body_y,
-                side.min(1),
-                body_height,
-            ),
+            sidebar: Rect::new(bar_x, body_y, side.saturating_sub(1), body_height),
+            divider: Rect::new(divider_x, body_y, side.min(1), body_height),
             tabs: row(0, 1),
             rule: row(1, 1),
             panel: row(2, panel_rows),
-            context: row(2 + panel_rows, 1),
-            input: row(3 + panel_rows, input_rows + INPUT_FRAME_ROWS),
+            context: row(2 + panel_rows + PANEL_GAP_ROWS, 1),
+            input: row(
+                3 + panel_rows + PANEL_GAP_ROWS,
+                input_rows + INPUT_FRAME_ROWS,
+            ),
+            below: Rect::default(),
             footer: Rect::new(
                 area.x,
                 area.y + area.height.saturating_sub(1),
@@ -144,6 +160,30 @@ impl Regions {
                 1,
             ),
         }
+    }
+
+    /// As regiões da tela inicial de um chat sem abas: a caixa do prompt,
+    /// com `box_cols` colunas, sai do pé e vai para o meio do painel, com a
+    /// marca acima e o agente abaixo; a barra de contexto fica na última
+    /// linha. Sem altura para tudo, a marca é a primeira a encolher.
+    pub fn home(mut self, box_cols: u16) -> Self {
+        let top = self.panel.y;
+        let end = self.input.y + self.input.height;
+        let input_rows = self.input.height;
+        // O que sobra para a marca e para o que fica abaixo da caixa.
+        let free = (end - top).saturating_sub(1 + input_rows);
+        let agent = free.min(1);
+        let logo = super::home::LOGO_ROWS.min(free - agent);
+        let below = agent + (super::home::BELOW_ROWS - 1).min(free - agent - logo);
+        let pad = (free - logo - below) / 2;
+        let width = box_cols.min(self.panel.width);
+        let x = self.panel.x + (self.panel.width - width) / 2;
+        let input_y = top + pad + logo;
+        self.context = Rect::new(self.panel.x, end - 1, self.panel.width, 1);
+        self.panel = Rect::new(self.panel.x, top, self.panel.width, pad + logo);
+        self.input = Rect::new(x, input_y, width, input_rows);
+        self.below = Rect::new(x, input_y + input_rows, width, below);
+        self
     }
 
     /// A janela comporta a interface?
@@ -188,12 +228,13 @@ mod tests {
         assert_eq!(r.divider, Rect::new(24, 1, 1, 28));
         assert_eq!(r.tabs, Rect::new(25, 1, 75, 1));
         assert_eq!(r.rule, Rect::new(25, 2, 75, 1));
-        assert_eq!(r.panel, Rect::new(25, 3, 75, 22));
+        assert_eq!(r.panel, Rect::new(25, 3, 75, 21));
+        // Uma linha em branco separa o painel da barra de contexto.
         assert_eq!(r.context, Rect::new(25, 25, 75, 1));
         // A caixa de entrada: uma linha de texto entre as duas da borda.
         assert_eq!(r.input, Rect::new(25, 26, 75, 3));
         assert_eq!(r.footer, Rect::new(0, 29, 100, 1));
-        assert_eq!(panel_size(100, 30, true), TermSize::new(75, 22));
+        assert_eq!(panel_size(100, 30, true), TermSize::new(75, 21));
     }
 
     #[test]
@@ -208,8 +249,8 @@ mod tests {
         let r = Regions::compute(Rect::new(0, 0, 60, 20), true, 1);
         assert_eq!(r.sidebar.width, 0);
         assert_eq!(r.divider.width, 0);
-        assert_eq!(r.panel, Rect::new(0, 3, 60, 12));
-        assert_eq!(panel_size(100, 30, false), TermSize::new(100, 22));
+        assert_eq!(r.panel, Rect::new(0, 3, 60, 11));
+        assert_eq!(panel_size(100, 30, false), TermSize::new(100, 21));
     }
 
     #[test]
@@ -224,7 +265,7 @@ mod tests {
         assert_eq!(grown.context.y, base.context.y - 3);
         assert_eq!(grown.footer, base.footer);
         // O tamanho pedido aos programas não depende do rascunho.
-        assert_eq!(panel_size(100, 30, true), TermSize::new(75, 22));
+        assert_eq!(panel_size(100, 30, true), TermSize::new(75, 21));
 
         // Há um teto, e o painel nunca perde mais da metade das linhas.
         assert_eq!(
@@ -232,7 +273,7 @@ mod tests {
             MAX_INPUT_ROWS + INPUT_FRAME_ROWS
         );
         let short = Regions::compute(Rect::new(0, 0, 100, 14), true, 50);
-        assert_eq!(short.input.height, 4 + INPUT_FRAME_ROWS);
+        assert_eq!(short.input.height, 3 + INPUT_FRAME_ROWS);
         assert_eq!(short.panel.height, 3);
         assert_eq!(
             Regions::compute(window, true, 0).input.height,
@@ -241,7 +282,7 @@ mod tests {
         // Todas as regiões cabem na janela, uma embaixo da outra.
         for rows in [1, 4, 50] {
             let r = Regions::compute(window, true, rows);
-            assert_eq!(r.context.y, r.panel.y + r.panel.height);
+            assert_eq!(r.context.y, r.panel.y + r.panel.height + PANEL_GAP_ROWS);
             assert_eq!(r.input.y, r.context.y + 1);
             assert_eq!(r.input.y + r.input.height, r.footer.y);
         }
@@ -270,6 +311,7 @@ mod tests {
         let side = |width: u16| Side {
             enabled: true,
             width: Some(width),
+            right: false,
         };
         assert_eq!(sidebar_width(120, side(34)), 34);
         // Nem estreita a ponto de não mostrar nada, nem mais que metade.
@@ -281,16 +323,18 @@ mod tests {
         let hidden = Side {
             enabled: false,
             width: Some(34),
+            right: false,
         };
         assert_eq!(sidebar_width(120, hidden), 0);
         // O painel fica com o resto da largura.
-        assert_eq!(panel_size(120, 30, side(34)), TermSize::new(86, 22));
-        assert_eq!(panel_size(120, 30, true), TermSize::new(92, 22));
+        assert_eq!(panel_size(120, 30, side(34)), TermSize::new(86, 21));
+        assert_eq!(panel_size(120, 30, true), TermSize::new(92, 21));
         assert_eq!(
             Side::from(true),
             Side {
                 enabled: true,
-                width: None
+                width: None,
+                right: false,
             }
         );
     }

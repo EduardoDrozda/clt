@@ -869,11 +869,17 @@ fn focus_cycles_through_navigation_input_and_terminal() {
         h.app.apply(action);
         h.app.mode()
     };
-    // Sem terminal, o ciclo tem só dois pontos.
+    // Sem terminal é a tela inicial: da área de entrada, Tab troca o
+    // agente que o prompt vai abrir, e quem volta à navegação é o Esc.
     assert_eq!(step(&mut h, Action::FocusNext), Mode::Input);
-    assert_eq!(step(&mut h, Action::FocusNext), Mode::Navigation);
+    let first = h.app.home_agent().map(|profile| profile.id);
+    assert_eq!(step(&mut h, Action::FocusNext), Mode::Input);
+    assert_ne!(h.app.home_agent().map(|profile| profile.id), first);
     assert_eq!(step(&mut h, Action::FocusPrev), Mode::Input);
-    assert_eq!(step(&mut h, Action::FocusPrev), Mode::Navigation);
+    assert_eq!(h.app.home_agent().map(|profile| profile.id), first);
+    assert_eq!(step(&mut h, Action::FocusNavigation), Mode::Navigation);
+    assert_eq!(step(&mut h, Action::FocusPrev), Mode::Input);
+    assert_eq!(step(&mut h, Action::FocusNavigation), Mode::Navigation);
 
     h.open_agent();
     assert_eq!(step(&mut h, Action::FocusNavigation), Mode::Navigation);
@@ -964,7 +970,10 @@ fn prompt_is_kept_when_it_cannot_be_delivered() {
     assert!(h.app.apply(Action::SubmitPrompt));
     assert_eq!(h.draft().text(), "sem destino");
     let notice = h.app.notice().expect("aviso");
-    assert!(notice.text.contains("abra um agente"), "{}", notice.text);
+    // Sem abas, o prompt abriria o agente padrão — que aqui não está
+    // instalado: nada é enviado, e o aviso diz por quê.
+    assert!(notice.text.contains("indisponível"), "{}", notice.text);
+    assert!(h.app.tabs().is_empty());
 
     // Processo já encerrado: o rascunho também fica.
     h.app.open_command("exit 0").expect("abrir");
@@ -2766,9 +2775,9 @@ fn the_slash_key_opens_the_command_library() {
     let view = h.palette();
     assert_eq!((view.line, view.cursor), ("/", 1));
     // Todos os comandos, na ordem da especificação, com o primeiro marcado.
-    assert_eq!(view.items.len(), 25);
+    assert_eq!(view.items.len(), 27);
     assert_eq!(view.items[0].label, "/help [comando]");
-    assert_eq!(view.items[24].label, "/quit");
+    assert_eq!(view.items[26].label, "/quit");
     assert_eq!(view.selected, Some(0));
     assert_eq!(view.headline, "/help [comando]");
     assert_eq!(view.hint, "Lista os comandos ou detalha um.");
@@ -9201,4 +9210,156 @@ fn removing_the_chat_or_quitting_ends_the_run_with_a_report() {
     );
     h.pump_until("o agente encerrado", |app| app.running_count() == 0);
     assert!(h.app.team_due().is_none());
+}
+
+// -- tela inicial, agente padrão e temas ------------------------------------
+
+#[test]
+fn a_prompt_on_the_home_screen_opens_the_default_agent_and_reaches_it() {
+    let mut h = Harness::new();
+    let fake = FakeCli::new("codex");
+    let id = h.fake_profile("Dev", &fake);
+    assert!(h.app.is_home());
+    // Sem padrão definido vale o primeiro perfil instalado — só o falso é.
+    assert!(h.app.chosen_default_agent().is_none());
+    assert_eq!(h.app.default_agent().map(|profile| profile.id), Some(id));
+
+    let notice = h.command_notice("/default-agent Dev");
+    assert_eq!(notice, "agente padrão: Dev");
+    assert_eq!(h.app.settings().default_agent(), Some(id.0));
+    assert_eq!(h.app.home_agent().map(|profile| profile.id), Some(id));
+
+    // O prompt abre o agente e fica à espera de ele estar pronto.
+    h.app.apply(Action::FocusInput);
+    h.type_prompt("do início");
+    assert!(h.app.apply(Action::SubmitPrompt));
+    assert!(!h.app.is_home());
+    assert_eq!(h.app.tabs().len(), 1);
+    assert_eq!(h.app.tabs()[0].label, "Dev");
+    assert!(h.draft().is_empty(), "o rascunho seguiu com o agente");
+    assert!(h.app.first_due().is_some());
+    let notice = h.app.notice().expect("aviso").text.clone();
+    assert!(notice.contains("Dev: abrindo"), "{notice}");
+
+    // Com a tela do agente parada, o prompt é entregue — uma vez só.
+    wait_until("o prompt entregue", || {
+        h.pump();
+        h.app.first_tick();
+        h.app.first_due().is_none()
+    });
+    let text = wait_for_text(h.app.active_terminal().unwrap(), "resposta: DO INÍCIO");
+    assert_eq!(text.matches("resposta: DO INÍCIO").count(), 1, "{text}");
+
+    // O padrão é desfeito pelo mesmo comando.
+    let notice = h.command_notice("/default-agent nenhum");
+    assert!(notice.contains("o primeiro instalado (Dev)"), "{notice}");
+    assert_eq!(h.app.settings().default_agent(), None);
+    h.command("/default-agent Ninguém");
+    let shown = format!("{:?}", h.app.overlay());
+    assert!(shown.contains("Ninguém"), "{shown}");
+}
+
+#[test]
+fn the_default_agent_is_kept_across_restarts_and_survives_its_removal() {
+    let db = temp_dir("app-padrao-db").join("clt.db");
+    let dir = temp_dir("app-padrao-dir");
+    // Como na abertura de verdade: as configurações guardadas são lidas
+    // do banco antes de a aplicação começar.
+    let open = || {
+        let store = Store::open(&db).expect("abrir o banco");
+        let stored = store.settings().expect("ler as configurações");
+        let settings = Settings::load(None, &stored, &Overrides::default());
+        assert!(settings.problems().is_empty(), "{:?}", settings.problems());
+        Harness::build(
+            store,
+            dir.clone(),
+            EngineConfig::default(),
+            settings,
+            temp_dir("app-padrao-home"),
+            None,
+        )
+    };
+    let fake = FakeCli::new("codex");
+    let id = {
+        let mut h = open();
+        let id = h.fake_profile("Líder", &fake);
+        h.command("/default-agent Líder");
+        id
+    };
+    let mut h = open();
+    assert_eq!(
+        h.app.chosen_default_agent().map(|profile| profile.id),
+        Some(id)
+    );
+    // Removido o perfil, o padrão volta a ser o primeiro disponível: o
+    // número guardado não aponta para outro perfil.
+    h.command("/remove-agent Líder");
+    h.app.apply(Action::OverlayAccept);
+    h.app.apply(Action::OverlayCancel);
+    assert!(h.app.chosen_default_agent().is_none());
+    assert!(h.app.default_agent().is_some());
+}
+
+#[test]
+fn the_theme_window_previews_and_the_choice_is_stored() {
+    let mut h = Harness::new();
+    // Ninguém escolheu um tema: a primeira abertura oferece a escolha.
+    assert!(!h.app.settings().theme_chosen());
+    assert!(h.app.offer_theme());
+    assert_eq!(*h.app.overlay(), Overlay::Themes { selected: 0 });
+    assert_eq!(h.app.theme_name(), "clt");
+
+    // O tema marcado já é o da tela; o das configurações só muda no Enter.
+    h.app.apply(Action::OverlayDown);
+    assert_eq!(*h.app.overlay(), Overlay::Themes { selected: 1 });
+    assert_eq!(h.app.theme_name(), "roxo");
+    assert_eq!(h.app.settings().theme(), "clt");
+    h.app.apply(Action::OverlayUp);
+    h.app.apply(Action::OverlayUp);
+    assert_eq!(h.app.theme_name(), "dracula");
+    h.app.apply(Action::OverlayPick(2));
+    assert_eq!(h.app.theme_name(), "verde");
+
+    // Esc mantém o que estava — e conta como escolha: não é oferecido de novo.
+    h.app.apply(Action::OverlayCancel);
+    assert_eq!(*h.app.overlay(), Overlay::None);
+    assert_eq!(h.app.theme_name(), "clt");
+    assert!(h.app.settings().theme_chosen());
+    assert!(!h.app.offer_theme());
+
+    // /theme abre a mesma janela; Enter adota o marcado.
+    h.command("/theme");
+    assert_eq!(*h.app.overlay(), Overlay::Themes { selected: 0 });
+    h.app.apply(Action::OverlayPick(4));
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(*h.app.overlay(), Overlay::None);
+    assert_eq!(h.app.settings().theme(), "dracula");
+    assert_eq!(h.app.theme_name(), "dracula");
+
+    // Pelo nome, direto; um nome que não existe diz quais existem.
+    let notice = h.command_notice("/theme azul");
+    assert_eq!(notice, "interface.theme: azul");
+    assert_eq!(h.app.theme_name(), "azul");
+    // O erro aparece na própria biblioteca, que fica aberta.
+    h.command("/theme rosa");
+    let shown = format!("{:?}", h.app.overlay());
+    assert!(shown.contains("clt, roxo, verde, azul, dracula"), "{shown}");
+    h.app.apply(Action::OverlayCancel);
+    assert_eq!(h.app.theme_name(), "azul");
+    // "padrão" desfaz, como em qualquer configuração.
+    h.command("/settings interface.theme padrão");
+    assert_eq!(h.app.theme_name(), "clt");
+}
+
+#[test]
+fn the_sidebar_side_is_a_setting() {
+    let mut h = Harness::new();
+    assert!(!h.app.settings().sidebar_right());
+    let notice = h.command_notice("/settings interface.sidebar_side direita");
+    assert_eq!(notice, "interface.sidebar_side: direita");
+    assert!(h.app.settings().sidebar_right());
+    h.command("/settings interface.sidebar_side centro");
+    let shown = format!("{:?}", h.app.overlay());
+    assert!(shown.contains("esquerda, direita"), "{shown}");
+    assert!(h.app.settings().sidebar_right());
 }

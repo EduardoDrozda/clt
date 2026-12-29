@@ -2,6 +2,7 @@
 
 mod chat;
 mod context_bar;
+mod home;
 pub mod indicator;
 mod input;
 pub mod layout;
@@ -40,6 +41,8 @@ pub use input::{map_event, to_key_input};
 static MOUSE_CAPTURED: AtomicBool = AtomicBool::new(false);
 static KEYBOARD_ENHANCED: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// O CLT mudou a cor de fundo do terminal hospedeiro (e deve devolvê-la).
+static HOST_BG: AtomicBool = AtomicBool::new(false);
 
 /// Opções da interface.
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +62,8 @@ pub struct Ui {
     cursor: Option<CursorShape>,
     /// O próximo quadro repinta a tela inteira.
     repaint: bool,
+    /// A cor de fundo pedida ao terminal hospedeiro.
+    host_bg: Option<crate::terminal::Rgb>,
 }
 
 impl Ui {
@@ -96,6 +101,7 @@ impl Ui {
             state: ViewState::default(),
             cursor: None,
             repaint: false,
+            host_bg: None,
         })
     }
 
@@ -111,6 +117,10 @@ impl Ui {
         }
         if MOUSE_CAPTURED.swap(false, Ordering::SeqCst) {
             let _ = execute!(stdout, DisableMouseCapture);
+        }
+        if HOST_BG.swap(false, Ordering::SeqCst) {
+            // OSC 111: o fundo volta a ser o da configuração do terminal.
+            let _ = write!(stdout, "\x1b]111\x1b\\");
         }
         let _ = execute!(
             stdout,
@@ -150,6 +160,22 @@ impl Ui {
         } else {
             Ok(())
         };
+        self.theme.set_scheme(app.theme_name());
+        // O fundo do próprio terminal hospedeiro passa a ser o do tema
+        // (OSC 11): sem isso, a margem que o terminal deixa em volta das
+        // células aparece com a cor dele — faixas de outra cor nas bordas.
+        let background = self.theme.scheme().colors[0];
+        if self.host_bg != Some(background) {
+            self.host_bg = Some(background);
+            HOST_BG.store(true, Ordering::SeqCst);
+            write!(
+                self.terminal.backend_mut(),
+                "\x1b]11;rgb:{:02x}/{:02x}/{:02x}\x1b\\",
+                background.r,
+                background.g,
+                background.b
+            )?;
+        }
         let (theme, state) = (&self.theme, &mut self.state);
         let drawn = cleared.and_then(|()| {
             self.terminal

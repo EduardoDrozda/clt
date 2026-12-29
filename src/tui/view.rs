@@ -23,7 +23,7 @@ use crate::terminal::{CursorShape, Rgb, Snapshot};
 pub use crate::app::UNAVAILABLE;
 
 /// Separador entre os campos das barras.
-pub const SEPARATOR: &str = " │ ";
+pub const SEPARATOR: &str = "   ";
 
 /// Intervalo de colunas ocupado por uma aba, para os cliques do mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,13 +116,24 @@ fn draw(frame: &mut Frame, app: &App, theme: &Theme, state: &mut ViewState) {
     }
 
     let prompt = chat::measure(app);
-    let regions = Regions::compute(area, layout::Side::of(app), chat::wanted_rows(app, &prompt));
+    let mut regions =
+        Regions::compute(area, layout::Side::of(app), chat::wanted_rows(app, &prompt));
+    // Um chat sem abas mostra a tela inicial, com o prompt no meio.
+    let home = app.is_home();
+    if home {
+        regions = regions.home(crate::app::home_box_cols(regions.panel.width));
+    }
     state.regions = regions;
 
     header(frame, app, theme, &regions);
     sidebar::render(frame, app, theme, regions.sidebar, regions.divider, state);
     tabs::render(frame, app, theme, regions.tabs, regions.rule, state);
-    terminal::render(frame, app, theme, regions.panel, state);
+    if home {
+        super::home::logo(frame, theme, regions.panel);
+        super::home::below(frame, app, theme, regions.below);
+    } else {
+        terminal::render(frame, app, theme, regions.panel, state);
+    }
     context_bar::render(frame, app, theme, regions.context, state);
     chat::render(frame, app, theme, regions.input, &prompt, state);
     footer(frame, app, theme, regions.footer);
@@ -135,6 +146,7 @@ fn draw(frame: &mut Frame, app: &App, theme: &Theme, state: &mut ViewState) {
     match app.overlay() {
         Overlay::None => {}
         Overlay::Launcher { selected } => launcher(frame, app, theme, area, *selected),
+        Overlay::Themes { selected } => themes(frame, theme, area, *selected),
         Overlay::Help => help(frame, theme, area),
         Overlay::Confirm(confirm) => confirm_dialog(frame, app, theme, area, confirm),
         Overlay::Form(form) => form_dialog(frame, theme, area, form, state),
@@ -268,6 +280,11 @@ fn footer(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     frame.buffer_mut().set_style(area, bar);
 
     let (badge, accent, hints): (&str, Rgb, &[(&str, &str)]) = match (app.overlay(), app.mode()) {
+        (Overlay::Themes { .. }, _) => (
+            " TEMA ",
+            theme::PURPLE,
+            &[("↑↓", "Experimentar"), ("Enter", "Usar"), ("Esc", "Manter")],
+        ),
         (Overlay::Launcher { .. }, _) => (
             " NOVO ",
             theme::PURPLE,
@@ -449,7 +466,10 @@ fn dialog(
     width: u16,
     height: u16,
 ) -> Rect {
-    let outer = layout::centered(area, width, height);
+    // Uma coluna de respiro de cada lado do conteúdo, quando a janela a
+    // comporta: o conteúdo continua com a largura pedida.
+    let padded = width.saturating_add(2) <= area.width;
+    let outer = layout::centered(area, if padded { width + 2 } else { width }, height);
     frame.render_widget(Clear, outer);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -464,7 +484,66 @@ fn dialog(
         ));
     let inner = block.inner(outer);
     frame.render_widget(block, outer);
-    inner
+    if padded {
+        Rect::new(
+            inner.x + 1,
+            inner.y,
+            inner.width.saturating_sub(2),
+            inner.height,
+        )
+    } else {
+        inner
+    }
+}
+
+/// Largura da janela de temas.
+const THEMES_WIDTH: u16 = 46;
+
+/// A escolha do tema: um por linha, com uma amostra das cores dele. O
+/// marcado já é o que a tela inteira está usando.
+fn themes(frame: &mut Frame, theme: &Theme, area: Rect, selected: usize) {
+    let schemes = &theme::SCHEMES;
+    let wanted = schemes.len() as u16 + 4;
+    let inner = dialog(frame, theme, area, "Tema de cores", THEMES_WIDTH, wanted);
+    let dim = theme.style(theme::TEXT_DIM, theme::BG_ALT);
+    for (index, scheme) in schemes.iter().enumerate() {
+        let y = inner.y + index as u16;
+        if y >= inner.y + inner.height {
+            break;
+        }
+        let bg = if index == selected {
+            theme::SELECTED
+        } else {
+            theme::BG_ALT
+        };
+        let row = Rect::new(inner.x, y, inner.width, 1);
+        let mut spans = vec![
+            Span::styled(format!(" {} ", index + 1), theme.style(theme::TEXT_DIM, bg)),
+            Span::styled(
+                format!("{:<14}", scheme.title),
+                theme.style(theme::TEXT, bg).add_modifier(Modifier::BOLD),
+            ),
+        ];
+        // A amostra usa as cores do tema da linha, e não as do tema em uso.
+        let back = theme.raw(scheme.colors[0]);
+        for color in &scheme.colors[4..] {
+            spans.push(Span::styled(
+                "██ ",
+                ratatui::style::Style::new().fg(theme.raw(*color)).bg(back),
+            ));
+        }
+        frame
+            .buffer_mut()
+            .set_style(row, theme.style(theme::TEXT, bg));
+        frame.render_widget(Paragraph::new(Line::from(spans)), row);
+    }
+    let foot = inner.y + schemes.len() as u16 + 1;
+    if foot < inner.y + inner.height {
+        frame.render_widget(
+            Paragraph::new(Span::styled(" Enter usa o tema · /theme muda depois", dim)),
+            Rect::new(inner.x, foot, inner.width, 1),
+        );
+    }
 }
 
 /// Largura da janela do seletor de "novo terminal".

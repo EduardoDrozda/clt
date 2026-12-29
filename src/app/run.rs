@@ -37,6 +37,8 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
     let mut sigterm = signal(SignalKind::terminate()).context("instalar tratador de SIGTERM")?;
     let mut sighup = signal(SignalKind::hangup()).context("instalar tratador de SIGHUP")?;
 
+    // Na primeira abertura, a escolha do tema.
+    app.offer_theme();
     let mut redraw = true;
     let mut last_frame: Option<Instant> = None;
     // Quando redesenhar mesmo sem eventos (ex.: um aviso expira).
@@ -78,7 +80,9 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
         // Um plano de equipe em andamento confere as tarefas de tempo em
         // tempo; sem plano, nada acorda o CLT por isso.
         let team_at = app.team_due();
-        let deadline = [frame_at, branch_at, usage_at, team_at]
+        // Um prompt escrito na tela inicial espera o agente dele abrir.
+        let first_at = app.first_due();
+        let deadline = [frame_at, branch_at, usage_at, team_at, first_at]
             .into_iter()
             .flatten()
             .min();
@@ -140,6 +144,9 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
                 }
                 if team_at.is_some_and(|at| now >= at) {
                     redraw |= app.team_tick();
+                }
+                if first_at.is_some_and(|at| now >= at) {
+                    redraw |= app.first_tick();
                 }
                 if frame_at.is_some_and(|at| now >= at) {
                     redraw = true;

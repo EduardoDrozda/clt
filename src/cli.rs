@@ -41,8 +41,35 @@ pub struct Cli {
     #[arg(long, value_enum, value_name = "NÍVEL")]
     pub log_level: Option<LogLevel>,
 
+    /// Tema de cores, só nesta execução (sem a opção: a configuração
+    /// `interface.theme`).
+    #[arg(long, value_enum, value_name = "TEMA")]
+    pub theme: Option<ThemeName>,
+
     #[command(subcommand)]
     pub command: Option<Command>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ThemeName {
+    Clt,
+    Roxo,
+    Verde,
+    Azul,
+    Dracula,
+}
+
+impl ThemeName {
+    /// O nome do tema, como nas configurações (`interface.theme`).
+    pub fn key(self) -> &'static str {
+        match self {
+            ThemeName::Clt => "clt",
+            ThemeName::Roxo => "roxo",
+            ThemeName::Verde => "verde",
+            ThemeName::Azul => "azul",
+            ThemeName::Dracula => "dracula",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]

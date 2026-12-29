@@ -92,6 +92,17 @@ const ARG_PROFILE_TO_OPEN: &[ArgSpec] = &[ArgSpec::optional(
     "perfil a abrir; sem ele, mostra o seletor",
 )
 .greedy()];
+const ARG_THEME: &[ArgSpec] = &[ArgSpec::optional(
+    "tema",
+    ArgKind::Text,
+    "nome do tema; sem ele, abre a janela de temas",
+)];
+const ARG_DEFAULT_AGENT: &[ArgSpec] = &[ArgSpec::optional(
+    "perfil",
+    ArgKind::Text,
+    "perfil padrão; nenhum desfaz; sem ele, diz qual é",
+)
+.greedy()];
 const ARG_TAB: &[ArgSpec] = &[ArgSpec::optional(
     "aba",
     ArgKind::Tab,
@@ -493,6 +504,37 @@ fn library() -> Vec<Command<Handler>> {
             handler: settings,
         },
         Command {
+            name: "theme",
+            aliases: &[],
+            summary: "Escolhe o tema de cores",
+            details: &[
+                "Sem argumentos, abre a janela de temas: o marcado já aparece na tela,",
+                "Enter o adota e Esc mantém o que estava.",
+                "Com o nome (clt, roxo, verde, azul, dracula), muda direto.",
+                "É a configuração interface.theme.",
+            ],
+            args: ARG_THEME,
+            context: Context::Any,
+            availability: READY,
+            handler: theme,
+        },
+        Command {
+            name: "default-agent",
+            aliases: &[],
+            summary: "Define o agente padrão dos chats sem abas",
+            details: &[
+                "Em um chat sem abas, o prompt escrito na área de entrada abre o agente",
+                "padrão e segue para ele; Tab, ali, troca o agente só daquela vez.",
+                "Com o nome de um perfil, ele passa a ser o padrão; com nenhum, volta",
+                "a valer o primeiro perfil cujo CLI está instalado.",
+                "Sem argumentos, diz qual é o padrão.",
+            ],
+            args: ARG_DEFAULT_AGENT,
+            context: Context::Any,
+            availability: READY,
+            handler: default_agent,
+        },
+        Command {
             name: "quit",
             aliases: &[],
             summary: "Sai do CLT",
@@ -805,6 +847,39 @@ fn settings(app: &mut App, args: &[String]) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+fn theme(app: &mut App, args: &[String]) -> Result<(), String> {
+    match args.first() {
+        Some(name) => app.change_setting(Key::Theme, name),
+        None => {
+            app.show_themes();
+            Ok(())
+        }
+    }
+}
+
+fn default_agent(app: &mut App, args: &[String]) -> Result<(), String> {
+    let Some(name) = args.first() else {
+        let said = match (app.chosen_default_agent(), app.default_agent()) {
+            (Some(profile), _) => format!("agente padrão: {}", profile.settings.name),
+            (None, Some(profile)) => format!(
+                "agente padrão: o primeiro instalado ({}) — /default-agent <perfil> define outro",
+                profile.settings.name
+            ),
+            (None, None) => "agente padrão: nenhum perfil existe".to_string(),
+        };
+        app.notify(said, NoticeLevel::Info);
+        return Ok(());
+    };
+    if matches!(
+        name.trim().to_lowercase().as_str(),
+        "nenhum" | "padrão" | "padrao"
+    ) {
+        return app.set_default_agent(None);
+    }
+    let id = app.profile_named(name)?;
+    app.set_default_agent(Some(id))
 }
 
 fn usage(app: &mut App, _: &[String]) -> Result<(), String> {
@@ -1617,6 +1692,8 @@ mod tests {
                 "clear",
                 "team",
                 "settings",
+                "theme",
+                "default-agent",
                 "quit",
             ]
         );

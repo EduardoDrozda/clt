@@ -55,7 +55,14 @@ fn title(app: &App) -> String {
     match (app.selected_chat(), app.active_tab()) {
         (None, _) => "Prompt".to_string(),
         (Some(_), Some(tab)) => format!("Prompt para {} {}", tab.icon(), tab.label),
-        (Some(_), None) => "Prompt (nenhuma aba aberta)".to_string(),
+        (Some(_), None) => match app.home_agent() {
+            Some(profile) => format!(
+                "Prompt para {} {}",
+                profile.settings.icon(),
+                profile.settings.name
+            ),
+            None => "Prompt (nenhuma aba aberta)".to_string(),
+        },
     }
 }
 
@@ -89,10 +96,15 @@ fn placeholder(app: &App) -> (String, bool) {
             false,
         ),
         (Some(tab), _) => (format!("{}: o processo encerrou", tab.label), false),
-        _ => (
-            "Abra um agente ou shell (n) para enviar prompts".to_string(),
-            false,
-        ),
+        // A tela inicial: o prompt abre o agente mostrado abaixo da caixa.
+        _ => {
+            let hint = match (app.home_agent(), app.mode() == Mode::Input) {
+                (Some(_), true) => "Digite o prompt · Enter abre o agente e envia",
+                (Some(_), false) => "Tecle i e escreva: o prompt abre o agente abaixo",
+                (None, _) => "Abra um agente ou shell (n) para enviar prompts",
+            };
+            (hint.to_string(), false)
+        }
     }
 }
 

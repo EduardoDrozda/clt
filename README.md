@@ -57,6 +57,15 @@ Os agentes são o **simulador do próprio CLT** no lugar dos CLIs — nenhum
 agente real foi usado (a linha `sim: aprovar` que aparece em um pedido é
 uma instrução para o simulador).
 
+**A tela inicial de um chat** — o prompt no meio e, abaixo dele, o agente
+que ele abre (o padrão, ou outro com `Tab`):
+
+![Tela inicial com o prompt e o agente padrão](docs/img/inicio.svg)
+
+**A escolha do tema**, oferecida na primeira abertura (`/theme` depois):
+
+![Janela de temas](docs/img/temas.svg)
+
 **Um agente pedindo aprovação** — o cabeçalho avisa (`▲ 1 aguardando`), a
 barra de contexto mostra o estado, e a área de prompt não envia nada
 enquanto ele espera:
@@ -660,6 +669,8 @@ scrollback = 5000          # linhas guardadas por terminal (0 a 100000)
 mouse = true               # capturar o mouse
 sidebar = true             # mostrar a barra lateral
 sidebar_width = 0          # 0 = automática; até 60 colunas
+sidebar_side = "esquerda"  # ou "direita"
+theme = "clt"              # clt, roxo, verde, azul, dracula
 blink = true               # piscar os indicadores de quem espera você
 
 [prompt]
@@ -686,6 +697,19 @@ level = "info"             # error, warn, info, debug, trace
 muda no arquivo. Um arquivo com erro de sintaxe é ignorado inteiro, com um
 aviso que diz a linha; uma chave desconhecida, só ela
 ([ADR-079](docs/DECISIONS.md#adr-079)).
+
+**Tema e barra lateral.** `/theme` abre a janela de temas (o marcado já
+aparece na tela; Enter adota); `/theme roxo` muda direto, e `clt --theme
+verde` vale só naquela execução. Na primeira abertura o CLT oferece essa
+escolha. `/settings interface.sidebar_side direita` leva a barra lateral
+para a direita, e `/settings interface.sidebar_width 30` define a largura
+([ADR-109](docs/DECISIONS.md#adr-109)).
+
+**Agente padrão.** Em um chat sem abas, escreva o prompt (`i`) e tecle
+Enter: o CLT abre o agente mostrado abaixo da caixa e entrega o prompt
+quando ele estiver pronto. `Tab` troca o agente só daquela vez;
+`/default-agent Tech Lead` define o padrão e `/default-agent nenhum` volta
+ao primeiro perfil instalado ([ADR-108](docs/DECISIONS.md#adr-108)).
 
 ### Teclas
 
@@ -789,3 +813,7 @@ anterior do CLT.
 | [BENCHMARKS.md](docs/BENCHMARKS.md) | medições de memória, CPU, latência e vazão; benchmark de contexto |
 | [MEMORY.md](docs/MEMORY.md) | memória do projeto: a pesquisa de economia de tokens, o que foi medido e os trade-offs |
 | [ROADMAP.md](docs/ROADMAP.md) | situação de cada uma das dez fases, perguntas em aberto e dívidas |
+
+## Licença
+
+[MIT](LICENSE).

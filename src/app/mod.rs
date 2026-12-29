@@ -15,6 +15,7 @@
 
 pub mod commands;
 pub mod form;
+mod home;
 pub mod memory;
 pub mod palette;
 mod persist;
@@ -79,6 +80,14 @@ pub const PROMPT_PREFIX_COLS: u16 = 2;
 /// Colunas da área de entrada ocupadas pela borda da caixa e pela folga
 /// entre a borda e o texto, dos dois lados.
 pub const PROMPT_FRAME_COLS: u16 = 4;
+/// Largura máxima da caixa do prompt na tela inicial de um chat sem abas.
+pub const HOME_BOX_COLS: u16 = 78;
+
+/// Largura da caixa do prompt na tela inicial, em um painel de
+/// `panel_cols` colunas.
+pub fn home_box_cols(panel_cols: u16) -> u16 {
+    panel_cols.min(HOME_BOX_COLS)
+}
 
 /// Valor exibido quando uma informação não está disponível. Nunca é
 /// substituído por estimativa.
@@ -329,6 +338,10 @@ pub enum Overlay {
     Launcher {
         selected: usize,
     },
+    /// A escolha do tema de cores; o marcado já aparece na tela.
+    Themes {
+        selected: usize,
+    },
     Help,
     Confirm(Confirm),
     Form(Box<Form>),
@@ -510,6 +523,13 @@ pub struct App {
     pending_team: Option<team::PendingTeam>,
     /// Quando o agendador da equipe confere as tarefas de novo.
     team_wake: Option<Instant>,
+    /// O perfil escolhido na tela inicial, no lugar do agente padrão.
+    home_choice: Option<ProfileId>,
+    /// Prompts escritos na tela inicial, à espera de o agente abrir.
+    first_prompts: Vec<home::FirstPrompt>,
+    first_wake: Option<Instant>,
+    /// O tema marcado na janela de temas, enquanto ela está aberta.
+    theme_preview: Option<&'static str>,
     settings: Settings,
     config_file: Option<PathBuf>,
     /// Este processo do CLT, para marcar as execuções que ele mantém.
@@ -567,6 +587,10 @@ impl App {
             teams: team::Teams::new(),
             pending_team: None,
             team_wake: None,
+            home_choice: None,
+            first_prompts: Vec::new(),
+            first_wake: None,
+            theme_preview: None,
             sidebar: setup.settings.sidebar(),
             settings: setup.settings,
             config_file: setup.config_file,
@@ -718,7 +742,13 @@ impl App {
     /// quebra de linha.
     pub fn prompt_width(&self) -> usize {
         let taken = PROMPT_FRAME_COLS + PROMPT_PREFIX_COLS;
-        usize::from(self.panel.cols.saturating_sub(taken)).max(1)
+        // Na tela inicial a caixa do prompt é mais estreita que o painel.
+        let cols = if self.is_home() {
+            home_box_cols(self.panel.cols)
+        } else {
+            self.panel.cols
+        };
+        usize::from(cols.saturating_sub(taken)).max(1)
     }
 
     /// O usuário quer a barra lateral (ela ainda pode não caber na janela).
@@ -950,6 +980,10 @@ impl App {
                     form.focus_next();
                     return true;
                 }
+                // Na tela inicial, Tab troca o agente que o prompt vai abrir.
+                if self.mode == Mode::Input && self.overlay == Overlay::None && self.is_home() {
+                    return self.cycle_home_agent(1);
+                }
                 let next = match self.mode {
                     Mode::Navigation => Mode::Input,
                     Mode::Input if self.can_focus_terminal() => Mode::Terminal,
@@ -961,6 +995,9 @@ impl App {
                 if let Overlay::Form(form) = &mut self.overlay {
                     form.focus_prev();
                     return true;
+                }
+                if self.mode == Mode::Input && self.overlay == Overlay::None && self.is_home() {
+                    return self.cycle_home_agent(-1);
                 }
                 let prev = match self.mode {
                     Mode::Input | Mode::Terminal => Mode::Navigation,
@@ -1014,6 +1051,7 @@ impl App {
                 }
                 Overlay::Commands(_) => self.move_palette(-1),
                 Overlay::Info(_) => self.scroll_info(ScrollTarget::Lines(1)),
+                Overlay::Themes { .. } => self.move_themes(-1),
                 _ => self.move_launcher(-1),
             },
             Action::OverlayDown => match &mut self.overlay {
@@ -1023,9 +1061,13 @@ impl App {
                 }
                 Overlay::Commands(_) => self.move_palette(1),
                 Overlay::Info(_) => self.scroll_info(ScrollTarget::Lines(-1)),
+                Overlay::Themes { .. } => self.move_themes(1),
                 _ => self.move_launcher(1),
             },
             Action::OverlayPick(index) => {
+                if matches!(self.overlay, Overlay::Themes { .. }) {
+                    return self.pick_theme(index);
+                }
                 if matches!(self.overlay, Overlay::Launcher { .. }) && index < self.launcher.len() {
                     self.overlay = Overlay::Launcher { selected: index };
                     return self.apply(Action::OverlayAccept);
@@ -1347,11 +1389,11 @@ impl App {
             Input::Prompt => typed.clone(),
         };
         let Some(tab) = chat.active_tab() else {
-            self.notify(
-                "abra um agente ou shell (Esc, n) para enviar o prompt",
-                NoticeLevel::Info,
-            );
-            return true;
+            // Sem abas, o prompt abre o agente da tela inicial.
+            return match self.chat_index() {
+                Some(index) => self.submit_home(index, text, &typed),
+                None => false,
+            };
         };
         let label = tab.label.clone();
         let saved = tab.saved.is_some();
@@ -1551,6 +1593,7 @@ impl App {
         match self.overlay.clone() {
             Overlay::None => false,
             Overlay::Help => self.set_overlay(Overlay::None),
+            Overlay::Themes { selected } => self.accept_theme(selected),
             Overlay::Launcher { selected } => {
                 let Some(target) = self.launcher.get(selected).map(|e| e.target) else {
                     return false;

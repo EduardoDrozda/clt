@@ -925,6 +925,11 @@ nem o plano mínimo da Fase 10.
   pasta descartável ([TESTING.md](TESTING.md#instalador-7)). **O instalador
   não foi executado na pasta pessoal do usuário**: instalar é com ele.
 
+- **Layout com mais respiro, tela inicial, agente padrão, temas e lado
+  da barra lateral** — pedidos pelo usuário em 2026-12-29; **feitos**
+  ([ADR-107](DECISIONS.md#adr-107), [ADR-108](DECISIONS.md#adr-108),
+  [ADR-109](DECISIONS.md#adr-109)). Sem revisão independente; nenhum CLI
+  real recebeu um prompt pela tela inicial.
 - **Perfis pela linha de comando** — pedido pelo usuário em 2026-12-29
   ("`clt create-agent --name` ou `-n` `--prompt` etc."). **Feito no mesmo
   dia**: `clt list-agents`, `create-agent`, `edit-agent` e `remove-agent`,
