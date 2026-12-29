@@ -35,6 +35,8 @@ pub enum ArgKind {
     Model,
     /// Um nível de esforço.
     Effort,
+    /// Um modo de trabalho de uma conversa do chat.
+    Mode,
     /// O nome de um comando.
     Command,
     /// Uma configuração do CLT, pelo nome (`terminal.scrollback`).

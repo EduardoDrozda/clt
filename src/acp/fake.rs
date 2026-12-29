@@ -63,6 +63,12 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
     // Um aviso solto, que o cliente deve ignorar.
     send(Value::String("aviso que não é uma mensagem".into()))?;
     let mut session_open = false;
+    // O que vale nos ajustes da conversa ACP: modelo, esforço e modo.
+    let mut chosen = [
+        "modelo-a".to_string(),
+        "medium".to_string(),
+        "default".to_string(),
+    ];
     // O turno que ficou à espera: de uma aprovação ou de uma interrupção.
     let mut waiting: Option<Value> = None;
     let limits = |name: &str| {
@@ -98,6 +104,8 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
     };
     // O diretório de trabalho pedido na abertura da conversa.
     let mut cwd = String::new();
+    // O que os turnos disseram até aqui sobre modelo, esforço e sandbox.
+    let mut given = [String::new(), String::new(), String::new()];
     for line in stdin.lock().lines() {
         let Ok(message) = serde_json::from_str::<Value>(&line?) else {
             continue;
@@ -166,6 +174,18 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
         if let Some(asked) = message["params"]["cwd"].as_str() {
             cwd = asked.to_string();
         }
+        for (slot, field) in [
+            &params_of(&message)["model"],
+            &params_of(&message)["effort"],
+            &params_of(&message)["sandboxPolicy"]["type"],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if let Some(value) = field.as_str().filter(|_| method == "turn/start") {
+                given[slot] = value.to_string();
+            }
+        }
         let said = message["params"]["prompt"][0]["text"]
             .as_str()
             .or(message["params"]["input"][0]["text"].as_str())
@@ -193,8 +213,28 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 )
             }
             "thread/start" => Ok(
-                json!({"thread": {"id": "conversa-ficticia", "turns": []}, "model": "modelo-ficticio"}),
+                json!({"thread": {"id": "conversa-ficticia", "turns": []}, "model": "modelo-ficticio",
+                       "reasoningEffort": null, "sandbox": {"type": "readOnly", "networkAccess": false}}),
             ),
+            "model/list" => {
+                let efforts = |levels: &[&str]| -> Vec<Value> {
+                    levels
+                        .iter()
+                        .map(|level| json!({"reasoningEffort": level, "description": ""}))
+                        .collect()
+                };
+                Ok(json!({"nextCursor": null, "data": [
+                    {"id": "modelo-ficticio", "model": "modelo-ficticio", "displayName": "Modelo Fictício",
+                     "hidden": false, "isDefault": true, "defaultReasoningEffort": "medium",
+                     "supportedReasoningEfforts": efforts(&["low", "medium", "high"])},
+                    {"id": "modelo-b", "model": "modelo-b", "displayName": "Modelo B",
+                     "hidden": false, "isDefault": false, "defaultReasoningEffort": "low",
+                     "supportedReasoningEfforts": efforts(&["low", "medium"])},
+                    {"id": "modelo-oculto", "model": "modelo-oculto", "displayName": "Oculto",
+                     "hidden": true, "isDefault": false, "defaultReasoningEffort": "low",
+                     "supportedReasoningEfforts": []},
+                ]}))
+            }
             "thread/resume" if message["params"]["threadId"] != "conversa-ficticia" => {
                 Err(json!({"code": -32600, "message": "conversa não encontrada"}))
             }
@@ -221,6 +261,14 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 } else if said.contains("demorar") {
                     send(note("item/agentMessage/delta", json!({"delta": "1\n"})))?;
                     waiting = Some(id.clone());
+                } else if said.contains("ajustes") {
+                    // O que os turnos pediram: só o que foi dito aparece.
+                    let told = format!(
+                        "model={} effort={} sandbox={}",
+                        given[0], given[1], given[2]
+                    );
+                    send(note("item/agentMessage/delta", json!({"delta": told})))?;
+                    send(ended("completed"))?;
                 } else if said.contains("editar") {
                     let change = |status: &str| {
                         json!({"item": {"type": "fileChange", "id": "edit-1",
@@ -306,7 +354,37 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                     )?;
                 }
                 session_open = true;
-                Ok(json!({"sessionId": "sessao-ficticia"}))
+                Ok(
+                    json!({"sessionId": "sessao-ficticia", "configOptions": config_options(&chosen)}),
+                )
+            }
+            "session/set_config_option" => {
+                let (id, value) = (&message["params"]["configId"], &message["params"]["value"]);
+                let slot = CONFIG.iter().position(|(known, ..)| id == known);
+                let valid =
+                    slot.is_some_and(|slot| CONFIG[slot].3.iter().any(|(known, _)| value == known));
+                match (slot, value.as_str()) {
+                    (Some(slot), Some(value)) if valid => {
+                        chosen[slot] = value.to_string();
+                        Ok(json!({"configOptions": config_options(&chosen)}))
+                    }
+                    _ => Err(
+                        json!({"code": -32602, "message": format!("valor inválido para {id}: {value}")}),
+                    ),
+                }
+            }
+            "session/prompt" if said.contains("ajustes") => {
+                send(chunk("agent_message_chunk", &chosen.join(" · ")))?;
+                Ok(json!({"stopReason": "end_turn"}))
+            }
+            // Como o Claude Code ao sair do plano: o agente troca de modo
+            // sozinho e só avisa.
+            "session/prompt" if said.contains("sair do plano") => {
+                chosen[2] = "default".to_string();
+                send(update(
+                    json!({"sessionUpdate": "current_mode_update", "currentModeId": "default"}),
+                ))?;
+                Ok(json!({"stopReason": "end_turn"}))
             }
             "session/load" if message["params"]["sessionId"] != "sessao-ficticia" => {
                 Err(json!({"code": -32002, "message": "sessão não encontrada"}))
@@ -315,7 +393,7 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 send(chunk("user_message_chunk", "olá"))?;
                 send(chunk("agent_message_chunk", "oi"))?;
                 session_open = true;
-                Ok(json!({}))
+                Ok(json!({"configOptions": config_options(&chosen)}))
             }
             "session/prompt" if said.contains("aprovar") => {
                 send(update(
@@ -389,4 +467,53 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
         })?;
     }
     Ok(0)
+}
+
+fn params_of(message: &Value) -> &Value {
+    &message["params"]
+}
+
+/// Os ajustes do agente fictício ACP: identificador, nome, categoria e as
+/// escolhas (valor e nome).
+type FakeOption = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+const CONFIG: [FakeOption; 3] = [
+    (
+        "model",
+        "Model",
+        "model",
+        &[("modelo-a", "Modelo A"), ("modelo-b", "Modelo B")],
+    ),
+    (
+        "effort",
+        "Effort",
+        "thought_level",
+        &[("low", "Low"), ("medium", "Medium"), ("high", "High")],
+    ),
+    (
+        "mode",
+        "Mode",
+        "mode",
+        &[("default", "Manual"), ("plan", "Plan"), ("auto", "Auto")],
+    ),
+];
+
+fn config_options(chosen: &[String; 3]) -> Value {
+    let options: Vec<Value> = CONFIG
+        .iter()
+        .zip(chosen)
+        .map(|((id, name, category, choices), current)| {
+            let choices: Vec<Value> = choices
+                .iter()
+                .map(|(value, name)| json!({"value": value, "name": name}))
+                .collect();
+            json!({"id": id, "name": name, "category": category, "type": "select",
+                   "currentValue": current, "options": choices})
+        })
+        .collect();
+    json!(options)
 }

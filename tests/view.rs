@@ -1872,7 +1872,7 @@ fn command_library_fits_a_standard_window() {
         "/create-chat [nome]       Cria um chat na sessão selecionada · /meeting",
         "/rename-chat [nome]       Renomeia o chat selecionado",
         "/remove-agent [perfil]    Remove um perfil de agente",
-        "↓ +17",
+        "↓ +18",
         // O pé acompanha a opção marcada: a sintaxe e o que o comando faz.
         "│  /help [comando]   ",
         "│  Lista os comandos ou detalha um.",
@@ -1902,7 +1902,7 @@ fn command_library_fits_a_standard_window() {
     }
     let screen = text(&render(&app, 80, 24).0);
     assert!(screen.contains("/create-terminal"), "{screen}");
-    assert!(screen.contains("↑ +5 · ↓ +12"), "{screen}");
+    assert!(screen.contains("↑ +5 · ↓ +13"), "{screen}");
     assert!(
         screen.contains("│  Abre um shell no chat selecionado."),
         "{screen}"
@@ -4036,4 +4036,18 @@ fn an_edit_is_drawn_closed_then_open_with_its_colours() {
     );
     assert_eq!(cells_in(&buffer, theme::RED), red + "-dois".chars().count());
     assert_no_white(&buffer, "diff aberto");
+}
+
+#[test]
+fn the_chat_context_bar_says_the_model_the_effort_and_the_mode() {
+    let (mut app, mut events) = chat_app(140, 30);
+    talk_until(&mut app, &mut events, "a conversa aberta", |app| {
+        active_state(app) == AgentState::Idle
+    });
+    let (buffer, state) = render(&app, 140, 30);
+    let bar = region_text(&buffer, state.regions.context).join("");
+    // Como o agente os chama.
+    assert!(bar.contains("Modelo: Modelo Fictício · medium"), "{bar}");
+    assert!(bar.contains("Modo: Somente leitura"), "{bar}");
+    assert_no_white(&buffer, "barra do chat");
 }

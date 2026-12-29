@@ -19,7 +19,8 @@ use unicode_width::UnicodeWidthChar;
 
 use super::{App, Meter, Mode, NoticeLevel, Overlay, Tab, TabKind};
 use crate::acp::chat::{
-    Choice, Command, Conversation, Detail, Event, Open, Sign, Stop, ToolStatus,
+    Choice, Command, Conversation, Detail, Event, Open, Setting, SettingKind, Sign, Stop,
+    ToolStatus,
 };
 use crate::acp::launch;
 use crate::agents::usage::Tracking;
@@ -167,6 +168,11 @@ pub struct Talk {
     pub context: (Option<u64>, Option<u64>),
     /// Os comandos internos que o agente anunciou.
     pub commands: Vec<String>,
+    /// O que se pode escolher na conversa: modelo, esforço, modo.
+    pub settings: Vec<Setting>,
+    /// O modelo e o esforço do perfil, a pedir quando a conversa disser o
+    /// que oferece.
+    wanted: Vec<(SettingKind, String)>,
     /// Linhas roladas para cima, a partir do fim.
     pub scroll: usize,
     /// As saídas e os diffs das ferramentas estão abertos.
@@ -192,6 +198,8 @@ impl Talk {
             session: None,
             context: (None, None),
             commands: Vec::new(),
+            settings: Vec::new(),
+            wanted: Vec::new(),
             scroll: 0,
             expanded: false,
             unseen: None,
@@ -213,6 +221,75 @@ impl Talk {
             text: text.into(),
             error,
         });
+    }
+
+    /// O ajuste de `kind` que a conversa oferece.
+    pub fn setting(&self, kind: SettingKind) -> Option<&Setting> {
+        self.settings.iter().find(|setting| setting.kind == kind)
+    }
+
+    /// O ajuste, a escolha e o valor atual de `kind`, se `wanted` (o valor
+    /// ou o nome, sem contar maiúsculas) está entre as escolhas.
+    fn offered(&self, kind: SettingKind, wanted: &str) -> Option<(String, String, String)> {
+        let setting = self.setting(kind)?;
+        let wanted = wanted.trim().to_lowercase();
+        let exact = setting
+            .choices
+            .iter()
+            .find(|(value, _)| value.to_lowercase() == wanted);
+        let named = || {
+            setting
+                .choices
+                .iter()
+                .find(|(_, name)| name.to_lowercase() == wanted)
+        };
+        let (value, _) = exact.or_else(named)?;
+        Some((setting.id.clone(), value.clone(), setting.current.clone()))
+    }
+
+    /// Troca o ajuste de `kind` para `wanted`. Devolve o valor escolhido,
+    /// como o agente o chama.
+    pub fn choose(&mut self, kind: SettingKind, wanted: &str) -> Result<String, String> {
+        match self.phase {
+            Phase::Idle => {}
+            Phase::Opening => return Err("a conversa ainda está abrindo".to_string()),
+            Phase::Working => return Err("espere o agente terminar de responder".to_string()),
+            Phase::Closed { .. } => return Err("a conversa acabou".to_string()),
+        }
+        let Some(setting) = self.setting(kind) else {
+            return Err("este agente não oferece essa escolha no chat".to_string());
+        };
+        let Some((id, value, _)) = self.offered(kind, wanted) else {
+            let values: Vec<&str> = setting
+                .choices
+                .iter()
+                .map(|(value, _)| value.as_str())
+                .collect();
+            return Err(format!(
+                "{} não está entre as escolhas ({})",
+                wanted.trim(),
+                values.join(", ")
+            ));
+        };
+        self.send(Command::Set {
+            id,
+            value: value.clone(),
+        });
+        Ok(value)
+    }
+
+    /// O nome que o agente dá ao que vale em `kind`.
+    pub fn current(&self, kind: SettingKind) -> Option<&str> {
+        let setting = self.setting(kind)?;
+        let named = setting
+            .choices
+            .iter()
+            .find(|(value, _)| *value == setting.current);
+        match named {
+            Some((_, name)) => Some(name.as_str()),
+            None if setting.current.is_empty() => None,
+            None => Some(setting.current.as_str()),
+        }
     }
 
     /// O pedido de aprovação à espera de resposta, se há um: o número dele
@@ -367,6 +444,30 @@ impl Talk {
                 self.context = (used.or(self.context.0), window.or(self.context.1));
             }
             Event::Commands(names) => self.commands = names,
+            Event::Settings(settings) => {
+                self.settings = settings;
+                // Na abertura, o modelo e o esforço do perfil. O modo não:
+                // quanto o agente pergunta antes de agir só muda a pedido.
+                for (kind, value) in std::mem::take(&mut self.wanted) {
+                    let what = if kind == SettingKind::Model {
+                        "modelo"
+                    } else {
+                        "esforço"
+                    };
+                    match self.offered(kind, &value) {
+                        Some((id, choice, current)) if choice != current => {
+                            self.send(Command::Set { id, value: choice });
+                        }
+                        Some(_) => {}
+                        None => self.note(
+                            format!(
+                                "o perfil pede o {what} {value}, que este agente não oferece aqui"
+                            ),
+                            false,
+                        ),
+                    }
+                }
+            }
             Event::TurnEnded(stop) => {
                 self.phase = Phase::Idle;
                 let failed = match stop {
@@ -1082,6 +1183,14 @@ impl App {
         let mut talk = Talk::detached();
         talk.conversation = Some(conversation);
         talk.preface = settings.instructions_text();
+        talk.wanted = [
+            (SettingKind::Model, settings.model.trim()),
+            (SettingKind::Effort, settings.effort.trim()),
+        ]
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(kind, value)| (kind, value.to_string()))
+        .collect();
         self.talks.insert(id, talk);
 
         let tracking = Tracking::none("conversa pelo chat do CLT");
@@ -1268,6 +1377,18 @@ impl App {
             .is_some_and(|(_, talk)| talk.cancel())
     }
 
+    /// Troca um ajuste da conversa da aba ativa. Devolve o valor escolhido.
+    pub(super) fn choose_setting(
+        &mut self,
+        kind: SettingKind,
+        wanted: &str,
+    ) -> Result<String, String> {
+        match self.active_talk_mut() {
+            Some((_, talk)) => talk.choose(kind, wanted),
+            None => Err("esta aba não é um chat do CLT".to_string()),
+        }
+    }
+
     /// Abre ou recolhe as saídas e os diffs da aba de chat ativa.
     pub(super) fn toggle_details(&mut self) -> bool {
         let Some((_, talk)) = self.active_talk_mut() else {
@@ -1445,6 +1566,80 @@ mod tests {
         );
         assert!(talk.toggle_details());
         assert!(!talk.expanded);
+    }
+
+    fn offering() -> Talk {
+        let mut talk = talking();
+        let choices = |all: &[(&str, &str)]| -> Vec<(String, String)> {
+            all.iter()
+                .map(|(value, name)| ((*value).to_string(), (*name).to_string()))
+                .collect()
+        };
+        talk.apply(
+            Event::Settings(vec![
+                Setting {
+                    id: "model".into(),
+                    name: "Model".into(),
+                    kind: SettingKind::Model,
+                    current: "a".into(),
+                    choices: choices(&[("a", "Modelo A"), ("b", "Modelo B")]),
+                },
+                Setting {
+                    id: "mode".into(),
+                    name: "Mode".into(),
+                    kind: SettingKind::Mode,
+                    current: "outro".into(),
+                    choices: choices(&[("default", "Manual")]),
+                },
+            ]),
+            true,
+            now(),
+        );
+        talk
+    }
+
+    #[test]
+    fn a_setting_is_chosen_by_value_or_name_only_between_turns() {
+        let mut talk = offering();
+        // Vale o nome que o agente mostra; fora das escolhas, o valor cru.
+        assert_eq!(talk.current(SettingKind::Model), Some("Modelo A"));
+        assert_eq!(talk.current(SettingKind::Mode), Some("outro"));
+        assert_eq!(talk.current(SettingKind::Effort), None);
+
+        assert_eq!(talk.choose(SettingKind::Model, " B "), Ok("b".into()));
+        assert_eq!(talk.choose(SettingKind::Model, "modelo b"), Ok("b".into()));
+        assert_eq!(
+            talk.choose(SettingKind::Model, "c"),
+            Err("c não está entre as escolhas (a, b)".into())
+        );
+        assert_eq!(
+            talk.choose(SettingKind::Effort, "high"),
+            Err("este agente não oferece essa escolha no chat".into())
+        );
+        talk.prompt("oi").expect("enviar");
+        assert_eq!(
+            talk.choose(SettingKind::Model, "b"),
+            Err("espere o agente terminar de responder".into())
+        );
+    }
+
+    #[test]
+    fn what_the_profile_asks_and_the_agent_lacks_is_said_once() {
+        let mut talk = Talk::detached();
+        talk.wanted = vec![
+            (SettingKind::Model, "Modelo B".into()),
+            (SettingKind::Effort, "high".into()),
+        ];
+        let settings = offering().settings;
+        talk.apply(Event::Settings(settings.clone()), true, now());
+        let note = Entry::Note {
+            text: "o perfil pede o esforço high, que este agente não oferece aqui".into(),
+            error: false,
+        };
+        assert_eq!(talk.entries, std::slice::from_ref(&note));
+        // Os ajustes voltam a cada troca: o aviso não se repete.
+        talk.apply(Event::Settings(settings), true, now());
+        assert_eq!(talk.entries, [note]);
     }
 
     fn edit(lines: usize) -> Event {

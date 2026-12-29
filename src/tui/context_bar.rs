@@ -1,5 +1,6 @@
 //! Barra de contexto: o que se sabe sobre o agente ou terminal selecionado.
 
+use crate::acp::chat::SettingKind;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -220,6 +221,23 @@ fn talk_bar(
             spans.push(Span::styled(format!(" de {} mil", window / 1000), bar));
         }
         _ => spans.push(Span::styled(UNAVAILABLE, bar)),
+    }
+    // O que vale na conversa, como o agente o chama.
+    let short = |text: &str| -> String { text.chars().take(24).collect() };
+    if let Some(model) = talk.current(SettingKind::Model) {
+        spans.push(separator());
+        spans.push(Span::styled("Modelo: ", bar));
+        let effort = talk.current(SettingKind::Effort);
+        let shown = match effort {
+            Some(effort) => format!("{} · {}", short(model), short(effort)),
+            None => short(model),
+        };
+        spans.push(Span::styled(shown, on(theme::TEXT)));
+    }
+    if let Some(mode) = talk.current(SettingKind::Mode) {
+        spans.push(separator());
+        spans.push(Span::styled("Modo: ", bar));
+        spans.push(Span::styled(short(mode), on(theme::TEXT)));
     }
     spans.push(separator());
     spans.push(Span::styled("Branch: ", bar));

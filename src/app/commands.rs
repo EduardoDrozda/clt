@@ -11,6 +11,7 @@
 //! ainda não existe no CLT ficam registrados, com a fase em que chegam, e
 //! não executam nada.
 
+use crate::acp::chat::SettingKind;
 use std::sync::LazyLock;
 
 use super::form::{Form, RenameTarget};
@@ -112,6 +113,11 @@ const ARG_MODEL: &[ArgSpec] = &[ArgSpec::optional(
     "modelo",
     ArgKind::Model,
     "nome do modelo, ou padrão; sem ele, mostra a lista",
+)];
+const ARG_MODE: &[ArgSpec] = &[ArgSpec::optional(
+    "modo",
+    ArgKind::Mode,
+    "modo de trabalho; sem ele, mostra os que o agente oferece",
 )];
 const ARG_EFFORT: &[ArgSpec] = &[ArgSpec::optional(
     "nível",
@@ -397,6 +403,22 @@ fn library() -> Vec<Command<Handler>> {
             context: Context::AgentTab,
             availability: READY,
             handler: effort,
+        },
+        Command {
+            name: "mode",
+            aliases: &[],
+            summary: "Escolhe o modo de trabalho do agente no chat",
+            details: &[
+                "Vale para abas de chat do CLT: troca, na conversa em andamento,",
+                "o modo que o agente oferece (quanto ele pergunta antes de agir,",
+                "ou só planejar). Sem o modo, mostra os que o agente oferece.",
+                "A escolha vale só para esta conversa: o CLT nunca muda o modo",
+                "por conta própria, nem o guarda no perfil.",
+            ],
+            args: ARG_MODE,
+            context: Context::AgentTab,
+            availability: READY,
+            handler: mode,
         },
         Command {
             name: "usage",
@@ -760,6 +782,9 @@ fn resume_agent(app: &mut App, args: &[String]) -> Result<(), String> {
 /// `/model`: sem nome, a biblioteca volta com a lista; com ele, o perfil do
 /// agente da aba ativa passa a pedir esse modelo.
 fn model(app: &mut App, args: &[String]) -> Result<(), String> {
+    if app.active_talk().is_some() {
+        return talk_setting(app, args, SettingKind::Model);
+    }
     let profile = app.active_profile()?;
     let Some(wanted) = args.first().map(|name| name.trim()) else {
         app.want_models(true);
@@ -799,8 +824,85 @@ fn model(app: &mut App, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `/mode`: o modo de trabalho de uma conversa do chat.
+fn mode(app: &mut App, args: &[String]) -> Result<(), String> {
+    if app.active_talk().is_none() {
+        return Err(
+            "o modo se escolhe aqui só no chat do CLT; no terminal, use o comando do próprio CLI"
+                .to_string(),
+        );
+    }
+    talk_setting(app, args, SettingKind::Mode)
+}
+
+/// `/model`, `/effort` e `/mode` em uma aba de chat: a troca vale já, na
+/// conversa em andamento. O modelo e o esforço ficam também no perfil,
+/// para a próxima abertura; o modo, não.
+fn talk_setting(app: &mut App, args: &[String], kind: SettingKind) -> Result<(), String> {
+    let (command, what) = match kind {
+        SettingKind::Model => ("/model ", "modelo"),
+        SettingKind::Effort => ("/effort ", "esforço"),
+        _ => ("/mode ", "modo"),
+    };
+    let Some(wanted) = args.first().map(|value| value.trim()) else {
+        if app
+            .active_talk()
+            .is_some_and(|talk| talk.setting(kind).is_none())
+        {
+            return Err(format!(
+                "este agente não oferece a escolha de {what} no chat"
+            ));
+        }
+        app.palette_reopen = Some(command.to_string());
+        return Ok(());
+    };
+    let label = app
+        .active_tab()
+        .map(|tab| tab.label.clone())
+        .unwrap_or_default();
+    let offered = app
+        .active_talk()
+        .and_then(|talk| talk.setting(kind))
+        .is_some_and(|setting| {
+            let wanted = wanted.to_lowercase();
+            setting.choices.iter().any(|(value, name)| {
+                value.to_lowercase() == wanted || name.to_lowercase() == wanted
+            })
+        });
+    // "padrão", quando o agente não tem uma escolha com esse nome, só tira
+    // a escolha do perfil: a conversa segue como está.
+    let chosen = if is_default(wanted) && !offered && kind != SettingKind::Mode {
+        None
+    } else {
+        Some(app.choose_setting(kind, wanted)?)
+    };
+    if kind != SettingKind::Mode
+        && let Ok(profile) = app.active_profile()
+    {
+        let mut settings = profile.settings.clone();
+        let value = chosen.clone().unwrap_or_default();
+        if kind == SettingKind::Model {
+            settings.model = value;
+        } else {
+            settings.effort = value;
+        }
+        let settings = settings.validated().map_err(|error| error.to_string())?;
+        app.store_profile(Some(profile.id), settings)?;
+    }
+    let text = match (&chosen, kind) {
+        (None, _) => format!("{label}: {what} sem escolha no perfil · a conversa segue como está"),
+        (Some(value), SettingKind::Mode) => format!("{label}: modo {value} · só nesta conversa"),
+        (Some(value), _) => format!("{label}: {what} {value} · vale já, e fica no perfil"),
+    };
+    app.notify(text, NoticeLevel::Info);
+    Ok(())
+}
+
 /// `/effort`: como `/model`, para o esforço de raciocínio.
 fn effort(app: &mut App, args: &[String]) -> Result<(), String> {
+    if app.active_talk().is_some() {
+        return talk_setting(app, args, SettingKind::Effort);
+    }
     let profile = app.active_profile()?;
     let Some(wanted) = args.first().map(|level| level.trim()) else {
         // Os níveis de alguns CLIs dependem do modelo, e vêm do catálogo.
@@ -1349,7 +1451,34 @@ impl App {
 
     /// As opções de modelo para o agente da aba ativa: o padrão do CLI e o
     /// que o CLI lista.
+    /// As escolhas que a conversa da aba ativa oferece em `kind`. `None`:
+    /// a aba não é de chat.
+    fn talk_candidates(&self, kind: SettingKind) -> Option<Vec<Candidate>> {
+        let talk = self.active_talk()?;
+        let Some(setting) = talk.setting(kind) else {
+            return Some(Vec::new());
+        };
+        Some(
+            setting
+                .choices
+                .iter()
+                .map(|(value, name)| {
+                    let name = if name == value { "" } else { name.as_str() };
+                    let detail = match (*value == setting.current, name.is_empty()) {
+                        (true, true) => "em uso".to_string(),
+                        (true, false) => format!("em uso · {name}"),
+                        (false, _) => name.to_string(),
+                    };
+                    Candidate::new(value.as_str(), detail)
+                })
+                .collect(),
+        )
+    }
+
     fn model_candidates(&self) -> Vec<Candidate> {
+        if let Some(candidates) = self.talk_candidates(SettingKind::Model) {
+            return candidates;
+        }
         let current = self
             .active_profile()
             .map(|profile| profile.settings.model)
@@ -1392,6 +1521,9 @@ impl App {
 
     /// As opções de esforço para o agente da aba ativa.
     fn effort_candidates(&self) -> Vec<Candidate> {
+        if let Some(candidates) = self.talk_candidates(SettingKind::Effort) {
+            return candidates;
+        }
         let Ok(profile) = self.active_profile() else {
             return Vec::new();
         };
@@ -1599,6 +1731,7 @@ impl Catalog for App {
             // vêm do que cada CLI lista.
             ArgKind::Model => self.model_candidates(),
             ArgKind::Effort => self.effort_candidates(),
+            ArgKind::Mode => self.talk_candidates(SettingKind::Mode).unwrap_or_default(),
             ArgKind::Setting => Key::all()
                 .map(|key| {
                     let spec = key.spec();
@@ -1635,7 +1768,9 @@ impl Catalog for App {
                 }
             }
             // Um modelo fora da lista é aceito: o CLT não conhece todos.
-            ArgKind::Text | ArgKind::Model => Ok(()),
+            ArgKind::Text | ArgKind::Model | ArgKind::Mode => Ok(()),
+            // No chat, quem confere é a conversa, ao trocar.
+            ArgKind::Effort if self.active_talk().is_some() => Ok(()),
             ArgKind::Effort => self.effort_problem(value).map_or(Ok(()), Err),
             ArgKind::Setting => match Key::named(value) {
                 Some(_) => Ok(()),
@@ -1693,6 +1828,7 @@ mod tests {
                 "close-terminal",
                 "model",
                 "effort",
+                "mode",
                 "usage",
                 "memory",
                 "context",

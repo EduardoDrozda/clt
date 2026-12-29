@@ -228,11 +228,35 @@ pub enum Event {
     },
     /// Os comandos internos que o agente aceita.
     Commands(Vec<String>),
+    /// O que se pode escolher na conversa, com o que vale agora. Cada vez
+    /// que chega, substitui o anterior.
+    Settings(Vec<Setting>),
     TurnEnded(Stop),
     /// Um pedido que não pôde ser atendido agora; a conversa continua.
     Rejected(String),
     /// A conversa acabou: o agente saiu ou não pôde ser aberto.
     Closed(String),
+}
+
+/// O que um ajuste da conversa escolhe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingKind {
+    Model,
+    Effort,
+    /// O modo de trabalho: quanto o agente pergunta antes de agir.
+    Mode,
+    Other,
+}
+
+/// Um ajuste que a conversa oferece: o que vale e o que se pode escolher.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setting {
+    pub id: String,
+    pub name: String,
+    pub kind: SettingKind,
+    pub current: String,
+    /// Cada escolha: o valor que o agente entende e o nome que ele mostra.
+    pub choices: Vec<(String, String)>,
 }
 
 /// O que quem conversa pede.
@@ -244,6 +268,11 @@ pub enum Command {
     Answer {
         id: u64,
         choice: Choice,
+    },
+    /// Escolhe `value` no ajuste `id` (de um [`Event::Settings`]).
+    Set {
+        id: String,
+        value: String,
     },
 }
 
@@ -305,6 +334,10 @@ enum Asked {
     Initialize,
     Session,
     Prompt,
+    /// A troca de um ajuste da conversa.
+    Set,
+    /// A lista de modelos do Codex.
+    Models,
     Other,
 }
 
@@ -414,6 +447,18 @@ impl Core {
             .collect()
     }
 
+    /// Um ajuste pode ser trocado agora? Entre um turno e outro.
+    fn may_set(&self, out: &mut Out) -> bool {
+        let why = match self.phase {
+            Phase::Idle => return true,
+            Phase::Opening => "a conversa ainda está abrindo",
+            Phase::Turn(_) => "espere o agente terminar de responder",
+            Phase::Closed => "a conversa acabou",
+        };
+        out.event(Event::Rejected(why.to_string()));
+        false
+    }
+
     /// O prompt pode ser enviado agora?
     fn may_prompt(&self, out: &mut Out) -> bool {
         let why = match self.phase {
@@ -453,12 +498,65 @@ fn text_of(value: &Value) -> Option<String> {
 /// Agent Client Protocol, versão 1.
 pub struct AcpDialect {
     core: Core,
+    /// Os ajustes como o agente os anunciou por último.
+    settings: Vec<Setting>,
+}
+
+/// Os ajustes de escolha que um agente ACP anuncia em `configOptions`.
+/// `None`: a mensagem não os trouxe.
+fn acp_settings(options: &Value) -> Option<Vec<Setting>> {
+    let choice = |option: &Value| {
+        let value = clean(option["value"].as_str()?, 120);
+        let name = clean(option["name"].as_str().unwrap_or(&value), 80);
+        Some((value, name))
+    };
+    Some(
+        options
+            .as_array()?
+            .iter()
+            .filter(|option| option["type"] == "select")
+            .filter_map(|option| {
+                let id = clean(option["id"].as_str()?, 80);
+                let kind = match option["category"].as_str() {
+                    Some("model") => SettingKind::Model,
+                    Some("thought_level") => SettingKind::Effort,
+                    Some("mode") => SettingKind::Mode,
+                    _ => SettingKind::Other,
+                };
+                // As escolhas podem vir em grupos: valem todas, em ordem.
+                let listed = option["options"].as_array().into_iter().flatten();
+                let choices = listed
+                    .flat_map(|entry| match entry["options"].as_array() {
+                        Some(group) => group.iter().filter_map(choice).collect::<Vec<_>>(),
+                        None => choice(entry).into_iter().collect(),
+                    })
+                    .take(100)
+                    .collect();
+                Some(Setting {
+                    name: clean(option["name"].as_str().unwrap_or(&id), 80),
+                    id,
+                    kind,
+                    current: clean(option["currentValue"].as_str().unwrap_or(""), 120),
+                    choices,
+                })
+            })
+            .collect(),
+    )
 }
 
 impl AcpDialect {
     pub fn new(open: Open) -> Self {
         Self {
             core: Core::new(open),
+            settings: Vec::new(),
+        }
+    }
+
+    /// Guarda e anuncia os ajustes que `options` traz, se traz.
+    fn announce(&mut self, options: &Value, out: &mut Out) {
+        if let Some(settings) = acp_settings(options) {
+            self.settings = settings.clone();
+            out.event(Event::Settings(settings));
         }
     }
 
@@ -531,6 +629,24 @@ impl AcpDialect {
                 used: update["used"].as_u64(),
                 window: update["size"].as_u64(),
             }),
+            Some("config_option_update") => self.announce(&update["configOptions"], out),
+            // O agente mudou de modo por conta própria (ao sair do plano,
+            // por exemplo).
+            Some("current_mode_update") => {
+                let mode = update["currentModeId"]
+                    .as_str()
+                    .map(|mode| clean(mode, 120));
+                let known = self
+                    .settings
+                    .iter_mut()
+                    .find(|setting| setting.kind == SettingKind::Mode);
+                if let (Some(mode), Some(known)) = (mode, known)
+                    && known.current != mode
+                {
+                    known.current = mode;
+                    out.event(Event::Settings(self.settings.clone()));
+                }
+            }
             Some("available_commands_update") => {
                 let names = update["availableCommands"].as_array().into_iter().flatten();
                 out.event(Event::Commands(
@@ -616,6 +732,9 @@ impl Dialect for AcpDialect {
                         self.core.session = session.to_string();
                     }
                     self.core.phase = Phase::Idle;
+                    // Antes de `Ready`: quem conversa já sabe o que pode
+                    // escolher quando a conversa abre.
+                    self.announce(&result["configOptions"], out);
                     out.event(Event::Ready {
                         session: self.core.session.clone(),
                         restored: self.core.open.resume.is_some(),
@@ -635,7 +754,9 @@ impl Dialect for AcpDialect {
                     };
                     self.core.end_turn(stop, out);
                 }
-                (Asked::Other, _) => {}
+                (Asked::Set, Some(why)) => out.event(Event::Rejected(why)),
+                (Asked::Set, None) => self.announce(&result["configOptions"], out),
+                (Asked::Other | Asked::Models, _) => {}
             }
             return;
         }
@@ -676,6 +797,14 @@ impl Dialect for AcpDialect {
                     out.reply(&request, answer);
                 }
             }
+            Command::Set { id, value } => {
+                if self.core.may_set(out) {
+                    let params = json!({"sessionId": self.core.session,
+                        "configId": id, "value": value});
+                    self.core
+                        .ask(Asked::Set, "session/set_config_option", params, out);
+                }
+            }
         }
     }
 }
@@ -687,7 +816,31 @@ pub struct CodexDialect {
     core: Core,
     /// O título das ferramentas em andamento, pelo identificador do item.
     titles: HashMap<String, String>,
+    /// Os modelos que o Codex lista.
+    models: Vec<CodexModel>,
+    /// O que vale na conversa: o modelo, o esforço e o sandbox.
+    model: String,
+    effort: String,
+    sandbox: String,
+    /// O que foi escolhido e ainda não foi dito ao Codex: vai com o
+    /// próximo turno, e vale dali em diante.
+    changed: Vec<SettingKind>,
 }
+
+/// Um modelo da lista do Codex.
+struct CodexModel {
+    id: String,
+    name: String,
+    default_effort: String,
+    efforts: Vec<String>,
+}
+
+/// Os sandboxes que o CLT oferece no Codex: o valor, o nome e o que vai
+/// no turno. O acesso total fica de fora: o CLT não o propõe.
+const CODEX_MODES: [(&str, &str, &str); 2] = [
+    ("read-only", "Somente leitura", "readOnly"),
+    ("workspace-write", "Escrever no projeto", "workspaceWrite"),
+];
 
 /// Uma ferramenta como o Codex a descreve num item.
 struct Tool {
@@ -715,7 +868,116 @@ impl CodexDialect {
         Self {
             core: Core::new(open),
             titles: HashMap::new(),
+            models: Vec::new(),
+            model: String::new(),
+            effort: String::new(),
+            sandbox: String::new(),
+            changed: Vec::new(),
         }
+    }
+
+    /// Os ajustes da conversa: o Codex não os anuncia prontos, eles saem
+    /// da lista de modelos e do que a conversa disse ao abrir.
+    fn settings(&self) -> Vec<Setting> {
+        let named = |value: &str| (value.to_string(), value.to_string());
+        let mut settings = Vec::new();
+        let mut models: Vec<(String, String)> = self
+            .models
+            .iter()
+            .map(|model| (model.id.clone(), model.name.clone()))
+            .collect();
+        if !self.model.is_empty() && !models.iter().any(|(id, _)| *id == self.model) {
+            models.insert(0, named(&self.model));
+        }
+        if !models.is_empty() {
+            settings.push(Setting {
+                id: "model".into(),
+                name: "Modelo".into(),
+                kind: SettingKind::Model,
+                current: self.model.clone(),
+                choices: models,
+            });
+        }
+        if let Some(model) = self.models.iter().find(|model| model.id == self.model)
+            && !model.efforts.is_empty()
+        {
+            settings.push(Setting {
+                id: "effort".into(),
+                name: "Esforço".into(),
+                kind: SettingKind::Effort,
+                current: self.effort.clone(),
+                choices: model.efforts.iter().map(|effort| named(effort)).collect(),
+            });
+        }
+        let mut modes: Vec<(String, String)> = CODEX_MODES
+            .iter()
+            .map(|(value, name, _)| ((*value).to_string(), (*name).to_string()))
+            .collect();
+        // Outro sandbox, vindo da configuração do usuário, aparece como o
+        // que vale, sem virar escolha do CLT.
+        if !self.sandbox.is_empty() && !modes.iter().any(|(value, _)| *value == self.sandbox) {
+            modes.push(named(&self.sandbox));
+        }
+        settings.push(Setting {
+            id: "mode".into(),
+            name: "Modo".into(),
+            kind: SettingKind::Mode,
+            current: self.sandbox.clone(),
+            choices: modes,
+        });
+        settings
+    }
+
+    /// Troca um ajuste. Nada vai ao Codex agora: a escolha acompanha o
+    /// próximo turno.
+    fn set(&mut self, id: &str, value: &str, out: &mut Out) {
+        let settings = self.settings();
+        let Some(setting) = settings.iter().find(|setting| setting.id == id) else {
+            out.event(Event::Rejected(format!(
+                "o Codex não oferece o ajuste {id}"
+            )));
+            return;
+        };
+        let offered = match setting.kind {
+            // Um sandbox fora dos que o CLT oferece não é escolhido aqui.
+            SettingKind::Mode => CODEX_MODES.iter().any(|(mode, _, _)| *mode == value),
+            _ => setting.choices.iter().any(|(choice, _)| choice == value),
+        };
+        if !offered {
+            out.event(Event::Rejected(format!(
+                "{value} não está entre as escolhas de {}",
+                setting.name
+            )));
+            return;
+        }
+        let kind = setting.kind;
+        match kind {
+            SettingKind::Model => {
+                self.model = value.to_string();
+                // O esforço que o modelo novo não aceita volta ao padrão dele.
+                if let Some(model) = self.models.iter().find(|model| model.id == value)
+                    && !model.efforts.contains(&self.effort)
+                {
+                    self.effort = model.default_effort.clone();
+                    self.changed.push(SettingKind::Effort);
+                }
+            }
+            SettingKind::Effort => self.effort = value.to_string(),
+            SettingKind::Mode => self.sandbox = value.to_string(),
+            SettingKind::Other => {}
+        }
+        self.changed.push(kind);
+        out.event(Event::Settings(self.settings()));
+    }
+
+    /// A conversa está aberta: os ajustes e, depois, o aviso.
+    fn ready(&mut self, out: &mut Out) {
+        self.core.phase = Phase::Idle;
+        out.event(Event::Settings(self.settings()));
+        out.event(Event::Ready {
+            session: self.core.session.clone(),
+            restored: self.core.open.resume.is_some(),
+        });
     }
 
     /// Um item da conversa que não é texto: comando, alteração de arquivo,
@@ -844,15 +1106,58 @@ impl Dialect for CodexDialect {
                         return;
                     };
                     self.core.session = thread.to_string();
-                    let restored = self.core.open.resume.is_some();
-                    if restored {
+                    if self.core.open.resume.is_some() {
                         self.history(&result["thread"], out);
                     }
-                    self.core.phase = Phase::Idle;
-                    out.event(Event::Ready {
-                        session: thread.to_string(),
-                        restored,
-                    });
+                    let text = |value: &Value| clean(value.as_str().unwrap_or(""), 120);
+                    self.model = text(&result["model"]);
+                    self.effort = text(&result["reasoningEffort"]);
+                    self.sandbox = match result["sandbox"]["type"].as_str() {
+                        Some(kind) => CODEX_MODES
+                            .iter()
+                            .find(|(_, _, sent)| *sent == kind)
+                            .map_or_else(|| clean(kind, 40), |(value, _, _)| (*value).to_string()),
+                        None => String::new(),
+                    };
+                    // A conversa só se diz aberta com os modelos em mãos:
+                    // quem conversa escolhe antes do primeiro prompt.
+                    self.core.ask(Asked::Models, "model/list", json!({}), out);
+                }
+                (Asked::Models, failed) => {
+                    if failed.is_none() {
+                        let text = |value: &Value| clean(value.as_str().unwrap_or(""), 120);
+                        let listed = result["data"].as_array().into_iter().flatten();
+                        self.models = listed
+                            .filter(|model| model["hidden"] != true)
+                            .filter_map(|model| {
+                                let id = text(&model["model"]);
+                                let efforts = model["supportedReasoningEfforts"].as_array();
+                                (!id.is_empty()).then(|| CodexModel {
+                                    name: match text(&model["displayName"]) {
+                                        name if name.is_empty() => id.clone(),
+                                        name => name,
+                                    },
+                                    id,
+                                    default_effort: text(&model["defaultReasoningEffort"]),
+                                    efforts: efforts
+                                        .into_iter()
+                                        .flatten()
+                                        .map(|effort| text(&effort["reasoningEffort"]))
+                                        .filter(|effort| !effort.is_empty())
+                                        .collect(),
+                                })
+                            })
+                            .take(100)
+                            .collect();
+                    }
+                    // Sem esforço dito, vale o padrão do modelo.
+                    if self.effort.is_empty()
+                        && let Some(model) = self.models.iter().find(|model| model.id == self.model)
+                    {
+                        self.effort = model.default_effort.clone();
+                    }
+                    // Sem a lista, a conversa abre do mesmo jeito.
+                    self.ready(out);
                 }
                 // O turno termina por `turn/completed`; a resposta só diz
                 // se ele começou.
@@ -864,7 +1169,7 @@ impl Dialect for CodexDialect {
                         *turn = Some(id.to_string());
                     }
                 }
-                (Asked::Other, _) => {}
+                (Asked::Other | Asked::Set, _) => {}
             }
             return;
         }
@@ -961,8 +1266,25 @@ impl Dialect for CodexDialect {
             Command::Prompt(text) => {
                 if self.core.may_prompt(out) {
                     self.core.phase = Phase::Turn(None);
-                    let params = json!({"threadId": self.core.session,
+                    let mut params = json!({"threadId": self.core.session,
                         "input": [{"type": "text", "text": text}]});
+                    // O que foi escolhido desde o último turno vai com este,
+                    // e o Codex o mantém nos seguintes.
+                    for kind in std::mem::take(&mut self.changed) {
+                        match kind {
+                            SettingKind::Model => params["model"] = json!(self.model),
+                            SettingKind::Effort => params["effort"] = json!(self.effort),
+                            SettingKind::Mode => {
+                                let sent = CODEX_MODES
+                                    .iter()
+                                    .find(|(value, _, _)| *value == self.sandbox);
+                                if let Some((_, _, sent)) = sent {
+                                    params["sandboxPolicy"] = json!({"type": sent});
+                                }
+                            }
+                            SettingKind::Other => {}
+                        }
+                    }
                     self.core.ask(Asked::Prompt, "turn/start", params, out);
                 }
             }
@@ -981,6 +1303,11 @@ impl Dialect for CodexDialect {
                     None => out.event(Event::Rejected(
                         "o turno ainda não começou; tente de novo".to_string(),
                     )),
+                }
+            }
+            Command::Set { id, value } => {
+                if self.core.may_set(out) {
+                    self.set(&id, &value, out);
                 }
             }
             Command::Answer { id, choice } => {
@@ -1118,6 +1445,17 @@ mod tests {
         dialect.start(&mut out);
         dialect.on_agent(&reply(1, json!({"protocolVersion": 1})), &mut out);
         dialect.on_agent(&reply(2, session), &mut out);
+        // O Codex ainda pergunta os modelos antes de dar a conversa por
+        // aberta; para o ACP, esta resposta não é de pedido nenhum.
+        let effort = |level: &str| json!({"reasoningEffort": level});
+        let models = json!({"data": [
+            {"model": "m1", "displayName": "Modelo 1", "defaultReasoningEffort": "medium",
+             "supportedReasoningEfforts": [effort("low"), effort("medium"), effort("high")]},
+            {"model": "m2", "displayName": "Modelo 2", "defaultReasoningEffort": "low",
+             "supportedReasoningEfforts": [effort("low")]},
+            {"model": "m3", "hidden": true},
+        ]});
+        dialect.on_agent(&reply(3, models), &mut out);
         assert!(
             matches!(out.events.last(), Some(Event::Ready { .. })),
             "{:?}",
@@ -1181,7 +1519,7 @@ mod tests {
         assert!(matches!(early.events.as_slice(), [Event::Rejected(_)]));
 
         let mut out = Out::default();
-        dialect.on_agent(&reply(3, json!({"turn": {"id": "turno-9"}})), &mut out);
+        dialect.on_agent(&reply(4, json!({"turn": {"id": "turno-9"}})), &mut out);
         dialect.on_command(Command::Cancel, &mut out);
         assert_eq!(out.send[0]["method"], "turn/interrupt");
         assert_eq!(
@@ -1337,6 +1675,276 @@ mod tests {
                 },
             ]
         );
+    }
+
+    fn setting(id: &str, kind: SettingKind, current: &str, choices: &[(&str, &str)]) -> Setting {
+        Setting {
+            id: id.into(),
+            name: id.into(),
+            kind,
+            current: current.into(),
+            choices: choices
+                .iter()
+                .map(|(value, name)| ((*value).to_string(), (*name).to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn acp_offers_what_the_agent_announces_and_changes_it_by_request() {
+        let options = |model: &str| {
+            json!([
+                {"id": "model", "name": "model", "category": "model", "type": "select",
+                 "currentValue": model, "options": [
+                    {"value": "a", "name": "Modelo A"},
+                    // As escolhas também vêm em grupos.
+                    {"name": "Outros", "options": [{"value": "b", "name": "Modelo B"}]}]},
+                {"id": "mode", "name": "mode", "category": "mode", "type": "select",
+                 "currentValue": "plan", "options": [{"value": "plan", "name": "Plan"},
+                                                      {"value": "default", "name": "Manual"}]},
+                // O que não é uma escolha entre valores fica de fora.
+                {"id": "x", "name": "x", "type": "boolean", "currentValue": true},
+            ])
+        };
+        let model = |current: &str| {
+            setting(
+                "model",
+                SettingKind::Model,
+                current,
+                &[("a", "Modelo A"), ("b", "Modelo B")],
+            )
+        };
+        let mode = |current: &str| {
+            setting(
+                "mode",
+                SettingKind::Mode,
+                current,
+                &[("plan", "Plan"), ("default", "Manual")],
+            )
+        };
+
+        let mut dialect = AcpDialect::new(open());
+        let mut out = Out::default();
+        dialect.start(&mut out);
+        dialect.on_agent(&reply(1, json!({"protocolVersion": 1})), &mut out);
+        dialect.on_agent(
+            &reply(2, json!({"sessionId": "s1", "configOptions": options("a")})),
+            &mut out,
+        );
+        // Os ajustes chegam antes de a conversa se dizer aberta.
+        assert_eq!(
+            out.events,
+            [
+                Event::Settings(vec![model("a"), mode("plan")]),
+                Event::Ready {
+                    session: "s1".into(),
+                    restored: false
+                },
+            ]
+        );
+
+        let mut out = Out::default();
+        let set = || Command::Set {
+            id: "model".into(),
+            value: "b".into(),
+        };
+        dialect.on_command(set(), &mut out);
+        assert_eq!(out.send[0]["method"], "session/set_config_option");
+        assert_eq!(
+            out.send[0]["params"],
+            json!({"sessionId": "s1", "configId": "model", "value": "b"})
+        );
+        // Só a resposta do agente muda o que vale.
+        assert!(out.events.is_empty());
+        dialect.on_agent(&reply(3, json!({"configOptions": options("b")})), &mut out);
+        assert_eq!(
+            out.events,
+            [Event::Settings(vec![model("b"), mode("plan")])]
+        );
+
+        // Uma recusa do agente é dita, e nada muda.
+        let mut out = Out::default();
+        dialect.on_command(set(), &mut out);
+        let refused = json!({"jsonrpc": "2.0", "id": 4, "error": {"code": -32602, "message": "modelo desconhecido"}});
+        dialect.on_agent(&refused, &mut out);
+        assert_eq!(out.events, [Event::Rejected("modelo desconhecido".into())]);
+
+        // O agente troca de modo sozinho, ou reanuncia tudo.
+        let update = |update: Value| json!({"jsonrpc": "2.0", "method": "session/update", "params": {"update": update}});
+        let mut out = Out::default();
+        dialect.on_agent(
+            &update(json!({"sessionUpdate": "current_mode_update", "currentModeId": "default"})),
+            &mut out,
+        );
+        assert_eq!(
+            out.events,
+            [Event::Settings(vec![model("b"), mode("default")])]
+        );
+        let mut out = Out::default();
+        dialect.on_agent(
+            &update(
+                json!({"sessionUpdate": "config_option_update", "configOptions": options("a")}),
+            ),
+            &mut out,
+        );
+        assert_eq!(
+            out.events,
+            [Event::Settings(vec![model("a"), mode("plan")])]
+        );
+
+        // Durante um turno, nada se troca.
+        let mut out = Out::default();
+        dialect.on_command(Command::Prompt("oi".into()), &mut out);
+        let mut out = Out::default();
+        dialect.on_command(set(), &mut out);
+        assert!(out.send.is_empty());
+        assert!(matches!(out.events.as_slice(), [Event::Rejected(_)]));
+    }
+
+    #[test]
+    fn codex_settings_come_from_its_models_and_travel_with_the_next_turn() {
+        let mut dialect = CodexDialect::new(open());
+        let mut out = Out::default();
+        dialect.start(&mut out);
+        dialect.on_agent(&reply(1, json!({})), &mut out);
+        let started = json!({"thread": {"id": "t1"}, "model": "m1", "reasoningEffort": null,
+                             "sandbox": {"type": "readOnly"}});
+        dialect.on_agent(&reply(2, started), &mut out);
+        // A conversa só abre com a lista de modelos em mãos.
+        assert!(out.events.is_empty());
+        assert_eq!(
+            out.send.last().map(|sent| &sent["method"]),
+            Some(&json!("model/list"))
+        );
+        let effort = |level: &str| json!({"reasoningEffort": level});
+        let models = json!({"data": [
+            {"model": "m1", "displayName": "Modelo 1", "defaultReasoningEffort": "medium",
+             "supportedReasoningEfforts": [effort("low"), effort("medium"), effort("high")]},
+            {"model": "m2", "displayName": "Modelo 2", "defaultReasoningEffort": "low",
+             "supportedReasoningEfforts": [effort("low")]},
+            {"model": "m3", "hidden": true}]});
+        let mut out = Out::default();
+        dialect.on_agent(&reply(3, models), &mut out);
+        let model = |current: &str| {
+            setting(
+                "model",
+                SettingKind::Model,
+                current,
+                &[("m1", "Modelo 1"), ("m2", "Modelo 2")],
+            )
+        };
+        let modes = [
+            ("read-only", "Somente leitura"),
+            ("workspace-write", "Escrever no projeto"),
+        ];
+        let named = |mut setting: Setting, name: &str| {
+            setting.name = name.into();
+            setting
+        };
+        let all = |current_model: &str, effort: &str, efforts: &[(&str, &str)], mode: &str| {
+            Event::Settings(vec![
+                named(model(current_model), "Modelo"),
+                named(
+                    setting("effort", SettingKind::Effort, effort, efforts),
+                    "Esforço",
+                ),
+                named(setting("mode", SettingKind::Mode, mode, &modes), "Modo"),
+            ])
+        };
+        let three = [("low", "low"), ("medium", "medium"), ("high", "high")];
+        // Sem esforço dito, vale o padrão do modelo.
+        assert_eq!(
+            out.events,
+            [
+                all("m1", "medium", &three, "read-only"),
+                Event::Ready {
+                    session: "t1".into(),
+                    restored: false
+                },
+            ]
+        );
+
+        let set = |id: &str, value: &str| Command::Set {
+            id: id.into(),
+            value: value.into(),
+        };
+        let mut out = Out::default();
+        dialect.on_command(set("effort", "high"), &mut out);
+        // O modelo novo não aceita o esforço: volta ao padrão dele.
+        dialect.on_command(set("model", "m2"), &mut out);
+        dialect.on_command(set("mode", "workspace-write"), &mut out);
+        assert!(out.send.is_empty(), "nada vai ao Codex antes do turno");
+        assert_eq!(
+            out.events.last(),
+            Some(&all("m2", "low", &[("low", "low")], "workspace-write"))
+        );
+
+        // O que o CLT não oferece não se escolhe.
+        for (id, value) in [
+            ("mode", "danger-full-access"),
+            ("model", "m3"),
+            ("effort", "high"),
+            ("x", "y"),
+        ] {
+            let mut out = Out::default();
+            dialect.on_command(set(id, value), &mut out);
+            assert!(
+                matches!(out.events.as_slice(), [Event::Rejected(_)]),
+                "{id} {value}"
+            );
+        }
+
+        let mut out = Out::default();
+        dialect.on_command(Command::Prompt("oi".into()), &mut out);
+        assert_eq!(
+            out.send[0]["params"],
+            json!({"threadId": "t1", "input": [{"type": "text", "text": "oi"}],
+                   "model": "m2", "effort": "low", "sandboxPolicy": {"type": "workspaceWrite"}})
+        );
+        // O Codex guarda a escolha: o turno seguinte não a repete.
+        dialect.on_agent(
+            &json!({"method": "turn/completed", "params": {"turn": {"status": "completed"}}}),
+            &mut out,
+        );
+        let mut out = Out::default();
+        dialect.on_command(Command::Prompt("de novo".into()), &mut out);
+        assert_eq!(
+            out.send[0]["params"],
+            json!({"threadId": "t1", "input": [{"type": "text", "text": "de novo"}]})
+        );
+    }
+
+    #[test]
+    fn codex_shows_the_users_own_sandbox_without_offering_it_and_opens_without_models() {
+        let mut dialect = CodexDialect::new(open());
+        let mut out = Out::default();
+        dialect.start(&mut out);
+        dialect.on_agent(&reply(1, json!({})), &mut out);
+        let started =
+            json!({"thread": {"id": "t1"}, "model": "m9", "sandbox": {"type": "dangerFullAccess"}});
+        dialect.on_agent(&reply(2, started), &mut out);
+        let mut out = Out::default();
+        let failed =
+            json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -32601, "message": "sem lista"}});
+        dialect.on_agent(&failed, &mut out);
+        let [Event::Settings(settings), Event::Ready { .. }] = out.events.as_slice() else {
+            panic!("{:?}", out.events);
+        };
+        // Sem a lista: o modelo em uso e o modo; o esforço não se oferece.
+        let kinds: Vec<SettingKind> = settings.iter().map(|setting| setting.kind).collect();
+        assert_eq!(kinds, [SettingKind::Model, SettingKind::Mode]);
+        assert_eq!(settings[0].choices, [("m9".to_string(), "m9".to_string())]);
+        assert_eq!(settings[1].current, "dangerFullAccess");
+        // O acesso total aparece como o que vale, e continua fora das trocas.
+        let mut out = Out::default();
+        dialect.on_command(
+            Command::Set {
+                id: "mode".into(),
+                value: "dangerFullAccess".into(),
+            },
+            &mut out,
+        );
+        assert!(matches!(out.events.as_slice(), [Event::Rejected(_)]));
     }
 
     #[test]

@@ -916,29 +916,32 @@ Decidida depois da prova de conceito de 2026-12-29
 ([ADR-110](DECISIONS.md#adr-110)). O terminal da V1 continua como
 alternativa.
 
-- **V2.1 — Cliente ACP e monitor de uso · feita, aguardando aceite.** O
+- **V2.1 — Cliente ACP e monitor de uso · feita.** O
   módulo `acp` ([ADR-111](DECISIONS.md#adr-111)) e `clt usage`
   ([ADR-112](DECISIONS.md#adr-112)), também na janela `/usage`. O comando
   foi conferido com os três agentes reais, sem prompts; a janela, só com o
   agente fictício.
-- **V2.2 — Conversa no domínio · feita, aguardando aceite.** `acp::chat`
+- **V2.2 — Conversa no domínio · feita.** `acp::chat`
   ([ADR-114](DECISIONS.md#adr-114)): abrir, enviar, receber em pedaços,
   ferramentas, aprovação, cancelamento e retomada como acontecimentos do
   CLT, iguais nos dois protocolos, sem interface. Conferida com os três
   agentes reais (um prompt curto cada).
 - **V2.3 — Chat próprio na interface.** O chat de um agente desenhado pelo
   CLT, no lugar do terminal do CLI.
-  - **Parte 1 · feita, aguardando aceite** ([ADR-115](DECISIONS.md#adr-115)):
+  - **Parte 1 · feita** ([ADR-115](DECISIONS.md#adr-115)):
     o perfil escolhe `chat` ou `terminal`; a aba de chat mostra falas,
     ferramentas e pedidos de aprovação; prompt pela área de entrada; teclas
     para aprovar e `Esc` para interromper; estados, avisos e barras como na
     V1.
-  - **Parte 2 · feita, aguardando aceite** ([ADR-116](DECISIONS.md#adr-116)):
+  - **Parte 2 · feita** ([ADR-116](DECISIONS.md#adr-116)):
     a saída dos comandos e o diff das alterações, recolhidos e abertos com
     `Ctrl+O` (o que se vai aprovar aparece aberto); markdown simples nas
     respostas (títulos, listas, blocos de código, negrito, código).
   - **Depois:** os planos de equipe conduzindo agentes pelo chat.
-- **V2.4 — Aprovações, modos, modelos e esforço** pelas opções da sessão.
+- **V2.4 — Modelo, esforço e modo no chat · feita**
+  ([ADR-117](DECISIONS.md#adr-117)): o perfil é aplicado ao abrir; `/model`
+  e `/effort` valem já, na conversa; `/mode` troca o modo, só a pedido; a
+  barra de contexto mostra os três.
 - **V2.5 — Restauração e uso.** Retomar conversas por `session/load`;
   os limites do monitor na barra de contexto, em amarelo perto do fim.
 

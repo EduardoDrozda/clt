@@ -304,8 +304,15 @@ aparece aberto sozinho: o diff fica à vista antes da resposta. As respostas
 têm o markdown mais comum desenhado (títulos, listas, blocos de código,
 negrito).
 
-Por enquanto, no chat: modelo/esforço/permissões do perfil não se aplicam,
-e a conversa não é guardada ao fechar o CLT.
+O modelo e o esforço do perfil são aplicados quando a conversa abre, e no
+chat `/model` e `/effort` **valem na hora**, na conversa em andamento (e
+ficam no perfil). `/mode` troca o modo de trabalho do agente — quanto ele
+pergunta antes de agir, ou só planejar — entre os que ele oferece; vale só
+para aquela conversa, e o CLT nunca muda o modo sozinho. A barra de
+contexto mostra o modelo, o esforço e o modo em uso.
+
+Por enquanto, no chat: os ajustes de permissão do perfil não se aplicam (o
+modo se escolhe com `/mode`), e a conversa não é guardada ao fechar o CLT.
 
 `-p`/`--provider` é `codex`, `claude` ou `antigravity`. Os campos:
 `--model` (`-m`), `--effort`, `--role`, `--prompt` ou `--prompt-file`,
@@ -415,7 +422,8 @@ formulário.
 | `/resume-agent [perfil]` | em uma aba guardada ou encerrada, sem argumento: retoma a conversa dela, no lugar; com um perfil (ou em uma aba em execução): abre outra aba e pede ao CLI a conversa mais recente |
 | `/list-agents` | os agentes abertos, com o estado de cada um, os perfis e a legenda dos indicadores |
 | `/create-terminal`, `/close-terminal [aba]` | abre um shell; fecha uma aba |
-| `/model [modelo]`, `/effort [nível]` · `/overtime` | modelo e esforço do perfil do agente da aba ativa; sem argumento, a lista do CLI |
+| `/model [modelo]`, `/effort [nível]` · `/overtime` | modelo e esforço do perfil do agente da aba ativa; sem argumento, a lista do CLI. No chat do CLT, valem na hora |
+| `/mode [modo]` | no chat do CLT, o modo de trabalho do agente nesta conversa; sem argumento, os que ele oferece |
 | `/usage` · `/payroll` | o uso do agente da aba ativa e um resumo dos demais |
 | `/settings [chave] [valor]` | mostra as configurações e de onde vem cada valor; com chave e valor, guarda a mudança; `padrão` desfaz |
 | `/quit` | sai do CLT |

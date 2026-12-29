@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use clt::acp::Launch;
+use clt::acp::chat::SettingKind;
 use clt::acp::chat::{Choice, Command, Conversation, Detail, Event, Open, Sign, Stop, ToolStatus};
 use clt::agents::Provider;
 
@@ -258,6 +259,93 @@ fn an_edit_arrives_with_its_diff_whatever_the_protocol_calls_it() {
 }
 
 #[test]
+fn what_the_conversation_offers_is_chosen_and_reaches_the_agent() {
+    let current = |events: &[Event]| -> Vec<(SettingKind, String)> {
+        let settings = events.iter().rev().find_map(|event| match event {
+            Event::Settings(settings) => Some(settings),
+            _ => None,
+        });
+        let settings = settings.unwrap_or_else(|| panic!("sem ajustes: {events:?}"));
+        settings
+            .iter()
+            .map(|setting| (setting.kind, setting.current.clone()))
+            .collect()
+    };
+    let set = |talk: &Talk, id: &str, value: &str| {
+        talk.conversation.send(Command::Set {
+            id: id.into(),
+            value: value.into(),
+        });
+    };
+    use SettingKind::{Effort, Mode, Model};
+    for (provider, _) in BOTH {
+        let mut talk = open(provider, None, &[]);
+        let opened = talk.ready();
+        // Modelo, esforço e modo já vêm com a abertura.
+        let (model, mode, told) = if provider == Provider::Codex {
+            (
+                "modelo-ficticio",
+                "read-only",
+                "model=modelo-b effort=low sandbox=workspaceWrite",
+            )
+        } else {
+            ("modelo-a", "default", "modelo-b · low · plan")
+        };
+        assert_eq!(
+            current(&opened),
+            [
+                (Model, model.into()),
+                (Effort, "medium".into()),
+                (Mode, mode.into())
+            ],
+            "{provider:?}"
+        );
+
+        set(&talk, "model", "modelo-b");
+        set(&talk, "effort", "low");
+        let wanted = if provider == Provider::Codex {
+            "workspace-write"
+        } else {
+            "plan"
+        };
+        set(&talk, "mode", wanted);
+        let changed = talk.until(|event| {
+            matches!(event, Event::Settings(settings)
+                if settings.iter().any(|setting| setting.kind == Mode && setting.current == wanted))
+        });
+        assert_eq!(
+            current(&changed),
+            [
+                (Model, "modelo-b".into()),
+                (Effort, "low".into()),
+                (Mode, wanted.into())
+            ],
+            "{provider:?}"
+        );
+
+        // O agente trabalha com o que foi escolhido.
+        talk.prompt("ajustes");
+        let turn = talk.turn_end();
+        assert!(
+            turn.contains(&Event::Message(told.into())),
+            "{provider:?}: {turn:?}"
+        );
+
+        // Uma escolha que não existe é recusada, e a conversa segue.
+        set(&talk, "model", "nao-existe");
+        let refused = talk.until(|event| matches!(event, Event::Rejected(_)));
+        assert!(
+            !refused
+                .iter()
+                .any(|event| matches!(event, Event::Settings(_)))
+        );
+        talk.prompt("ajustes");
+        // O que valia continua valendo.
+        assert!(talk.turn_end().contains(&Event::Message(told.into())));
+    }
+}
+
+#[test]
 fn a_turn_is_cancelled_while_the_agent_answers() {
     for (provider, _) in BOTH {
         let mut talk = open(provider, None, &[]);
@@ -366,7 +454,11 @@ fn a_refusal_is_told_apart_from_a_finished_turn() {
 fn a_conversation_is_restored_with_its_history() {
     for (provider, session) in BOTH {
         let mut talk = open(provider, Some(session), &[]);
-        let history = talk.ready();
+        let mut history = talk.ready();
+        // Uma conversa retomada também diz o que oferece.
+        let before = history.len();
+        history.retain(|event| !matches!(event, Event::Settings(_)));
+        assert_eq!(history.len(), before - 1, "{provider:?}");
         let mut expected = vec![Event::User("olá".into()), Event::Message("oi".into())];
         if provider == Provider::Codex {
             expected.push(Event::Tool {

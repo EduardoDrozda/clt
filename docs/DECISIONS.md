@@ -5784,3 +5784,69 @@ comando só aparece quando o agente a envia — no Codex, ao terminar; não
 há acompanhamento ao vivo. O diff mostrado é o que o agente informou, não
 uma leitura do disco. Conferido com os agentes reais pela camada de
 conversa (exemplo `conversa`); a tela, com o agente fictício.
+
+<a id="adr-117"></a>
+
+## ADR-117 — No chat: modelo, esforço e modo trocados na conversa (V2.4)
+
+**Contexto.** Na aba de chat, o modelo e o esforço do perfil não eram
+aplicados, e `/model` e `/effort` só mudavam o perfil para a próxima
+abertura ([ADR-067](#adr-067)) — o que fazia sentido para o terminal do
+CLI, que recebe essas escolhas na linha de comando, e não para uma conversa
+que aceita a troca a qualquer momento.
+
+**O que cada agente oferece** (conferido com os três, abrindo a conversa
+sem enviar prompt, 2026-12-29):
+
+- **ACP (Claude Code, Antigravity):** a conversa anuncia `configOptions` —
+  cada ajuste com categoria (`model`, `thought_level`, `mode`), o valor
+  atual e as escolhas. Troca-se com `session/set_config_option`, e a
+  resposta traz os ajustes de novo (mudar o modelo pode mudar os níveis de
+  esforço). Um valor desconhecido é recusado pelo agente. O agente também
+  muda de modo sozinho e avisa (`current_mode_update`).
+- **Codex:** não anuncia ajustes. Os modelos e os níveis de esforço de cada
+  um vêm de `model/list`; o que vale, da abertura da conversa. A troca não
+  tem pedido próprio: vai em `turn/start` (`model`, `effort`,
+  `sandboxPolicy`) e vale dali em diante.
+
+**Decisão.**
+
+- **`acp::chat` entrega os ajustes** em `Event::Settings` (o tipo — modelo,
+  esforço, modo ou outro —, o valor atual e as escolhas) **antes** de dizer
+  a conversa aberta, e aceita `Command::Set`. No ACP, só a resposta do
+  agente muda o que vale. No Codex, a escolha fica guardada e acompanha o
+  próximo turno; a conversa só se diz aberta com a lista de modelos em
+  mãos (sem a lista, abre do mesmo jeito, sem a escolha de esforço).
+- **Troca-se entre um turno e outro.** Com o agente respondendo, a troca é
+  recusada com o motivo.
+- **Na aba de chat, `/model` e `/effort` valem já**, na conversa em
+  andamento, e ficam no perfil para a próxima abertura. As opções são as
+  que o agente anunciou (pelo valor ou pelo nome); o que ele não oferece é
+  recusado, com a lista. Na aba de terminal, nada muda
+  ([ADR-067](#adr-067)).
+- **Ao abrir, o perfil é aplicado**: o modelo e o esforço dele são pedidos
+  ao agente antes do primeiro prompt. O que o agente não oferece é dito na
+  conversa, que segue com o que ele tem.
+- **`/mode`, só no chat e só a pedido.** Troca o modo de trabalho entre os
+  que o agente anuncia. **O CLT nunca muda o modo por conta própria e não
+  o guarda**: os ajustes de permissão do perfil não são traduzidos em modo,
+  e cada conversa abre no modo que o usuário tem configurado no CLI. É a
+  regra de sempre ([ADR-115](#adr-115)): nada que reduza confirmações sai
+  do CLT sem um pedido explícito.
+- **No Codex, o modo é o sandbox**, e o CLT oferece só *somente leitura* e
+  *escrever no projeto*. O acesso total não é proposto; se é o que o
+  usuário tem configurado, aparece como o que vale, sem virar escolha. A
+  política de aprovações do Codex não é tocada.
+- **A barra de contexto** mostra o modelo, o esforço e o modo, como o
+  agente os chama.
+
+**Limites.** Os outros ajustes que um agente anuncia (no Claude Code, o
+modo rápido, por exemplo) chegam à camada mas ainda não têm comando. O
+perfil guarda o valor como o agente do chat o chama, que pode não ser o
+que o terminal do mesmo CLI entende, se o perfil mudar de interface.
+Conferido com os agentes reais: a leitura dos ajustes pela camada (os
+três) e o pedido de troca no ACP (repetindo o valor em uso, para não mudar
+nada na conta). No Codex real, a troca indo com o turno: um prompt curto
+com outro modelo e outro esforço pedidos, e o registro do próprio Codex
+mostrou o turno com os dois valores pedidos e o sandbox de leitura
+mantido. A troca de modo do Codex ficou só no agente fictício.

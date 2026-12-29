@@ -3,9 +3,11 @@
 //! a camada contra os CLIs instalados; envia o prompt pela assinatura do
 //! usuário, então é para prompts curtos.
 //!
-//! Uso: cargo run --example conversa -- <codex|claude|antigravity> <diretório> <prompt>
+//! Uso: cargo run --example conversa -- <codex|claude|antigravity> <diretório> <prompt> [ajuste=valor ...]
 //!
-//! Um pedido de aprovação é sempre recusado.
+//! Um pedido de aprovação é sempre recusado. Com o prompt vazio (`""`), só
+//! abre a conversa e mostra o que ela oferece, sem enviar nada. Cada
+//! `ajuste=valor` (por exemplo `model=...`) é pedido antes do prompt.
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -17,8 +19,10 @@ use clt::agents::Provider;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [provider, cwd, prompt] = args.as_slice() else {
-        eprintln!("uso: conversa <codex|claude|antigravity> <diretório> <prompt>");
+    let [provider, cwd, prompt, wanted @ ..] = args.as_slice() else {
+        eprintln!(
+            "uso: conversa <codex|claude|antigravity> <diretório> <prompt> [ajuste=valor ...]"
+        );
         std::process::exit(2);
     };
     let Some(provider) = Provider::from_key(provider) else {
@@ -47,10 +51,36 @@ fn main() {
         match &event {
             // A lista de comandos internos é longa: só a contagem.
             Event::Commands(names) => println!("Commands({} comandos)", names.len()),
+            Event::Settings(settings) => {
+                for setting in settings {
+                    let values: Vec<&str> = setting
+                        .choices
+                        .iter()
+                        .map(|(value, _)| value.as_str())
+                        .collect();
+                    println!(
+                        "Setting {:?} {} = {} [{}]",
+                        setting.kind,
+                        setting.id,
+                        setting.current,
+                        values.join(", ")
+                    );
+                }
+            }
+            Event::Ready { restored, .. } => println!("Ready (restored: {restored})"),
             other => println!("{other:?}"),
         }
         match event {
-            Event::Ready { .. } => conversation.send(Command::Prompt(prompt.clone())),
+            Event::Ready { .. } if prompt.is_empty() => return,
+            Event::Ready { .. } => {
+                for (id, value) in wanted.iter().filter_map(|pair| pair.split_once('=')) {
+                    conversation.send(Command::Set {
+                        id: id.to_string(),
+                        value: value.to_string(),
+                    });
+                }
+                conversation.send(Command::Prompt(prompt.clone()));
+            }
             Event::Approval { id, .. } => conversation.send(Command::Answer {
                 id,
                 choice: Choice::Deny,

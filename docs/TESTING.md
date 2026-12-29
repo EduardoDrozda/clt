@@ -46,7 +46,7 @@
 ```sh
 cargo fmt --check
 cargo clippy --all-targets      # sem avisos
-cargo test                      # 876 testes, ~15 s depois de compilado
+cargo test                      # 886 testes, ~15 s depois de compilado
 cargo test --test engine        # só uma suíte
 ```
 
@@ -140,6 +140,20 @@ ferramenta recolhida e aberta, o diff longo, o que se vai aprovar à vista,
 e o markdown (títulos, listas, código, destaques, quebra com recuo,
 marcadores sem par). De tela: o diff recolhido e aberto, em verde e
 vermelho.
+
+Com os ajustes da conversa ([ADR-117](DECISIONS.md#adr-117)): **886 ao
+todo**. O agente fictício anuncia modelo, esforço e modo (no ACP, por
+`configOptions`; no do Codex, por `model/list`) e, perguntado, diz com o
+que está trabalhando — é como os testes veem que a escolha chegou. De
+unidade: os ajustes do ACP (grupos, recusa, o agente mudando de modo
+sozinho, nada durante um turno) e os do Codex (o esforço volta ao padrão do
+modelo novo, a escolha vai com o próximo turno e não se repete, o acesso
+total aparece e não se escolhe, a conversa abre sem a lista). De
+integração, nos dois protocolos: escolher, o agente usar, e a recusa de um
+valor que não existe. De aplicação: o perfil aplicado ao abrir (e nunca o
+modo), `/model`, `/effort` e `/mode` na conversa em andamento, o que fica
+no perfil, a espera pelo fim do turno e `/mode` fora do chat. De tela: a
+barra de contexto.
 
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como

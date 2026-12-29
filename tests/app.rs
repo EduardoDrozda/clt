@@ -2815,9 +2815,9 @@ fn the_slash_key_opens_the_command_library() {
     let view = h.palette();
     assert_eq!((view.line, view.cursor), ("/", 1));
     // Todos os comandos, na ordem da especificação, com o primeiro marcado.
-    assert_eq!(view.items.len(), 27);
+    assert_eq!(view.items.len(), 28);
     assert_eq!(view.items[0].label, "/help [comando]");
-    assert_eq!(view.items[26].label, "/quit");
+    assert_eq!(view.items[27].label, "/quit");
     assert_eq!(view.selected, Some(0));
     assert_eq!(view.headline, "/help [comando]");
     assert_eq!(view.hint, "Lista os comandos ou detalha um.");
@@ -9751,4 +9751,172 @@ fn quitting_with_a_conversation_open_asks_first() {
     h.app.apply(Action::Quit);
     assert_eq!(*h.app.overlay(), Overlay::Confirm(Confirm::Quit));
     assert!(!h.app.should_quit());
+}
+
+/// O que o agente fictício diz que está usando, perguntado na aba ativa.
+fn told_settings(h: &mut Harness, id: TerminalId) -> String {
+    let before = h.entries().len();
+    h.send_prompt("ajustes");
+    // A pergunta e a resposta entraram, e o agente parou.
+    h.pump_until("a resposta do agente", |app| {
+        let talk = app.active_talk().expect("aba de chat");
+        talk.entries.len() >= before + 2 && matches!(talk.phase, clt::app::talk::Phase::Idle)
+    });
+    let _ = id;
+    let said = h.entries().into_iter().rev().find_map(|entry| match entry {
+        Entry::Agent(text) => Some(text),
+        _ => None,
+    });
+    said.expect("uma resposta do agente")
+}
+
+#[test]
+fn a_chat_opens_with_the_model_and_effort_of_its_profile_but_never_its_mode() {
+    use clt::acp::chat::SettingKind;
+    for (provider, told) in [
+        (Provider::Antigravity, "modelo-b · low · default"),
+        // Ao Codex, só o que mudou é dito; o sandbox fica como o usuário o tem.
+        (Provider::Codex, "model=modelo-b effort=low sandbox="),
+    ] {
+        let mut h = Harness::with_chat_agents();
+        let fields = [("Nome", "Dev"), ("Modelo", "modelo-b"), ("Esforço", "low")];
+        h.create_profile_as(provider, "chat do CLT", &fields);
+        h.pick("Dev");
+        h.app.apply(Action::OverlayAccept);
+        let id = h.app.active_tab().expect("aba aberta").terminal;
+        h.wait_state(id, AgentState::Idle);
+        assert_eq!(told_settings(&mut h, id), told, "{provider:?}");
+        let talk = h.app.active_talk().expect("aba de chat");
+        assert_eq!(talk.current(SettingKind::Model), Some("Modelo B"));
+        assert_eq!(
+            talk.setting(SettingKind::Effort)
+                .map(|setting| setting.current.as_str()),
+            Some("low")
+        );
+    }
+
+    // O que o perfil pede e o agente não oferece é dito, e a conversa abre.
+    let mut h = Harness::with_chat_agents();
+    let fields = [("Nome", "Dev"), ("Modelo", "modelo-z")];
+    h.create_profile_as(Provider::Antigravity, "chat do CLT", &fields);
+    h.pick("Dev");
+    h.app.apply(Action::OverlayAccept);
+    let id = h.app.active_tab().expect("aba aberta").terminal;
+    h.wait_state(id, AgentState::Idle);
+    assert!(h.entries().contains(&Entry::Note {
+        text: "o perfil pede o modelo modelo-z, que este agente não oferece aqui".into(),
+        error: false,
+    }));
+    assert_eq!(told_settings(&mut h, id), "modelo-a · medium · default");
+}
+
+#[test]
+fn model_effort_and_mode_are_changed_in_the_running_chat() {
+    use clt::acp::chat::SettingKind;
+    for provider in [Provider::Antigravity, Provider::Codex] {
+        let codex = provider == Provider::Codex;
+        let mut h = Harness::with_chat_agents();
+        let id = h.open_chat_agent(provider, "Dev");
+
+        // Sem o valor, a biblioteca mostra o que o agente oferece.
+        h.command("/model");
+        let items = h.palette().items;
+        let options: Vec<String> = items
+            .iter()
+            .map(|item| format!("{} ({})", item.label, item.detail))
+            .collect();
+        let (first, second) = if codex {
+            (
+                "modelo-ficticio (em uso · Modelo Fictício)",
+                "modelo-b (Modelo B)",
+            )
+        } else {
+            ("modelo-a (em uso · Modelo A)", "modelo-b (Modelo B)")
+        };
+        assert_eq!(options, [first, second]);
+        h.app.apply(Action::OverlayCancel);
+
+        h.command("/model modelo-b");
+        assert_eq!(
+            h.notice_text(),
+            "Dev: modelo modelo-b · vale já, e fica no perfil"
+        );
+        // O nome que o agente mostra também serve.
+        h.command("/effort Low");
+        h.command(if codex {
+            "/mode workspace-write"
+        } else {
+            "/mode plan"
+        });
+        let mode = if codex { "workspace-write" } else { "plan" };
+        assert_eq!(
+            h.notice_text(),
+            format!("Dev: modo {mode} · só nesta conversa")
+        );
+        h.pump_until("os ajustes novos", |app| {
+            let talk = app.active_talk().expect("aba de chat");
+            talk.setting(SettingKind::Mode)
+                .is_some_and(|setting| setting.current == mode)
+                && talk.current(SettingKind::Model) == Some("Modelo B")
+        });
+        let told = if codex {
+            "model=modelo-b effort=low sandbox=workspaceWrite"
+        } else {
+            "modelo-b · low · plan"
+        };
+        assert_eq!(told_settings(&mut h, id), told, "{provider:?}");
+        // O modelo e o esforço ficam no perfil; o modo, em lugar nenhum.
+        let profile = h.profile_named("Dev");
+        assert_eq!(
+            (profile.model.as_str(), profile.effort.as_str()),
+            ("modelo-b", "low")
+        );
+        assert!(profile.permissions.is_empty());
+
+        // O que o agente não oferece é recusado, com o que vale.
+        h.command("/model modelo-z");
+        let said = h.refusal();
+        assert!(
+            said.contains("modelo-z não está entre as escolhas"),
+            "{said}"
+        );
+        assert!(said.contains("modelo-b"), "{said}");
+        h.app.apply(Action::OverlayCancel);
+        if codex {
+            // O acesso total não é proposto pelo CLT.
+            h.command("/mode danger-full-access");
+            assert!(h.refusal().contains("não está entre as escolhas"));
+            h.app.apply(Action::OverlayCancel);
+        }
+
+        // "padrão" só tira a escolha do perfil.
+        h.command("/model padrão");
+        assert_eq!(
+            h.notice_text(),
+            "Dev: modelo sem escolha no perfil · a conversa segue como está"
+        );
+        assert_eq!(h.profile_named("Dev").model, "");
+    }
+}
+
+#[test]
+fn a_setting_waits_for_the_agent_to_finish_and_mode_is_only_for_chats() {
+    let mut h = Harness::with_chat_agents();
+    let id = h.open_chat_agent(Provider::Codex, "Dev");
+    h.send_prompt("demorar");
+    h.wait_state(id, AgentState::Working);
+    h.command("/model modelo-b");
+    assert_eq!(h.refusal(), "espere o agente terminar de responder");
+    h.app.apply(Action::OverlayCancel);
+    assert_eq!(h.profile_named("Dev").model, "", "nada foi guardado");
+
+    // Numa aba de terminal, o modo é assunto do próprio CLI.
+    let mut h = Harness::with_chat_agents();
+    h.create_profile_as(Provider::Codex, "terminal do CLI", &[("Nome", "Term")]);
+    h.pick("Term");
+    h.app.apply(Action::OverlayAccept);
+    assert!(h.app.active_talk().is_none());
+    h.command("/mode plan");
+    let said = h.refusal();
+    assert!(said.contains("só no chat do CLT"), "{said}");
 }

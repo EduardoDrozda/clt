@@ -1498,7 +1498,7 @@ fn the_command_library_opens_with_a_slash_and_runs_commands() {
         "/help [comando]",
         "/create-session [nome]",
         "Cria uma sessão para um projeto · /department",
-        "↓ +17",
+        "↓ +18",
         "Lista os comandos ou detalha um.",
     ] {
         assert!(text.contains(shown), "faltou {shown:?}: {text}");
