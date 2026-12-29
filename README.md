@@ -813,3 +813,7 @@ anterior do CLT.
 | [BENCHMARKS.md](docs/BENCHMARKS.md) | medições de memória, CPU, latência e vazão; benchmark de contexto |
 | [MEMORY.md](docs/MEMORY.md) | memória do projeto: a pesquisa de economia de tokens, o que foi medido e os trade-offs |
 | [ROADMAP.md](docs/ROADMAP.md) | situação de cada uma das dez fases, perguntas em aberto e dívidas |
+
+## Licença
+
+[MIT](LICENSE).
