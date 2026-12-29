@@ -279,8 +279,27 @@ clt create-agent -n "Tech Lead" -p claude --role "Líder técnico" \
 clt create-agent --name QA --provider codex --model gpt-5 \
     --permission sandbox=read-only --prompt-file ./qa.md
 clt edit-agent "Tech Lead" --model opus     # só o que vier muda; "" limpa um campo
+clt edit-agent QA --interface terminal      # chat (o do CLT) ou terminal (o do CLI)
 clt remove-agent QA --yes
 ```
+
+**Chat ou terminal.** Cada perfil diz como o agente aparece na aba
+(campo *Interface* do formulário, ou `--interface`):
+
+- **chat** — o CLT desenha a conversa: as suas mensagens, as respostas do
+  agente, as ferramentas que ele usa e os pedidos de aprovação. Você
+  escreve na área de entrada; `Esc` interrompe o agente; um pedido de
+  aprovação é respondido com a tecla mostrada nele (`p` permitir, `s`
+  sempre, `r` recusar), com a área de entrada vazia. Nada é aprovado
+  sozinho. Um perfil novo nasce assim. O Claude Code precisa do executável
+  `claude-agent-acp` no `PATH`; o Codex e o Antigravity, só do próprio CLI.
+- **terminal** — a aba mostra o terminal do CLI, como sempre foi. Os perfis
+  que você já tinha continuam assim, e é o modo que os planos de equipe
+  usam.
+
+No chat, por enquanto: as respostas aparecem como texto puro, de uma
+ferramenta aparecem o título e o estado, modelo/esforço/permissões do
+perfil não se aplicam, e a conversa não é guardada ao fechar o CLT.
 
 `-p`/`--provider` é `codex`, `claude` ou `antigravity`. Os campos:
 `--model` (`-m`), `--effort`, `--role`, `--prompt` ou `--prompt-file`,

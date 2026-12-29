@@ -5673,3 +5673,58 @@ retomada foram conferidos com os agentes reais na prova de conceito, por
 scripts avulsos; por esta camada, só com o agente fictício. Não há prazo
 para a abertura: um agente que nunca responda deixa a conversa "abrindo"
 até ser fechada.
+
+<a id="adr-115"></a>
+
+## ADR-115 — A aba de chat: a conversa desenhada pelo CLT (V2.3, parte 1)
+
+**Contexto.** Na V1 a aba de um agente é o terminal do CLI, e o CLT lê a
+tela para saber o que acontece. Com a conversa do [ADR-114](#adr-114), o
+CLT pode desenhar o chat ele mesmo: mensagens, ferramentas e pedidos de
+aprovação, iguais para os três agentes.
+
+**Decisão.**
+
+- **O perfil escolhe a interface**: `chat` (o chat do CLT) ou `terminal` (o
+  do CLI, a V1 inteira, que continua valendo). Esquema 6 do banco: a coluna
+  `interface` em `profiles`. Os perfis que já existiam, e os que a migração
+  cria, ficam em `terminal`; um perfil novo — pelo formulário ou por
+  `clt create-agent` — nasce em `chat` (`--interface terminal` muda).
+- **Uma aba de chat não tem terminal.** `app::talk::Talk` guarda a
+  conversa (falas, ferramentas, aprovações, avisos) e é alimentada pelos
+  acontecimentos de `acp::chat`, que chegam ao laço principal por um canal
+  próprio. As linhas saem dela já quebradas e com um tom cada; a interface
+  só pinta (`tui/talk.rs`). O domínio continua sem depender da interface.
+- **Escreve-se na área de entrada do CLT.** Enter envia; um prompt escrito
+  enquanto a conversa abre segue quando ela abrir; no meio de uma resposta
+  ele é recusado, com o rascunho preservado. `Esc` interrompe o agente que
+  está respondendo, como nos CLIs.
+- **Aprovar é um gesto do usuário, e só dele.** O pedido aparece na
+  conversa com as respostas que o agente ofereceu e uma tecla para cada
+  (`p` permitir, `s` sempre, `r` recusar, `n` nunca). As teclas só valem
+  com a área de entrada vazia e depois de o pedido estar na tela há 0,7 s:
+  o que se digitava quando ele apareceu não aprova nada, e também não vira
+  texto. Com um rascunho ali, o pedido diz para apagá-lo. Nada é aprovado
+  sozinho, e nenhuma política do agente é mudada.
+- **Os estados são os mesmos da V1**: iniciando, em repouso, trabalhando,
+  aguardando aprovação, concluído (resultado ainda não visto), erro,
+  encerrado. Barra lateral, abas, avisos e `a` (ir a quem espera)
+  funcionam igual para as duas interfaces.
+- **O papel e as instruções do perfil** vão junto com o primeiro prompt; a
+  conversa mostra só o que o usuário escreveu. O executável e as variáveis
+  de ambiente do perfil valem (as de cobrança continuam recusadas).
+- **As barras acompanham a conversa**: a de contexto mostra o estado e o
+  quanto da janela do modelo está ocupado, quando o agente informa (N/D
+  sem isso; âmbar a partir de 80 %, vermelho de 95 %); a caixa de entrada
+  e o rodapé dizem o que as teclas fazem naquele momento.
+
+**Limites desta parte.** O texto das respostas é mostrado como veio, sem
+interpretar markdown. De uma ferramenta aparecem o título e o estado, não
+a saída nem o diff. Modelo, esforço, permissões e argumentos do perfil
+não se aplicam ao chat (V2.4). Uma aba de chat não é guardada: fechado o
+CLT, a conversa não volta (V2.5), e "continuar" não vale para perfis de
+chat. Os planos de equipe recusam perfis de chat — continuam conduzindo
+os agentes pelo terminal. O consumo de tokens por aba (`/usage`) não
+inclui as abas de chat. A tela foi conferida com o agente fictício, no
+CLT real dentro de um terminal; com agentes reais, só a camada de
+conversa ([ADR-114](#adr-114)).

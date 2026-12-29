@@ -8,6 +8,7 @@ mod input;
 pub mod layout;
 mod sidebar;
 mod tabs;
+mod talk;
 mod terminal;
 pub mod theme;
 pub mod view;

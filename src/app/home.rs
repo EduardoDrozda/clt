@@ -143,6 +143,11 @@ impl App {
                 if kept {
                     self.store_prompt(origin, typed);
                 }
+                // Numa aba de chat a própria conversa guarda o prompt até
+                // abrir.
+                if self.queue_talk(terminal, &text) {
+                    return true;
+                }
                 self.first_prompts.push(FirstPrompt {
                     terminal,
                     chat: origin,

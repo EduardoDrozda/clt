@@ -27,6 +27,11 @@ const SUMMARY_REFRESH: Duration = Duration::from_secs(60);
 /// Desenha o terminal da aba ativa ou, sem terminal, o que há a dizer sobre
 /// a seleção: o resumo da sessão ou a tela inicial de um chat sem abas.
 pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &mut ViewState) {
+    // Uma aba de chat não tem terminal: o CLT desenha a conversa.
+    if let Some(talk) = app.active_talk() {
+        super::talk::render(frame, app, theme, area, talk);
+        return;
+    }
     let Some(terminal) = app.active_terminal() else {
         match (app.selected_chat(), app.selected_session()) {
             (None, Some(session)) => session_summary(frame, app, theme, area, session, state),

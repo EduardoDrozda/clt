@@ -25,14 +25,14 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::agents::usage::Tokens;
 use crate::agents::{
-    Ending, InstanceId, InstanceRecord, LaunchMode, NewInstance, Owner, Profile, ProfileId,
-    ProfileSettings, Provider, Seen,
+    Ending, InstanceId, InstanceRecord, Interface, LaunchMode, NewInstance, Owner, Profile,
+    ProfileId, ProfileSettings, Provider, Seen,
 };
 use crate::chats::{Chat, ChatId};
 use crate::sessions::{Session, SessionId, Timestamp};
 
 /// Versão do esquema que este código conhece (`PRAGMA user_version`).
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 
 /// `AUTOINCREMENT` garante que um número nunca volta a ser usado, mesmo
 /// depois de a linha de maior número ser apagada. Os instantes são guardados
@@ -178,7 +178,13 @@ const INSTANCE_COLUMNS: &str = "id, chat_id, profile_id, profile_name, provider,
                                 reasoning, started_at, ended_at, exit_code, exit_signal, open, owner";
 
 const PROFILE_COLUMNS: &str = "id, name, provider, icon, executable, model, effort, role, \
-                               instructions, permissions, args, env";
+                               instructions, permissions, args, env, interface";
+
+/// Esquema 6: o perfil diz como o agente aparece — no terminal do CLI ou no
+/// chat do CLT. Os perfis que já existiam continuam no terminal.
+const SCHEMA_V6: &str = "
+ALTER TABLE profiles ADD COLUMN interface TEXT NOT NULL DEFAULT 'terminal';
+";
 
 /// Tempo de espera por outra instância do CLT que esteja gravando.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -359,6 +365,9 @@ impl Store {
             if found < 5 {
                 tx.execute_batch(SCHEMA_V5)?;
             }
+            if found < 6 {
+                tx.execute_batch(SCHEMA_V6)?;
+            }
             if found < SCHEMA_VERSION {
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
@@ -434,6 +443,12 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure_free_name(&tx, &settings.name, None)?;
         let id = insert_profile(&tx, settings, now)?;
+        // À parte: `insert_profile` também roda na migração do esquema 2,
+        // quando esta coluna ainda não existe.
+        tx.execute(
+            "UPDATE profiles SET interface = ?2 WHERE id = ?1",
+            params![id, settings.interface.key()],
+        )?;
         tx.commit()?;
         Ok(Profile {
             id: ProfileId(id_from(id)?),
@@ -455,7 +470,8 @@ impl Store {
         let changed = tx.execute(
             "UPDATE profiles SET name = ?2, provider = ?3, icon = ?4, executable = ?5,
                     model = ?6, effort = ?7, role = ?8, instructions = ?9,
-                    permissions = ?10, args = ?11, env = ?12, updated_at = ?13
+                    permissions = ?10, args = ?11, env = ?12, updated_at = ?13,
+                    interface = ?14
              WHERE id = ?1",
             params![
                 id.0,
@@ -470,7 +486,8 @@ impl Store {
                 settings.permissions_text(),
                 settings.args,
                 settings.env,
-                now.0
+                now.0,
+                settings.interface.key(),
             ],
         )?;
         if changed == 0 {
@@ -1370,9 +1387,13 @@ fn profile_from_row(row: &Row<'_>) -> Result<Profile, String> {
     let provider = text(2)?;
     let provider = Provider::from_key(&provider)
         .ok_or_else(|| format!("perfil {id}: provedor desconhecido ({provider})"))?;
+    let interface = text(12)?;
+    let interface = Interface::from_key(&interface)
+        .ok_or_else(|| format!("perfil {id}: interface desconhecida ({interface})"))?;
     let settings = ProfileSettings {
         name: text(1)?,
         provider,
+        interface,
         icon: text(3)?,
         executable: text(4)?,
         model: text(5)?,
@@ -1747,6 +1768,7 @@ mod tests {
         ProfileSettings {
             name: "Codex Backend Developer".to_string(),
             provider: Provider::Codex,
+            interface: Interface::Chat,
             icon: "◆".to_string(),
             executable: "~/bin/codex".to_string(),
             model: "gpt-5.5".to_string(),
@@ -1866,6 +1888,14 @@ mod tests {
         assert_eq!(store.sessions().unwrap().len(), 1);
         assert_eq!(store.chats().unwrap()[0].name, "Login");
         assert_eq!(store.profiles().unwrap().len(), 3);
+        // Os perfis criados pela migração ficam no terminal do CLI.
+        assert!(
+            store
+                .profiles()
+                .unwrap()
+                .iter()
+                .all(|profile| profile.settings.interface == Interface::Terminal)
+        );
 
         // Os perfis padrão nascem uma vez só: removidos, não voltam.
         for profile in store.profiles().unwrap() {
@@ -2922,7 +2952,7 @@ mod tests {
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, SCHEMA_VERSION);
         assert_eq!(store.sessions().unwrap()[0].name, "App");
         let chats = store.chats().unwrap();
         assert_eq!(chats[0].name, "Login");

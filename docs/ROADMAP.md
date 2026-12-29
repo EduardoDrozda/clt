@@ -926,8 +926,17 @@ alternativa.
   ferramentas, aprovação, cancelamento e retomada como acontecimentos do
   CLT, iguais nos dois protocolos, sem interface. Conferida com os três
   agentes reais (um prompt curto cada).
-- **V2.3 — Chat próprio na interface.** O chat de um agente ACP desenhado
-  pelo CLT, no lugar do terminal do CLI.
+- **V2.3 — Chat próprio na interface.** O chat de um agente desenhado pelo
+  CLT, no lugar do terminal do CLI.
+  - **Parte 1 · feita, aguardando aceite** ([ADR-115](DECISIONS.md#adr-115)):
+    o perfil escolhe `chat` ou `terminal`; a aba de chat mostra falas,
+    ferramentas e pedidos de aprovação; prompt pela área de entrada; teclas
+    para aprovar e `Esc` para interromper; estados, avisos e barras como na
+    V1.
+  - **Parte 2:** a saída dos comandos e o diff das alterações, recolhidos e
+    expansíveis; markdown simples nas respostas (negrito, código, listas,
+    blocos de código).
+  - **Depois:** os planos de equipe conduzindo agentes pelo chat.
 - **V2.4 — Aprovações, modos, modelos e esforço** pelas opções da sessão.
 - **V2.5 — Restauração e uso.** Retomar conversas por `session/load`;
   os limites do monitor na barra de contexto, em amarelo perto do fim.

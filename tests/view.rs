@@ -1321,6 +1321,9 @@ fn add_profile(app: &mut App, name: &str, fields: &[(&str, &str)]) {
     app.apply(Action::OpenLauncher);
     app.apply(Action::ProfileNew);
     type_form(app, name);
+    // Um perfil novo nasce no chat do CLT; os destes testes são do terminal.
+    focus_field(app, "Interface");
+    app.apply(Action::Edit(EditOp::Right));
     for (label, text) in fields {
         focus_field(app, label);
         type_form(app, text);
@@ -1595,6 +1598,8 @@ fn options_that_reduce_confirmations_are_shown_in_red() {
     app.apply(Action::OpenLauncher);
     app.apply(Action::ProfileNew);
     type_form(&mut app, "Codex Solto");
+    focus_field(&mut app, "Interface");
+    app.apply(Action::Edit(EditOp::Right));
     focus_field(&mut app, "Executável");
     type_form(&mut app, &sim_script());
     let (buffer, _) = render(&app, 100, 30);
@@ -3739,4 +3744,262 @@ fn usage_window_draws_a_bar_per_subscription_limit() {
         .collect();
     assert_eq!(full.len(), 11);
     assert!(full.iter().all(|color| *color == warn), "{full:?}");
+}
+
+// -- a aba de chat (V2.3) -------------------------------------------------------
+
+/// Aplicação com os agentes fictícios que conversam, e um perfil de chat
+/// do Codex chamado "Tech Lead" já aberto e pronto.
+fn chat_app(width: u16, height: u16) -> (App, clt::app::Events) {
+    let (mut app, mut events) = App::new(Setup {
+        engine: EngineConfig::default(),
+        store: Store::open_in_memory().unwrap(),
+        start_dir: std::fs::canonicalize(temp_dir("view-chat")).unwrap(),
+        worktrees_dir: temp_dir("view-chat-worktrees"),
+        agent_path: Some(common::fake_chat_path("view-chat-bin").into_os_string()),
+        agent_home: Some(temp_dir("view-chat-home")),
+        settings: Settings::default(),
+        config_file: None,
+        panel: layout::panel_size(width, height, true),
+    })
+    .unwrap();
+    app.apply(Action::OpenLauncher);
+    app.apply(Action::ProfileNew);
+    type_form(&mut app, "Tech Lead");
+    app.apply(Action::OverlayAccept);
+    assert!(
+        matches!(app.overlay(), Overlay::Launcher { .. }),
+        "{:?}",
+        app.overlay()
+    );
+    app.apply(Action::OverlayAccept);
+    assert!(app.active_talk().is_some(), "{:?}", app.notice());
+    talk_until(&mut app, &mut events, "a conversa abrir", |app| {
+        active_state(app) == AgentState::Idle
+    });
+    (app, events)
+}
+
+/// Entrega os acontecimentos das conversas até `done`.
+fn talk_until(
+    app: &mut App,
+    events: &mut clt::app::Events,
+    what: &str,
+    done: impl Fn(&App) -> bool,
+) {
+    let deadline = std::time::Instant::now() + common::TIMEOUT;
+    while !done(app) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "tempo esgotado esperando {what}"
+        );
+        match events.talks.try_recv() {
+            Ok(event) => {
+                app.on_talk_event(event);
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    }
+}
+
+fn send_prompt(app: &mut App, text: &str) {
+    app.apply(Action::FocusInput);
+    type_prompt(app, text);
+    assert!(app.apply(Action::SubmitPrompt));
+}
+
+#[test]
+fn a_chat_tab_draws_the_conversation_instead_of_a_terminal() {
+    let (mut app, mut events) = chat_app(100, 30);
+    let (buffer, state) = render(&app, 100, 30);
+    // Aberta e sem nada dito ainda: o painel está vazio, e escreve-se
+    // embaixo.
+    let panel = region_text(&buffer, state.regions.panel).join("\n");
+    assert_eq!(panel.trim(), "", "{panel}");
+    assert_eq!(app.mode(), Mode::Input);
+
+    send_prompt(&mut app, "oi");
+    talk_until(&mut app, &mut events, "a resposta", |app| {
+        active_state(app) == AgentState::Idle
+    });
+    let (buffer, state) = render(&app, 100, 30);
+    let panel: Vec<String> = region_text(&buffer, state.regions.panel)
+        .into_iter()
+        .map(|line| line.trim_end().to_string())
+        .collect();
+    assert_eq!(
+        panel[..6],
+        [" você", " oi", "", " Tech Lead", " pensando", " pong"],
+        "{panel:#?}"
+    );
+    // Quem fala tem a sua cor; nada em branco.
+    assert_eq!(
+        cells_in(&buffer, theme::BLUE),
+        "você".chars().count() + cells_outside(&buffer, &state, theme::BLUE)
+    );
+    assert_no_white(&buffer, "aba de chat");
+    // A aba mostra o agente em repouso, como a de um terminal.
+    let tabs = region_text(&buffer, state.regions.tabs).join("");
+    assert!(tabs.contains("Tech Lead"), "{tabs}");
+}
+
+/// Células na cor `color` fora do painel (o resto da interface também usa
+/// as cores do tema).
+fn cells_outside(buffer: &Buffer, state: &ViewState, color: clt::terminal::Rgb) -> usize {
+    let theme = Theme::new(ColorDepth::TrueColor);
+    let panel = state.regions.panel;
+    let area = buffer.area;
+    (0..area.height)
+        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let inside = x >= panel.x
+                && x < panel.x + panel.width
+                && y >= panel.y
+                && y < panel.y + panel.height;
+            !inside && buffer[(x, y)].fg == theme.color(color) && buffer[(x, y)].symbol() != " "
+        })
+        .count()
+}
+
+#[test]
+fn an_approval_is_drawn_with_the_keys_that_answer_it() {
+    let (mut app, mut events) = chat_app(100, 30);
+    send_prompt(&mut app, "aprovar");
+    talk_until(&mut app, &mut events, "o pedido", |app| {
+        active_state(app) == AgentState::AwaitingApproval
+    });
+    let (buffer, state) = render(&app, 100, 30);
+    let panel = region_text(&buffer, state.regions.panel).join("\n");
+    for expected in [
+        "▸ echo ok",
+        "em execução",
+        "▌ Aprovação",
+        "▌ echo ok",
+        "▌ [p] permitir  [s] sempre  [r] recusar",
+    ] {
+        assert!(panel.contains(expected), "faltou {expected:?}:\n{panel}");
+    }
+    // O pedido chama a atenção na cor de alerta.
+    assert!(cells_in(&buffer, theme::ORANGE) >= "▌Aprovação▌echook".chars().count());
+
+    // Com um rascunho na área de entrada, as teclas são dele: o pedido diz
+    // como responder.
+    type_prompt(&mut app, "x");
+    let (buffer, state) = render(&app, 100, 30);
+    let panel = region_text(&buffer, state.regions.panel).join("\n");
+    assert!(
+        panel.contains("▌ apague o rascunho para responder (Ctrl+C)"),
+        "{panel}"
+    );
+    app.apply(Action::Edit(EditOp::Clear));
+
+    app.apply(Action::Approve(clt::acp::chat::Choice::Deny));
+    talk_until(&mut app, &mut events, "o fim do turno", |app| {
+        active_state(app) == AgentState::Idle
+    });
+    let (buffer, state) = render(&app, 100, 30);
+    let panel = region_text(&buffer, state.regions.panel).join("\n");
+    assert!(
+        panel.contains("▌ Aprovação · echo ok · recusado"),
+        "{panel}"
+    );
+    assert!(panel.contains("falhou"), "{panel}");
+    assert!(panel.contains("recusado"), "{panel}");
+    assert_no_white(&buffer, "aprovação respondida");
+}
+
+#[test]
+fn a_long_conversation_scrolls_and_says_how_far() {
+    let (mut app, mut events) = chat_app(80, 14);
+    for _ in 0..4 {
+        send_prompt(&mut app, "oi");
+        talk_until(&mut app, &mut events, "a resposta", |app| {
+            active_state(app) == AgentState::Idle
+        });
+    }
+    let (buffer, state) = render(&app, 80, 14);
+    let height = usize::from(state.regions.panel.height);
+    let panel = region_text(&buffer, state.regions.panel);
+    // O fim da conversa fica embaixo.
+    assert_eq!(panel[height - 1].trim(), "pong", "{panel:#?}");
+
+    app.apply(Action::Scroll(ScrollTarget::Top));
+    let (buffer, state) = render(&app, 80, 14);
+    let panel = region_text(&buffer, state.regions.panel);
+    assert!(panel[0].contains("você"), "{panel:#?}");
+    assert!(
+        panel[0].contains(" ↑ "),
+        "a marca de rolagem: {:?}",
+        panel[0]
+    );
+    // No começo não há mais para onde subir.
+    assert!(!app.apply(Action::Scroll(ScrollTarget::PageUp)));
+    assert!(app.apply(Action::Scroll(ScrollTarget::Bottom)));
+}
+
+#[test]
+fn the_bars_around_a_chat_tab_follow_the_conversation() {
+    let (mut app, mut events) = chat_app(120, 30);
+    let around = |app: &App| {
+        let (buffer, state) = render(app, 120, 30);
+        assert_no_white(&buffer, "aba de chat");
+        (
+            region_text(&buffer, state.regions.context).join(""),
+            region_text(&buffer, state.regions.input).join("\n"),
+            region_text(&buffer, state.regions.footer).join(""),
+        )
+    };
+    // Em repouso: o contexto ainda não é conhecido — N/D, nunca um palpite.
+    let (context, input, footer) = around(&app);
+    assert!(context.contains("⌘ Tech Lead"), "{context}");
+    assert!(context.contains("Contexto: N/D"), "{context}");
+    assert!(input.contains("Digite o prompt · Enter envia"), "{input}");
+    assert!(
+        footer.contains("Enter Enviar") && !footer.contains("Terminal"),
+        "{footer}"
+    );
+
+    send_prompt(&mut app, "demorar");
+    talk_until(&mut app, &mut events, "o começo da resposta", |app| {
+        app.active_talk()
+            .is_some_and(|talk| talk.entries.len() == 2)
+    });
+    let (context, input, footer) = around(&app);
+    assert!(context.contains("Estado: trabalhando"), "{context}");
+    assert!(
+        input.contains("Tech Lead está respondendo · Esc interrompe"),
+        "{input}"
+    );
+    assert!(footer.contains("Esc Interromper"), "{footer}");
+    app.apply(Action::CancelTurn);
+    talk_until(&mut app, &mut events, "a interrupção", |app| {
+        active_state(app) == AgentState::Idle
+    });
+
+    send_prompt(&mut app, "aprovar");
+    talk_until(&mut app, &mut events, "o pedido", |app| {
+        active_state(app) == AgentState::AwaitingApproval
+    });
+    let (context, input, footer) = around(&app);
+    assert!(
+        context.contains("Estado: aguardando aprovação"),
+        "{context}"
+    );
+    assert!(
+        input.contains("Tech Lead pede aprovação: responda com as teclas do pedido"),
+        "{input}"
+    );
+    assert!(footer.contains("APROVAÇÃO"), "{footer}");
+    app.apply(Action::Approve(clt::acp::chat::Choice::AllowOnce));
+    talk_until(&mut app, &mut events, "o fim do turno", |app| {
+        active_state(app) == AgentState::Idle
+    });
+
+    // Depois de um turno que informa o uso, a barra mostra o contexto.
+    send_prompt(&mut app, "oi");
+    talk_until(&mut app, &mut events, "a resposta", |app| {
+        active_state(app) == AgentState::Idle
+    });
+    let (context, _, _) = around(&app);
+    assert!(context.contains("Contexto: 0% de 200 mil"), "{context}");
 }

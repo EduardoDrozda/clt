@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 pub use catalog::ModelEntry;
 pub use instance::{Ending, InstanceId, InstanceRecord, NewInstance, Owner, Seen};
-pub use profile::{AgentInstance, Profile, ProfileError, ProfileId, ProfileSettings};
+pub use profile::{AgentInstance, Interface, Profile, ProfileError, ProfileId, ProfileSettings};
 pub use state::AgentState;
 pub use usage::{Channel, Cursor, LimitGroup, Plan, Reported, SessionUsage, Source, Tracking};
 

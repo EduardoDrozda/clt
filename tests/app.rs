@@ -203,6 +203,10 @@ impl Harness {
         while let Ok(done) = self.events.queries.try_recv() {
             self.app.on_query(done);
         }
+        while let Ok(event) = self.events.talks.try_recv() {
+            self.app.on_talk_event(event);
+            self.log_notice();
+        }
         // Como o laço principal: uma leitura de consumo que ficou para
         // depois é feita quando chega a hora dela.
         if self
@@ -485,8 +489,22 @@ impl Harness {
     /// Cria um perfil pelo formulário e devolve o identificador dele. Ao
     /// salvar, a aplicação volta ao seletor.
     fn create_profile(&mut self, provider: Provider, fields: &[(&str, &str)]) -> ProfileId {
+        self.create_profile_as(provider, "terminal do CLI", fields)
+    }
+
+    /// Como [`Self::create_profile`], com a interface dada ("chat do CLT"
+    /// ou "terminal do CLI").
+    fn create_profile_as(
+        &mut self,
+        provider: Provider,
+        interface: &str,
+        fields: &[(&str, &str)],
+    ) -> ProfileId {
         self.new_profile_form();
         self.choose("Provedor", provider.adapter().display_name());
+        // Um perfil novo nasce no chat do CLT.
+        assert_eq!(self.choice("Interface").as_deref(), Some("chat do CLT"));
+        self.choose("Interface", interface);
         self.fill(fields);
         self.app.apply(Action::OverlayAccept);
         assert!(
@@ -2086,6 +2104,7 @@ fn each_provider_receives_what_its_profile_configures() {
         let name = format!("{} Backend", provider.adapter().short_name());
         h.new_profile_form();
         h.choose("Provedor", provider.adapter().display_name());
+        h.choose("Interface", "terminal do CLI");
         h.fill(&[
             ("Nome", &name),
             ("Modelo", "modelo-x"),
@@ -3486,6 +3505,7 @@ fn profiles_are_managed_by_command_without_going_through_the_launcher() {
     h.command("/create-agent Revisor de código");
     assert!(h.form().is_profile());
     assert_eq!(h.form().view().title, "Novo perfil de agente");
+    h.choose("Interface", "terminal do CLI");
     h.fill(&[("Executável", &fake.path())]);
     h.app.apply(Action::OverlayAccept);
     // Salvo, volta-se para onde se estava — não para o seletor.
@@ -8799,6 +8819,7 @@ fn a_profile_that_dispenses_confirmations_needs_the_setting_to_join_a_plan() {
     // do usuário.
     h.new_profile_form();
     h.choose("Provedor", "OpenAI Codex CLI");
+    h.choose("Interface", "terminal do CLI");
     h.fill(&[("Nome", "Solto"), ("Executável", &fake.path())]);
     h.choose("Aprovação", "never");
     h.app.apply(Action::OverlayAccept);
@@ -9456,4 +9477,277 @@ fn usage_window_shows_the_subscriptions_with_a_bar_per_limit() {
     h.command("/usage");
     let (_, lines) = h.info();
     assert!(lines.contains(&"Codex | ChatGPT Pro".to_string()));
+}
+
+// -- abas de chat (V2.3) ------------------------------------------------------
+
+use clt::acp::chat::{Choice, ToolStatus};
+use clt::app::talk::{Entry, Outcome, Phase};
+
+impl Harness {
+    /// Aplicação com os agentes fictícios que conversam no caminho.
+    fn with_chat_agents() -> Self {
+        Self::build_at(
+            Store::open_in_memory().expect("banco em memória"),
+            std::fs::canonicalize(temp_dir("app")).expect("caminho canônico"),
+            EngineConfig::default(),
+            Settings::default(),
+            temp_dir("app-home"),
+            None,
+            common::fake_chat_path("app-chat").into_os_string(),
+        )
+    }
+
+    /// Cria um perfil de chat de `provider`, abre-o e espera a conversa
+    /// ficar pronta. Devolve a aba.
+    fn open_chat_agent(&mut self, provider: Provider, name: &str) -> TerminalId {
+        self.create_profile_as(provider, "chat do CLT", &[("Nome", name)]);
+        self.pick(name);
+        self.app.apply(Action::OverlayAccept);
+        let id = self.app.active_tab().expect("aba aberta").terminal;
+        assert!(self.app.active_talk().is_some(), "{:?}", self.notices);
+        self.wait_state(id, AgentState::Idle);
+        id
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        self.app.active_talk().expect("aba de chat").entries.clone()
+    }
+}
+
+#[test]
+fn a_chat_profile_opens_a_conversation_instead_of_a_terminal() {
+    for provider in [Provider::Codex, Provider::Antigravity] {
+        let mut h = Harness::with_chat_agents();
+        let id = h.open_chat_agent(provider, "Tech Lead");
+        // Não há terminal: o que se vê é a conversa, e escreve-se na área
+        // de entrada do CLT.
+        assert!(h.app.active_terminal().is_none());
+        assert_eq!(h.app.mode(), Mode::Input);
+        assert_eq!(h.app.active_tab().expect("aba").label, "Tech Lead");
+        assert!(h.entries().is_empty());
+
+        h.send_prompt("oi");
+        assert!(h.draft().is_blank(), "o rascunho foi enviado");
+        assert_eq!(h.state(id), AgentState::Working);
+        h.wait_state(id, AgentState::Idle);
+        assert_eq!(
+            h.entries(),
+            [
+                Entry::User("oi".into()),
+                Entry::Thought("pensando".into()),
+                Entry::Agent("pong".into()),
+            ],
+            "{provider:?}"
+        );
+        let talk = h.app.active_talk().expect("aba de chat");
+        assert_eq!(talk.context, (Some(1200), Some(200_000)));
+        // O prompt entrou no histórico do chat, como qualquer outro.
+        assert!(h.edit(EditOp::Up));
+        assert_eq!(h.draft().text(), "oi");
+    }
+}
+
+#[test]
+fn an_approval_in_a_chat_tab_is_answered_by_the_user() {
+    let mut h = Harness::with_chat_agents();
+    let id = h.open_chat_agent(Provider::Codex, "Dev");
+    h.send_prompt("aprovar");
+    h.wait_state(id, AgentState::AwaitingApproval);
+    assert!(h.app.approval_pending());
+    // O pedido acabou de aparecer: uma tecla ainda não o responde.
+    assert_eq!(h.app.approval_keys(std::time::Instant::now()), None);
+    let later = std::time::Instant::now() + clt::app::talk::APPROVAL_GRACE;
+    assert_eq!(
+        h.app.approval_keys(later),
+        Some([Choice::AllowOnce, Choice::AllowAlways, Choice::Deny].as_slice())
+    );
+
+    // Enquanto o agente espera, um prompt não é enviado — e continua na
+    // área de entrada.
+    h.send_prompt("outra coisa");
+    assert!(
+        h.notice_text().contains("espera a sua aprovação"),
+        "{:?}",
+        h.notices
+    );
+    assert_eq!(h.draft().text(), "outra coisa");
+    // Com um rascunho ali, as teclas são dele.
+    assert_eq!(h.app.approval_keys(later), None);
+    h.edit(EditOp::Clear);
+
+    // Uma resposta que o agente não ofereceu não muda nada.
+    assert!(!h.app.apply(Action::Approve(Choice::DenyAlways)));
+    assert_eq!(h.state(id), AgentState::AwaitingApproval);
+
+    assert!(h.app.apply(Action::Approve(Choice::AllowOnce)));
+    h.wait_state(id, AgentState::Idle);
+    let entries = h.entries();
+    assert!(entries.contains(&Entry::Tool {
+        id: "cmd-1".into(),
+        title: "echo ok".into(),
+        status: ToolStatus::Done,
+    }));
+    assert!(entries.contains(&Entry::Approval {
+        id: 1,
+        title: "echo ok".into(),
+        choices: vec![Choice::AllowOnce, Choice::AllowAlways, Choice::Deny],
+        outcome: Some(Outcome::Chose(Choice::AllowOnce)),
+    }));
+    assert_eq!(entries.last(), Some(&Entry::Agent("feito".into())));
+}
+
+#[test]
+fn a_turn_in_a_chat_tab_is_interrupted_by_the_user() {
+    let mut h = Harness::with_chat_agents();
+    let id = h.open_chat_agent(Provider::Antigravity, "Dev");
+    assert!(!h.app.turn_running());
+    h.send_prompt("demorar");
+    h.pump_until("o começo da resposta", |app| {
+        app.active_talk()
+            .is_some_and(|talk| talk.entries.len() == 2)
+    });
+    assert!(h.app.turn_running());
+    // No meio da resposta, outro prompt não segue.
+    h.send_prompt("mais");
+    assert!(
+        h.notice_text().contains("ainda está respondendo"),
+        "{:?}",
+        h.notices
+    );
+
+    assert!(h.app.apply(Action::CancelTurn));
+    h.wait_state(id, AgentState::Idle);
+    assert_eq!(
+        h.entries().last(),
+        Some(&Entry::Note {
+            text: "interrompido".into(),
+            error: false
+        })
+    );
+    // Sem turno em andamento não há o que interromper.
+    assert!(!h.app.apply(Action::CancelTurn));
+}
+
+#[test]
+fn a_chat_profile_without_its_agent_says_what_is_missing() {
+    let mut h = Harness::new();
+    h.create_profile_as(Provider::Claude, "chat do CLT", &[("Nome", "Revisor")]);
+    h.pick("Revisor");
+    h.app.apply(Action::OverlayAccept);
+    assert!(h.app.active_tab().is_none(), "nenhuma aba foi aberta");
+    let notice = h.notice_text();
+    assert!(
+        notice.contains("Revisor: claude-agent-acp não encontrado"),
+        "{notice}"
+    );
+}
+
+#[test]
+fn a_result_in_a_chat_tab_nobody_is_looking_at_waits_to_be_seen() {
+    let mut h = Harness::with_chat_agents();
+    let id = h.open_chat_agent(Provider::Codex, "Dev");
+    h.send_prompt("demorar");
+    h.pump_until("o começo da resposta", |app| {
+        app.active_talk()
+            .is_some_and(|talk| talk.entries.len() == 2)
+    });
+    // O usuário vai a outra aba; lá, o turno acaba.
+    h.app.open_command("sleep 30").expect("abrir");
+    assert!(h.app.active_talk().is_none());
+    h.app.apply(Action::PrevTab);
+    assert!(h.app.apply(Action::CancelTurn));
+    h.app.apply(Action::NextTab);
+    h.wait_state(id, AgentState::Completed);
+    // Voltar à aba é ver o resultado.
+    h.app.apply(Action::PrevTab);
+    assert_eq!(h.state(id), AgentState::Idle);
+}
+
+#[test]
+fn closing_a_chat_tab_asks_first_and_ends_the_conversation() {
+    let mut h = Harness::with_chat_agents();
+    let id = h.open_chat_agent(Provider::Codex, "Dev");
+    h.app.apply(Action::FocusNavigation);
+    h.app.apply(Action::CloseTab);
+    assert!(
+        matches!(h.app.overlay(), Overlay::Confirm(Confirm::CloseTab(tab)) if *tab == id),
+        "{:?}",
+        h.app.overlay()
+    );
+    h.app.apply(Action::OverlayCancel);
+    assert!(h.app.active_talk().is_some());
+
+    // Encerrado a pedido, o fim não é uma falha; a aba fica, com a conversa.
+    h.command("/stop-agent");
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(h.state(id), AgentState::Stopped);
+    let talk = h.app.active_talk().expect("a aba fica");
+    assert!(matches!(&talk.phase, Phase::Closed { failed: false, .. }));
+    h.send_prompt("oi");
+    assert!(
+        h.notice_text().contains("a conversa acabou"),
+        "{:?}",
+        h.notices
+    );
+
+    // Sem conversa em andamento, fechar não pergunta.
+    h.edit(EditOp::Clear);
+    h.app.apply(Action::FocusNavigation);
+    h.app.apply(Action::CloseTab);
+    assert!(h.app.active_tab().is_none());
+}
+
+#[test]
+fn a_team_plan_does_not_take_a_chat_profile() {
+    let mut h = Harness::with_chat_agents();
+    h.create_profile_as(Provider::Codex, "chat do CLT", &[("Nome", "Dev")]);
+    h.app.apply(Action::OverlayCancel);
+    h.write_plan(
+        "[[task]]\nid = \"escrita\"\nprofile = \"Dev\"\nprompt = \"Escreva o arquivo.\"\n",
+    );
+    h.command("/team run");
+    let said = h.refusal();
+    assert!(said.contains("usa o chat do CLT"), "{said}");
+    assert!(h.chat().tabs().is_empty());
+}
+
+#[test]
+fn a_prompt_on_the_home_screen_opens_the_chat_agent_and_follows_when_it_is_ready() {
+    let mut h = Harness::with_chat_agents();
+    h.create_profile_as(Provider::Antigravity, "chat do CLT", &[("Nome", "Dev")]);
+    h.app.apply(Action::OverlayCancel);
+    h.app.apply(Action::FocusInput);
+    // Tab, na tela inicial, troca o agente que o prompt vai abrir.
+    for _ in 0..h.app.profiles().len() {
+        if h.app
+            .home_agent()
+            .is_some_and(|profile| profile.settings.name == "Dev")
+        {
+            break;
+        }
+        h.app.apply(Action::FocusNext);
+    }
+    h.type_prompt("oi");
+    assert!(h.app.apply(Action::SubmitPrompt));
+    let id = h.app.active_tab().expect("a aba abriu").terminal;
+    assert!(h.app.active_talk().is_some(), "{:?}", h.notices);
+    assert!(h.draft().is_blank());
+    // O prompt segue sozinho quando a conversa abre, e é respondido.
+    h.pump_until("a resposta", |app| {
+        app.active_talk()
+            .is_some_and(|talk| talk.entries.last() == Some(&Entry::Agent("pong".into())))
+    });
+    h.wait_state(id, AgentState::Idle);
+    assert_eq!(h.entries()[0], Entry::User("oi".into()));
+}
+
+#[test]
+fn quitting_with_a_conversation_open_asks_first() {
+    let mut h = Harness::with_chat_agents();
+    h.open_chat_agent(Provider::Codex, "Dev");
+    h.app.apply(Action::FocusNavigation);
+    h.app.apply(Action::Quit);
+    assert_eq!(*h.app.overlay(), Overlay::Confirm(Confirm::Quit));
+    assert!(!h.app.should_quit());
 }

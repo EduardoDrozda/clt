@@ -1239,9 +1239,13 @@ fn a_profile_created_in_the_interface_opens_its_cli_and_survives_a_restart() {
         host.press(Key::Char('a'));
         host.expect("Novo perfil de agente");
 
-        // Nome → (Provedor) → Modelo → (Esforço) → Papel → Instruções.
+        // Nome → (Provedor) → Interface → Modelo → (Esforço) → Papel →
+        // Instruções. O perfil novo nasce no chat; este é do terminal.
         host.type_text("Codex Backend");
         host.press(Key::Tab);
+        host.press(Key::Tab);
+        host.press(Key::Right);
+        host.expect("‹ terminal do CLI ›");
         host.press(Key::Tab);
         host.type_text("modelo-x");
         host.press(Key::Tab);
@@ -1373,6 +1377,10 @@ fn a_profile_that_reduces_confirmations_is_only_saved_with_an_explicit_yes() {
     host.press(Key::Tab);
     host.press(Key::Right);
     host.expect("‹ Anthropic Claude Code ›");
+    // Interface: o perfil é do terminal do CLI.
+    host.press(Key::Tab);
+    host.press(Key::Right);
+    host.expect("‹ terminal do CLI ›");
     // Modelo, Esforço, Papel, Instruções e então o Modo: ← vai ao último
     // valor, o que desliga as verificações.
     for _ in 0..5 {
@@ -2424,4 +2432,53 @@ fn a_prompt_on_the_home_screen_opens_the_default_agent() {
     host.expect("resposta: OLA DO INICIO");
     host.leave_terminal_mode();
     host.quit();
+}
+
+/// A aba de chat no CLT de verdade, num terminal: o perfil novo nasce no
+/// chat, a conversa é desenhada pelo CLT, as teclas aprovam e Esc
+/// interrompe. O agente é o fictício.
+#[test]
+fn a_chat_profile_talks_to_its_agent_inside_the_clt() {
+    let agents = common::fake_chat_path("e2e-chat-bin");
+    let home = temp_dir("e2e-chat-home");
+    let cwd = temp_dir("e2e-chat-cwd");
+    let env = [("PATH", format!("{}:{PLAIN_PATH}", agents.display()))];
+    let host = Host::launch_in(&home, &cwd, &[], &env, TermSize::new(110, 30));
+    host.press(Key::Char('n'));
+    host.expect("Novo terminal");
+    host.press(Key::Char('a'));
+    let form = host.expect("Novo perfil de agente");
+    assert!(form.contains("Interface    chat do CLT"), "{form}");
+    host.type_text("Tech Lead");
+    host.press(Key::Enter);
+    host.expect("⌘ Tech Lead");
+    host.press(Key::Enter);
+
+    // Aberta, a aba já aceita o prompt na área de entrada do CLT.
+    host.type_text("oi");
+    host.press(Key::Enter);
+    let screen = host.expect("pong");
+    assert!(screen.contains("você"), "{screen}");
+    assert!(screen.contains("pensando"), "{screen}");
+
+    // O agente pede aprovação: o pedido aparece com as teclas, e `p`
+    // permite — depois de o pedido estar na tela há um instante.
+    host.type_text("aprovar");
+    host.press(Key::Enter);
+    host.expect("[p] permitir  [s] sempre  [r] recusar");
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    host.press(Key::Char('p'));
+    let screen = host.expect("feito");
+    assert!(
+        screen.contains("Aprovação · echo ok · permitido"),
+        "{screen}"
+    );
+
+    // Esc interrompe o agente que está respondendo.
+    host.type_text("demorar");
+    host.press(Key::Enter);
+    host.expect("demorar");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    host.press(Key::Esc);
+    host.expect("· interrompido");
 }

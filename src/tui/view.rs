@@ -358,6 +358,38 @@ fn footer(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
                 ("demais teclas", "vão para o terminal"),
             ],
         ),
+        // Numa aba de chat as teclas mudam com a conversa.
+        (Overlay::None, Mode::Input) if app.approval_pending() => (
+            " APROVAÇÃO ",
+            theme::ORANGE,
+            &[
+                ("teclas do pedido", "Responder"),
+                ("Esc", "Interromper"),
+                ("Ctrl+]", "Navegação"),
+            ],
+        ),
+        (Overlay::None, Mode::Input) if app.turn_running() => (
+            " ENTRADA ",
+            theme::PURPLE,
+            &[
+                ("Esc", "Interromper"),
+                ("Ctrl+]", "Navegação"),
+                ("PgUp PgDn", "Rolar"),
+                ("/", "Comandos"),
+            ],
+        ),
+        (Overlay::None, Mode::Input) if app.active_talk().is_some() => (
+            " ENTRADA ",
+            theme::PURPLE,
+            &[
+                ("Enter", "Enviar"),
+                ("Alt+Enter", "Nova linha"),
+                ("Esc", "Navegação"),
+                ("PgUp PgDn", "Rolar"),
+                ("/", "Comandos"),
+                ("↑↓", "Histórico"),
+            ],
+        ),
         (Overlay::None, Mode::Input) => (
             " ENTRADA ",
             theme::PURPLE,

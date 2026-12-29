@@ -332,3 +332,19 @@ pub fn fake_codex_path(name: &str, args: &str) -> PathBuf {
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     dir
 }
+
+/// Uma pasta de executáveis com os agentes fictícios que conversam: um
+/// `codex` (o simulador como `codex app-server`) e um `agy` (o simulador
+/// como servidor ACP).
+#[allow(dead_code)]
+pub fn fake_chat_path(name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir(name);
+    for (program, mode) in [("codex", "--app-server"), ("agy", "")] {
+        let script = dir.join(program);
+        let run = format!("#!/bin/sh\nexec '{}' sim acp {mode}\n", clt_bin());
+        std::fs::write(&script, run).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    dir
+}

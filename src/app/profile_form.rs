@@ -10,7 +10,7 @@
 
 use super::form::{FooterLine, FormLine};
 use super::prompt::{EditOp, Outcome, PromptEditor};
-use crate::agents::{Profile, ProfileId, ProfileSettings, Provider};
+use crate::agents::{Interface, Profile, ProfileId, ProfileSettings, Provider};
 
 /// Largura de quebra das instruções. A interface usa a mesma (ou menos, em
 /// janelas estreitas, onde os movimentos verticais ficam aproximados).
@@ -24,6 +24,7 @@ const FIELD_WIDTH: usize = 4096;
 enum Field {
     Name,
     Provider,
+    Interface,
     Model,
     Effort,
     Role,
@@ -41,6 +42,7 @@ pub struct ProfileForm {
     /// Perfil em edição; `None` para um perfil novo.
     id: Option<ProfileId>,
     provider: Provider,
+    interface: Interface,
     name: PromptEditor,
     model: PromptEditor,
     effort: PromptEditor,
@@ -69,6 +71,8 @@ impl ProfileForm {
     pub fn new(provider: Provider) -> Self {
         let mut settings = ProfileSettings::default_for(provider);
         settings.name.clear();
+        // Um perfil novo nasce no chat do CLT.
+        settings.interface = Interface::Chat;
         Self::from_settings(None, &settings)
     }
 
@@ -104,6 +108,7 @@ impl ProfileForm {
         Self {
             id,
             provider: settings.provider,
+            interface: settings.interface,
             name: editor(&settings.name),
             model: editor(&settings.model),
             effort: editor(&settings.effort),
@@ -132,6 +137,7 @@ impl ProfileForm {
         let mut fields = vec![
             Field::Name,
             Field::Provider,
+            Field::Interface,
             Field::Model,
             Field::Effort,
             Field::Role,
@@ -153,7 +159,7 @@ impl ProfileForm {
             Field::Env => &mut self.env,
             Field::Executable => &mut self.executable,
             Field::Icon => &mut self.icon,
-            Field::Provider | Field::Permission(_) => return None,
+            Field::Provider | Field::Interface | Field::Permission(_) => return None,
         })
     }
 
@@ -171,6 +177,17 @@ impl ProfileForm {
                 self.provider = all[(at + step) % all.len()];
                 // As permissões são do provedor anterior: voltam ao padrão.
                 self.permissions = vec![None; self.provider.adapter().permission_settings().len()];
+                self.dirty = true;
+                true
+            }
+            Field::Interface => {
+                if direction(op).is_none() {
+                    return false;
+                }
+                self.interface = match self.interface {
+                    Interface::Chat => Interface::Terminal,
+                    Interface::Terminal => Interface::Chat,
+                };
                 self.dirty = true;
                 true
             }
@@ -267,6 +284,7 @@ impl ProfileForm {
         ProfileSettings {
             name: self.name.text().to_string(),
             provider: self.provider,
+            interface: self.interface,
             icon: self.icon.text().to_string(),
             executable: self.executable.text().to_string(),
             model: self.model.text().to_string(),
@@ -308,6 +326,17 @@ impl ProfileForm {
                 label: "Provedor",
                 value: adapter.display_name().to_string(),
                 focused: self.focus == Field::Provider,
+                alert: false,
+                unset: false,
+            },
+            FormLine::Choice {
+                label: "Interface",
+                value: match self.interface {
+                    Interface::Chat => "chat do CLT",
+                    Interface::Terminal => "terminal do CLI",
+                }
+                .to_string(),
+                focused: self.focus == Field::Interface,
                 alert: false,
                 unset: false,
             },
@@ -390,6 +419,10 @@ impl ProfileForm {
         match self.focus {
             Field::Name => "como o perfil aparece no seletor e nas abas".to_string(),
             Field::Provider => "←/→ troca de CLI (as permissões voltam ao padrão)".to_string(),
+            Field::Interface => match self.interface {
+                Interface::Chat => "←/→ troca · o CLT desenha a conversa com o agente".to_string(),
+                Interface::Terminal => "←/→ troca · a aba mostra o terminal do CLI".to_string(),
+            },
             Field::Model => "vazio: o modelo padrão do CLI · o CLT não confere o nome".to_string(),
             Field::Effort => match adapter.efforts() {
                 [] => "depende do modelo (low, medium, high, xhigh…) · vazio: padrão".to_string(),
@@ -479,6 +512,8 @@ mod tests {
         assert_eq!(id, None);
         let mut expected = ProfileSettings::default_for(Provider::Codex);
         expected.name = "Codex Backend".to_string();
+        // Um perfil novo nasce no chat do CLT.
+        expected.interface = Interface::Chat;
         assert_eq!(settings, expected);
     }
 
@@ -541,7 +576,7 @@ mod tests {
         focus(&mut form, Field::Permission(1));
         let mut seen = Vec::new();
         for _ in 0..3 {
-            seen.push(choice_values(&form)[2].clone());
+            seen.push(choice_values(&form)[3].clone());
             form.apply(&EditOp::Right);
         }
         assert_eq!(
@@ -552,10 +587,10 @@ mod tests {
                 ("never".to_string(), true),
             ]
         );
-        assert_eq!(choice_values(&form)[2].0, "padrão do CLI");
+        assert_eq!(choice_values(&form)[3].0, "padrão do CLI");
         // Para trás, do padrão vai-se ao último valor.
         form.apply(&EditOp::Left);
-        assert_eq!(choice_values(&form)[2].0, "never");
+        assert_eq!(choice_values(&form)[3].0, "never");
         // Digitar em um campo de escolha não escreve nada.
         assert!(!form.apply(&EditOp::Insert("x".to_string())));
     }
@@ -597,8 +632,9 @@ mod tests {
         let (_, settings) = form.submit().expect("válido");
         assert_eq!(settings.provider, Provider::Claude);
         assert!(settings.permissions.is_empty());
-        // O Claude Code tem um ajuste de permissão só.
-        assert_eq!(choice_values(&form).len(), 2);
+        // O Claude Code tem um ajuste de permissão só (além do provedor e
+        // da interface).
+        assert_eq!(choice_values(&form).len(), 3);
         // A dica das instruções diz como elas chegam a este CLI.
         focus(&mut form, Field::Instructions);
         assert!(form.footer()[1].text.contains("prompt de sistema"));
@@ -609,11 +645,27 @@ mod tests {
     }
 
     #[test]
+    fn the_interface_toggles_between_chat_and_terminal() {
+        let mut form = ProfileForm::new(Provider::Claude);
+        type_text(&mut form, "Agente");
+        focus(&mut form, Field::Interface);
+        assert_eq!(choice_values(&form)[1].0, "chat do CLT");
+        form.apply(&EditOp::Right);
+        assert_eq!(choice_values(&form)[1].0, "terminal do CLI");
+        assert_eq!(
+            form.submit().expect("válido").1.interface,
+            Interface::Terminal
+        );
+        form.apply(&EditOp::Left);
+        assert_eq!(form.submit().expect("válido").1.interface, Interface::Chat);
+    }
+
+    #[test]
     fn arrows_walk_the_fields_and_the_lines_of_the_instructions() {
         let mut form = ProfileForm::new(Provider::Claude);
         form.up();
         assert_eq!(form.focus, Field::Name, "no primeiro campo, ↑ não sai dele");
-        for _ in 0..5 {
+        for _ in 0..6 {
             form.down();
         }
         assert_eq!(form.focus, Field::Instructions);
@@ -632,7 +684,7 @@ mod tests {
         form.up();
         form.up();
         assert_eq!(form.focus, Field::Role);
-        assert_eq!(form.focus_line(), 4);
+        assert_eq!(form.focus_line(), 5);
         // Campos de uma linha não aceitam quebras.
         assert!(!form.apply(&EditOp::Newline));
         form.apply(&EditOp::Insert("a\nb".to_string()));

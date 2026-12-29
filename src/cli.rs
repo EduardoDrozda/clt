@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use crate::agents::Provider;
-use crate::profile_cli::parse_provider;
+use crate::agents::{Interface, Provider};
+use crate::profile_cli::{parse_interface, parse_provider};
 use crate::sim::SimArgs;
 
 /// CLT — Command Line Team. Contrate agentes, não funcionários.
@@ -133,6 +133,11 @@ pub struct UsageArgs {
 /// não vem fica como está (ao editar) ou vazio (ao criar).
 #[derive(Debug, Default, Args)]
 pub struct ProfileFields {
+    /// Como o agente aparece: chat (o chat do CLT) ou terminal (o do CLI).
+    /// Um perfil novo nasce em chat.
+    #[arg(long, value_name = "MODO", value_parser = parse_interface)]
+    pub interface: Option<Interface>,
+
     /// Modelo pedido ao CLI (vazio: o padrão do CLI).
     #[arg(short, long, value_name = "MODELO")]
     pub model: Option<String>,

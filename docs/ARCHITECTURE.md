@@ -228,7 +228,14 @@ Perfil (global, no banco)          Instância (uma aba, só em memória)
   alteram ([ADR-041](DECISIONS.md#adr-041)).
 - **Persistência**: tabela `profiles`, criada pela migração do esquema 1 para o
   2, que também insere um perfil por provedor
-  ([ADR-035](DECISIONS.md#adr-035)).
+  ([ADR-035](DECISIONS.md#adr-035)). O esquema 6 acrescenta a coluna
+  `interface` (`chat` ou `terminal`, [ADR-115](DECISIONS.md#adr-115)).
+- **Aba de chat** (`app/talk.rs`, `tui/talk.rs`): um perfil de interface
+  `chat` abre uma conversa (`acp::chat`) em vez de um terminal. `Talk`
+  guarda as falas, as ferramentas e os pedidos de aprovação, deriva o
+  estado da aba e entrega as linhas já quebradas, cada uma com o seu tom;
+  a interface só as pinta. Os acontecimentos chegam ao laço principal por
+  um canal próprio (`Events::talks`).
 - **No `App`** (`app/profiles.rs`): a lista de perfis é um espelho do banco,
   como as sessões. O seletor é montado dela a cada uso (`launcher_entries`),
   com a disponibilidade do executável conferida na hora.

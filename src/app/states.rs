@@ -135,6 +135,9 @@ impl App {
     /// Estado da aba: o de um agente ou, para um terminal comum, o do
     /// programa que estiver rodando nele.
     pub fn tab_state(&self, tab: &Tab) -> AgentState {
+        if let Some(talk) = self.talk_of(tab) {
+            return talk.state();
+        }
         match self.manager.get(tab.terminal) {
             Some(terminal) => state_of(terminal, tab).0,
             None => AgentState::Stopped,
@@ -148,6 +151,9 @@ impl App {
     /// marca dela, mas não põe o agente "em repouso". E um registro que
     /// trabalha vale mais do que um que terminou.
     pub(super) fn work_state(&self, tab: &Tab) -> AgentState {
+        if let Some(talk) = self.talk_of(tab) {
+            return talk.state();
+        }
         match self.manager.get(tab.terminal) {
             Some(terminal) => AgentState::derive(
                 process_of(terminal, tab),
@@ -167,6 +173,13 @@ impl App {
     /// O estado da aba por extenso, com o que se sabe a mais: o progresso
     /// informado, o que o agente espera, como o processo terminou.
     pub fn state_text(&self, tab: &Tab) -> String {
+        if let Some(talk) = self.talk_of(tab) {
+            let label = talk.state().label();
+            return match talk.state() {
+                AgentState::Stopped => format!("{label} a pedido"),
+                _ => label.to_string(),
+            };
+        }
         let Some(terminal) = self.manager.get(tab.terminal) else {
             return AgentState::Stopped.label().to_string();
         };
@@ -214,6 +227,14 @@ impl App {
     }
 
     fn attention(&self, tab: &Tab) -> Attention {
+        if let Some(talk) = self.talk_of(tab) {
+            return match talk.state() {
+                state if state.needs_user() => Attention::Needed,
+                AgentState::Completed => Attention::Result,
+                AgentState::Error if talk.is_live() => Attention::Result,
+                _ => Attention::None,
+            };
+        }
         let Some(terminal) = self.manager.get(tab.terminal) else {
             return Attention::None;
         };

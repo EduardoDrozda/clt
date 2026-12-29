@@ -134,6 +134,9 @@ impl App {
                 crate::config::display_path(&cwd)
             ));
         }
+        if profile.settings.interface == crate::agents::Interface::Chat {
+            return self.open_talk(index, profile, mode, focus);
+        }
         let project = self
             .session(chat.session())
             .map(|session| session.project_dir.clone());

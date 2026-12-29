@@ -25,6 +25,7 @@ pub mod prompt;
 mod run;
 mod settings;
 mod states;
+pub mod talk;
 pub mod team;
 mod usage;
 mod workspace;
@@ -402,6 +403,10 @@ pub enum Action {
     /// Edição do rascunho de prompt do chat selecionado ou, com um
     /// formulário aberto, do campo em foco.
     Edit(EditOp),
+    /// Responde ao pedido de aprovação da aba de chat ativa.
+    Approve(crate::acp::chat::Choice),
+    /// Interrompe o turno da aba de chat ativa.
+    CancelTurn,
     /// Envia o rascunho ao terminal da aba ativa.
     SubmitPrompt,
     ToggleSidebar,
@@ -476,6 +481,8 @@ pub struct Events {
     pub jobs: UnboundedReceiver<JobDone>,
     /// Respostas das perguntas feitas aos CLIs (modelos, limites).
     pub queries: UnboundedReceiver<QueryDone>,
+    /// O que acontece nas conversas das abas de chat.
+    pub talks: UnboundedReceiver<talk::TalkEvent>,
 }
 
 /// Branch do diretório em exibição. É relida de tempos em tempos, porque
@@ -536,6 +543,10 @@ pub struct App {
     owner: Option<Owner>,
     /// Por onde chegam as respostas dos CLIs.
     queries: UnboundedSender<QueryDone>,
+    /// As conversas das abas de chat, e por onde chegam os acontecimentos
+    /// delas.
+    talks: talk::Talks,
+    talk_events: UnboundedSender<talk::TalkEvent>,
     /// Modelos que cada CLI diz oferecer, por (provedor, executável).
     catalogs: HashMap<usage::QueryKey, Lookup<Vec<ModelEntry>>>,
     /// Limites da conta informados por cada CLI, e quando foram pedidos.
@@ -573,6 +584,7 @@ impl App {
         let (manager, terminals) = TerminalManager::new(setup.engine);
         let (jobs, finished) = tokio::sync::mpsc::unbounded_channel();
         let (queries, answered) = tokio::sync::mpsc::unbounded_channel();
+        let (talk_events, talked) = tokio::sync::mpsc::unbounded_channel();
         let sessions = setup.store.sessions()?;
         let chats = setup.store.chats()?.into_iter().map(Chat::new).collect();
         let (profiles, unreadable) = setup.store.load_profiles()?;
@@ -598,6 +610,8 @@ impl App {
             config_file: setup.config_file,
             owner: Self::this_process(),
             queries,
+            talks: talk::Talks::new(),
+            talk_events,
             catalogs: HashMap::new(),
             limits: HashMap::new(),
             subscriptions: None,
@@ -677,6 +691,7 @@ impl App {
             terminals,
             jobs: finished,
             queries: answered,
+            talks: talked,
         };
         Ok((app, events))
     }
@@ -974,8 +989,14 @@ impl App {
                     }
                     return true;
                 }
+                // Numa aba de chat escreve-se na área de entrada.
+                if self.active_talk().is_some() {
+                    return self.set_mode(Mode::Input);
+                }
                 self.set_mode(Mode::Terminal)
             }
+            Action::Approve(choice) => self.approve(choice),
+            Action::CancelTurn => self.cancel_turn(),
             Action::FocusNavigation => self.set_mode(Mode::Navigation),
             Action::FocusInput => self.set_mode(Mode::Input),
             Action::FocusNext => {
@@ -1090,7 +1111,10 @@ impl App {
             Action::Quit => {
                 // Um plano parado à espera do usuário pode não ter nenhum
                 // processo em execução, e sair o interrompe de vez.
-                if self.manager.running_count() == 0 && self.team_live_count() == 0 {
+                if self.manager.running_count() == 0
+                    && self.team_live_count() == 0
+                    && self.live_talks() == 0
+                {
                     self.quit = true;
                     true
                 } else {
@@ -1113,6 +1137,9 @@ impl App {
             Action::Scroll(target) => {
                 if matches!(self.overlay, Overlay::Info(_)) {
                     return self.scroll_info(target);
+                }
+                if let Some(changed) = self.scroll_talk(target) {
+                    return changed;
                 }
                 if let Some(terminal) = self.active_terminal() {
                     terminal.scroll(target);
@@ -1287,6 +1314,8 @@ impl App {
         // As execuções de equipe terminam como estão, com o relatório.
         self.team_interrupt_all();
         self.manager.shutdown();
+        // Soltar as conversas encerra os processos dos agentes do chat.
+        self.talks.clear();
         for chat in &mut self.chats {
             chat.tabs.clear();
             chat.active = 0;
@@ -1398,6 +1427,9 @@ impl App {
                 None => false,
             };
         };
+        if self.talks.contains_key(&tab.terminal) {
+            return self.submit_talk(&text, &typed);
+        }
         let label = tab.label.clone();
         let saved = tab.saved.is_some();
         let Some(terminal) = self.manager.get(tab.terminal).filter(|t| t.is_running()) else {
@@ -1567,6 +1599,7 @@ impl App {
         if let Some(terminal) = self.manager.get(id) {
             terminal.take_bell();
         }
+        self.talk_seen(id);
         self.acknowledge(id);
         // Enquanto a aba esteve oculta, o consumo dela não foi acompanhado.
         self.read_session(id, false);
@@ -1669,7 +1702,8 @@ impl App {
             return false;
         };
         let id = tab.terminal;
-        if self.manager.get(id).is_some_and(Terminal::is_running) {
+        let talking = self.talks.get(&id).is_some_and(talk::Talk::is_live);
+        if talking || self.manager.get(id).is_some_and(Terminal::is_running) {
             self.set_overlay(Overlay::Confirm(Confirm::CloseTab(id)))
         } else {
             self.close_tab(id);
@@ -1686,6 +1720,8 @@ impl App {
         };
         // A execução sai das abas guardadas e fica na história do chat.
         self.record_closed(id);
+        // Soltar a conversa encerra o processo do agente.
+        self.talks.remove(&id);
         let chat = &mut self.chats[at];
         chat.tabs.remove(index);
         if chat.active > index || chat.active >= chat.tabs.len() {

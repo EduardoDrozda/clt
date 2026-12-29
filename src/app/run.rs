@@ -32,6 +32,7 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
         terminals: mut terminal_events,
         mut jobs,
         mut queries,
+        mut talks,
     } = events;
     let mut input = EventStream::new();
     let mut sigterm = signal(SignalKind::terminate()).context("instalar tratador de SIGTERM")?;
@@ -129,6 +130,18 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
             // O comando rodou sem acesso ao terminal: nada a repintar.
             Some(done) = queries.recv() => {
                 redraw |= app.on_query(done);
+            }
+
+            // O que um agente disse numa aba de chat. Como os eventos dos
+            // terminais: o que já chegou é tratado em um só quadro.
+            Some(event) = talks.recv() => {
+                redraw |= app.on_talk_event(event);
+                for _ in 0..EVENT_BURST {
+                    let Ok(event) = talks.try_recv() else {
+                        break;
+                    };
+                    redraw |= app.on_talk_event(event);
+                }
             }
 
             _ = sleep_until(deadline.unwrap_or_else(Instant::now).into()), if deadline.is_some() => {

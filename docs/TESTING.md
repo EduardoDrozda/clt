@@ -46,7 +46,7 @@
 ```sh
 cargo fmt --check
 cargo clippy --all-targets      # sem avisos
-cargo test                      # 841 testes, ~15 s depois de compilado
+cargo test                      # 867 testes, ~15 s depois de compilado
 cargo test --test engine        # só uma suíte
 ```
 
@@ -114,6 +114,21 @@ abre, agente que sai e a recusa de variáveis de cobrança. Os de unidade
 conferem as mensagens escritas por cada dialeto — entre elas, que o Codex
 é aberto só com o diretório. O exemplo `conversa` é o único que fala com
 um agente real, e só roda à mão.
+
+Com a aba de chat ([ADR-115](DECISIONS.md#adr-115)): **867 ao todo**. De
+unidade, a conversa da aba (`app/talk.rs`): pedaços que viram uma fala,
+resultado à espera de ser visto, ferramenta que muda de estado, aprovação
+(só o que foi oferecido, prazo antes de aceitar tecla, retirada), prompt
+escrito antes de a conversa abrir, quebra de linhas, rolagem; o campo
+"Interface" do formulário, a opção `--interface` e a migração do esquema 6.
+Em `tests/app.rs`, contra os agentes fictícios pelos dois protocolos: abrir
+um perfil de chat, conversar, aprovar, interromper, resultado visto depois,
+fechar e encerrar, sair com conversa aberta, prompt da tela inicial, agente
+que falta e a recusa de perfis de chat nos planos de equipe. Em
+`tests/view.rs`, a tela: a conversa, o pedido de aprovação com as teclas,
+a rolagem e as barras em cada estado, sem branco. Em `tests/e2e.rs`, o CLT
+real num terminal: criar o perfil, conversar, aprovar com `p` e
+interromper com `Esc`.
 
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como

@@ -11,10 +11,16 @@ use std::fmt::Write as _;
 use std::fs;
 
 use crate::agents::Provider;
-use crate::agents::profile::{Profile, ProfileSettings};
+use crate::agents::profile::{Interface, Profile, ProfileSettings};
 use crate::cli::{CreateAgentArgs, EditAgentArgs, ProfileFields, RemoveAgentArgs};
 use crate::sessions::Timestamp;
 use crate::storage::Store;
+
+/// O modo de interface escrito na linha de comando.
+pub fn parse_interface(text: &str) -> Result<Interface, String> {
+    Interface::from_key(&text.trim().to_lowercase())
+        .ok_or_else(|| format!("interface desconhecida: {text} (use chat ou terminal)"))
+}
 
 /// Lê o nome de um provedor (`codex`, `claude`, `antigravity`).
 pub fn parse_provider(text: &str) -> Result<Provider, String> {
@@ -31,6 +37,7 @@ pub fn parse_provider(text: &str) -> Result<Provider, String> {
 pub fn create(store: &mut Store, args: &CreateAgentArgs) -> Result<String, String> {
     let mut settings = ProfileSettings::default_for(args.provider);
     settings.name.clone_from(&args.name);
+    settings.interface = Interface::Chat;
     apply(&mut settings, &args.fields)?;
     let settings = checked(settings, &[], args.fields.allow_unattended)?;
     let profile = store
@@ -141,6 +148,9 @@ fn apply(settings: &mut ProfileSettings, fields: &ProfileFields) -> Result<(), S
         (&fields.executable, &mut settings.executable),
         (&fields.icon, &mut settings.icon),
     ];
+    if let Some(interface) = fields.interface {
+        settings.interface = interface;
+    }
     for (given, target) in text_fields {
         if let Some(value) = given {
             target.clone_from(value);
@@ -229,6 +239,7 @@ fn describe(settings: &ProfileSettings) -> String {
             lines.push(format!("  {label}: {value}"));
         }
     };
+    field("Interface", settings.interface.key());
     field("Modelo", &settings.model);
     field("Esforço", &settings.effort);
     field("Papel", &settings.role);
@@ -286,6 +297,57 @@ mod tests {
             .into_iter()
             .find(|profile| profile.settings.name == name)
             .map(|profile| profile.settings)
+    }
+
+    #[test]
+    fn a_new_profile_is_a_chat_one_unless_the_terminal_is_asked_for() {
+        let mut store = store();
+        let out =
+            create(&mut store, &create_args("Dev", Provider::Codex, fields())).expect("criar");
+        assert!(out.contains("Interface: chat"), "{out}");
+        assert_eq!(
+            named(&store, "Dev").map(|s| s.interface),
+            Some(Interface::Chat)
+        );
+
+        let terminal = ProfileFields {
+            interface: Some(Interface::Terminal),
+            ..fields()
+        };
+        create(&mut store, &create_args("QA", Provider::Codex, terminal)).expect("criar");
+        assert_eq!(
+            named(&store, "QA").map(|s| s.interface),
+            Some(Interface::Terminal)
+        );
+
+        // Editar só muda a interface quando ela é informada.
+        edit(
+            &mut store,
+            &edit_args(
+                "QA",
+                ProfileFields {
+                    model: Some("x".into()),
+                    ..fields()
+                },
+            ),
+        )
+        .expect("editar");
+        assert_eq!(
+            named(&store, "QA").map(|s| s.interface),
+            Some(Interface::Terminal)
+        );
+        let chat = ProfileFields {
+            interface: Some(Interface::Chat),
+            ..fields()
+        };
+        edit(&mut store, &edit_args("QA", chat)).expect("editar");
+        assert_eq!(
+            named(&store, "QA").map(|s| s.interface),
+            Some(Interface::Chat)
+        );
+
+        assert_eq!(parse_interface("Chat"), Ok(Interface::Chat));
+        assert!(parse_interface("janela").is_err());
     }
 
     #[test]

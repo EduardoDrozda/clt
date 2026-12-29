@@ -73,6 +73,31 @@ fn placeholder(app: &App) -> (String, bool) {
         let text = "Selecione um chat para escrever um prompt";
         return (text.to_string(), false);
     }
+    // Numa aba de chat, o que a conversa espera de quem escreve.
+    if let (Some(tab), Some(talk)) = (app.active_tab(), app.active_talk()) {
+        use crate::app::talk::Phase;
+        let label = &tab.label;
+        return match &talk.phase {
+            _ if talk.pending_approval().is_some() => (
+                format!("{label} pede aprovação: responda com as teclas do pedido"),
+                true,
+            ),
+            Phase::Opening => (
+                format!("{label}: abrindo a conversa · o prompt segue quando ela abrir"),
+                false,
+            ),
+            Phase::Working => (format!("{label} está respondendo · Esc interrompe"), false),
+            Phase::Closed { .. } => (format!("{label}: a conversa acabou (x fecha a aba)"), false),
+            Phase::Idle if app.mode() == Mode::Input => (
+                "Digite o prompt · Enter envia · / abre os comandos".to_string(),
+                false,
+            ),
+            Phase::Idle => (
+                "Tecle i para escrever um prompt · / abre os comandos".to_string(),
+                false,
+            ),
+        };
+    }
     match (app.active_tab(), app.active_terminal()) {
         (Some(tab), Some(_)) if app.tab_state(tab).needs_user() => (
             format!(

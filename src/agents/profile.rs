@@ -54,6 +54,8 @@ impl fmt::Display for ProfileId {
 pub struct ProfileSettings {
     pub name: String,
     pub provider: Provider,
+    /// Como o agente aparece na aba: o terminal do CLI ou o chat do CLT.
+    pub interface: Interface,
     /// Um caractere; vazio usa o ícone do provedor.
     pub icon: String,
     /// Nome de comando ou caminho absoluto; vazio usa o comando do provedor.
@@ -70,6 +72,35 @@ pub struct ProfileSettings {
     pub args: String,
     /// Variáveis de ambiente (`NOME=valor`), como foram digitadas.
     pub env: String,
+}
+
+/// Como um agente é mostrado e conduzido.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Interface {
+    /// O terminal do próprio CLI, dentro da aba (a V1).
+    #[default]
+    Terminal,
+    /// O chat desenhado pelo CLT, que conversa com o agente pelo protocolo
+    /// dele ([`crate::acp::chat`]).
+    Chat,
+}
+
+impl Interface {
+    pub const ALL: [Interface; 2] = [Interface::Chat, Interface::Terminal];
+
+    /// Como fica gravado e como se escreve na linha de comando.
+    pub fn key(self) -> &'static str {
+        match self {
+            Interface::Terminal => "terminal",
+            Interface::Chat => "chat",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|interface| interface.key() == key)
+    }
 }
 
 /// Um perfil guardado.
@@ -129,6 +160,7 @@ impl ProfileSettings {
         Self {
             name: provider.adapter().short_name().to_string(),
             provider,
+            interface: Interface::Terminal,
             icon: String::new(),
             executable: String::new(),
             model: String::new(),
@@ -217,6 +249,7 @@ impl ProfileSettings {
         let checked = ProfileSettings {
             name,
             provider: self.provider,
+            interface: self.interface,
             icon: icon.to_string(),
             executable,
             model,

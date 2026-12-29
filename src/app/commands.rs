@@ -724,7 +724,11 @@ fn stop_agent(app: &mut App, args: &[String]) -> Result<(), String> {
             "{label} não é um agente; para fechar a aba: /close-terminal"
         ));
     }
-    if !app.terminal(id).is_some_and(Terminal::is_running) {
+    let talking = app
+        .active_talk()
+        .is_some_and(crate::app::talk::Talk::is_live)
+        && app.active_tab().is_some_and(|tab| tab.terminal == id);
+    if !talking && !app.terminal(id).is_some_and(Terminal::is_running) {
         return Err(format!("{label}: o processo já encerrou"));
     }
     app.set_overlay(Overlay::Confirm(Confirm::StopAgent(id)));
@@ -1512,6 +1516,9 @@ impl App {
     /// O usuário confirmou encerrar o agente: o processo termina e a aba
     /// fica, com o que já estava na tela.
     pub(super) fn stop_agent(&mut self, id: TerminalId) {
+        if self.stop_talk(id) {
+            return;
+        }
         // O processo pode ter terminado sozinho enquanto a confirmação estava
         // aberta: aí não foi a pedido, e o código de saída dele continua
         // contando como o que é (uma falha, se for o caso).

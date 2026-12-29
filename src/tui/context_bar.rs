@@ -15,6 +15,10 @@ use crate::app::{self, App, TabKind};
 pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &ViewState) {
     let bar = theme.bar();
     frame.buffer_mut().set_style(area, bar);
+    if let (Some(tab), Some(talk)) = (app.active_tab(), app.active_talk()) {
+        talk_bar(frame, app, theme, area, tab, talk);
+        return;
+    }
     let (Some(tab), Some(terminal)) = (app.active_tab(), app.active_terminal()) else {
         // Sem terminal: só o que se sabe da sessão ou do chat selecionado.
         let separator = || Span::styled(SEPARATOR, theme.style(theme::BORDER, theme::BG_ALT));
@@ -175,6 +179,57 @@ pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &V
             spans.push(separator.clone());
         }
         spans.extend(field);
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// A barra de uma aba de chat: o agente, o estado da conversa e o quanto do
+/// contexto ela ocupa — quando o agente informa; sem isso, N/D.
+fn talk_bar(
+    frame: &mut Frame,
+    app: &App,
+    theme: &Theme,
+    area: Rect,
+    tab: &app::Tab,
+    talk: &app::talk::Talk,
+) {
+    let bar = theme.bar();
+    let on = |color| theme.style(color, theme::BG_ALT);
+    let separator = || Span::styled(SEPARATOR, on(theme::BORDER));
+    let state = app.tab_state(tab);
+    let mut spans = vec![
+        Span::styled(
+            format!(" {} {}", tab.icon(), tab.label),
+            on(theme::PURPLE).add_modifier(Modifier::BOLD),
+        ),
+        separator(),
+        Span::styled("Estado: ", bar),
+        Span::styled(app.state_text(tab), on(indicator::text_color(state))),
+        separator(),
+        Span::styled("Contexto: ", bar),
+    ];
+    match talk.context {
+        (Some(used), Some(window)) if window > 0 => {
+            let percent = used.saturating_mul(100) / window;
+            let color = match percent {
+                95.. => theme::RED,
+                80.. => theme::ORANGE,
+                _ => theme::TEXT,
+            };
+            spans.push(Span::styled(format!("{percent}%"), on(color)));
+            spans.push(Span::styled(format!(" de {} mil", window / 1000), bar));
+        }
+        _ => spans.push(Span::styled(UNAVAILABLE, bar)),
+    }
+    spans.push(separator());
+    spans.push(Span::styled("Branch: ", bar));
+    spans.push(Span::styled(
+        app.branch().unwrap_or(UNAVAILABLE).to_string(),
+        bar,
+    ));
+    if let Some(role) = tab.agent.as_ref().and_then(|agent| agent.role.as_ref()) {
+        spans.push(separator());
+        spans.push(Span::styled(format!("Papel: {role}"), bar));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }

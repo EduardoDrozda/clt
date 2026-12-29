@@ -50,7 +50,9 @@ fn map_key(key: KeyEvent, app: &App) -> Option<Action> {
         Overlay::None => match app.mode() {
             Mode::Terminal => terminal_key(key),
             Mode::Navigation => pressed.then(|| navigation_key(key)).flatten(),
-            Mode::Input => pressed.then(|| input_key(key)).flatten(),
+            Mode::Input => pressed
+                .then(|| talk_key(key, app).unwrap_or_else(|| input_key(key)))
+                .flatten(),
         },
         overlay => pressed
             .then(|| overlay_key(key, overlay, app.confirm_ready()))
@@ -110,6 +112,37 @@ fn navigation_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char(c @ '1'..='9') => Action::SelectTab(c as usize - '1' as usize),
         _ => return None,
     })
+}
+
+/// O que uma tecla do modo Entrada faz numa aba de chat, quando não é
+/// editar o rascunho. `None`: a tecla segue para a edição.
+fn talk_key(key: KeyEvent, app: &App) -> Option<Option<Action>> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    match key.code {
+        // Um pedido de aprovação à espera, com a área de entrada vazia: as
+        // letras respondem a ele. Logo que o pedido aparece elas não valem
+        // nada — o que se digitava não aprova coisa alguma — e nunca viram
+        // texto, para não se trocar uma resposta por um rascunho.
+        KeyCode::Char(c)
+            if !ctrl
+                && !alt
+                && app.approval_pending()
+                && app.draft().is_none_or(|draft| draft.is_blank()) =>
+        {
+            let answer = app
+                .approval_keys(std::time::Instant::now())
+                .and_then(|offered| {
+                    crate::app::talk::choice_of(c.to_ascii_lowercase())
+                        .filter(|choice| offered.contains(choice))
+                })
+                .map(Action::Approve);
+            Some(answer)
+        }
+        // Como nos CLIs: Esc interrompe o agente que está respondendo.
+        KeyCode::Esc if app.turn_running() => Some(Some(Action::CancelTurn)),
+        _ => None,
+    }
 }
 
 /// Teclas do modo Entrada: edição do rascunho de prompt.
