@@ -1512,7 +1512,7 @@ fn the_command_library_opens_with_a_slash_and_runs_commands() {
         "/help [comando]",
         "/create-session [nome]",
         "Cria uma sessão para um projeto · /department",
-        "↓ +18",
+        "↓ +17",
         "Lista os comandos ou detalha um.",
     ] {
         assert!(text.contains(shown), "faltou {shown:?}: {text}");
@@ -2038,6 +2038,10 @@ fn model_tokens_and_usage_come_from_what_the_cli_reports() {
     assert!(text.contains("deixa a escolha com o CLI"), "{text}");
     host.type_text("gpt-b");
     host.press(Key::Enter);
+    // Escolhido o modelo, a lista seguinte é a do esforço: Esc fica só com
+    // o modelo.
+    host.expect("/model gpt-b ");
+    host.press(Key::Esc);
     host.expect("Codex: modelo gpt-b · vale ao reabrir: /resume-agent");
     assert_eq!(fake.questions(), [server, "debug models"]);
     assert_eq!(fake.launches(), 1, "nenhum agente foi aberto para isso");

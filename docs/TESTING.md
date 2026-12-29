@@ -175,6 +175,11 @@ que não é oferecido), a interrupção, a falha, a recusa de uma conta sem
 assinatura e a retomada. De aplicação: um perfil do Claude Code abre no
 chat só com o CLI. O caminho ACP dos testes passou a ser o do Antigravity.
 
+Com o esforço dentro do `/model` ([ADR-121](DECISIONS.md#adr-121)): os
+mesmos 897. Os testes que usavam `/effort` passaram a usar
+`/model atual <nível>`; a lista de esforço que abre depois do modelo é
+conferida no terminal, no chat e de ponta a ponta.
+
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como
   veio;

@@ -2815,9 +2815,9 @@ fn the_slash_key_opens_the_command_library() {
     let view = h.palette();
     assert_eq!((view.line, view.cursor), ("/", 1));
     // Todos os comandos, na ordem da especificação, com o primeiro marcado.
-    assert_eq!(view.items.len(), 28);
+    assert_eq!(view.items.len(), 27);
     assert_eq!(view.items[0].label, "/help [comando]");
-    assert_eq!(view.items[27].label, "/quit");
+    assert_eq!(view.items[26].label, "/quit");
     assert_eq!(view.selected, Some(0));
     assert_eq!(view.headline, "/help [comando]");
     assert_eq!(view.hint, "Lista os comandos ou detalha um.");
@@ -3610,7 +3610,7 @@ fn help_lists_the_library_and_details_a_command() {
     assert!(lines.contains(&"/context | Contexto do agente da aba ativa (apagado)".to_string()));
     // O que pede uma aba de agente também, enquanto não há uma.
     assert!(lines.contains(
-        &"/effort [nível] | Define o esforço de raciocínio · /overtime (apagado)".to_string()
+        &"/model [modelo] [esforço] | Escolhe o modelo e o esforço do agente (apagado)".to_string()
     ));
     // E o que pede outra seleção também (aqui, um chat sem abas).
     assert!(lines.contains(
@@ -4989,6 +4989,14 @@ impl Harness {
     /// Executa `line` e devolve o aviso que ela deixou.
     fn command_notice(&mut self, line: &str) -> String {
         self.command(line);
+        // Depois do modelo, `/model` oferece o esforço: Esc fica só com ele.
+        if self
+            .app
+            .palette_view()
+            .is_some_and(|view| view.line.starts_with("/model ") && view.line.ends_with(' '))
+        {
+            self.app.apply(Action::OverlayCancel);
+        }
         assert_eq!(*self.app.overlay(), Overlay::None, "{line}");
         self.app.notice().expect("um aviso").text.clone()
     }
@@ -5294,12 +5302,16 @@ fn model_and_effort_are_chosen_from_what_the_cli_lists() {
     assert_eq!(view.items[2].detail, "GPT B");
     assert_eq!(
         view.hint,
-        "modelo: nome do modelo, ou padrão; sem ele, mostra a lista."
+        "modelo: nome, padrão ou atual (mantém o modelo); sem ele, a lista."
     );
     // Escolher na lista muda o perfil — e só ele: o agente em execução
     // continua com o que foi pedido quando abriu.
     h.type_command("gpt-b");
     h.app.apply(Action::OverlayAccept);
+    // Escolhido o modelo, a lista seguinte é a do esforço dele; Esc fica
+    // só com o modelo.
+    assert_eq!(h.palette().line, "/model gpt-b ");
+    h.app.apply(Action::OverlayCancel);
     assert_eq!(*h.app.overlay(), Overlay::None);
     assert_eq!(
         h.app.notice().expect("aviso").text,
@@ -5336,22 +5348,22 @@ fn model_and_effort_are_chosen_from_what_the_cli_lists() {
 
     // Os níveis de esforço são os do modelo do perfil.
     h.command_notice("/model gpt-b");
-    assert_eq!(h.command_list("/effort", 3), ["padrão", "low", "high"]);
+    assert_eq!(h.command_list("/model atual", 3), ["padrão", "low", "high"]);
     let view = h.palette();
-    assert_eq!(view.hint, "nível: níveis que o modelo gpt-b aceita.");
+    assert_eq!(view.hint, "esforço: níveis que o modelo gpt-b aceita.");
     assert_eq!(view.items[1].detail, "padrão do modelo");
     assert_eq!(view.items[2].detail, "Mais raciocínio");
     h.app.apply(Action::OverlayCancel);
-    h.command("/effort xhigh");
+    h.command("/model atual xhigh");
     assert_eq!(
         h.refusal(),
-        "nível: o modelo gpt-b não aceita xhigh (valem: low, high)"
+        "esforço: o modelo gpt-b não aceita xhigh (valem: low, high)"
     );
     h.app.apply(Action::OverlayCancel);
     assert_eq!(h.profile_named("Codex Dev").effort, "");
     // Um nível escrito pela metade é completado pela opção que o completa.
     assert_eq!(
-        h.command_notice("/overtime hi"),
+        h.command_notice("/model atual hi"),
         "Codex Dev: esforço high · vale ao reabrir: /resume-agent"
     );
     assert_eq!(h.profile_named("Codex Dev").effort, "high");
@@ -5381,7 +5393,7 @@ fn model_and_effort_are_chosen_from_what_the_cli_lists() {
         "Codex Dev: modelo padrão do CLI · vale ao reabrir: /resume-agent"
     );
     assert_eq!(
-        h.command_notice("/effort padrao"),
+        h.command_notice("/model atual padrao"),
         "Codex Dev: esforço padrão do CLI · vale ao reabrir: /resume-agent"
     );
     let settings = h.profile_named("Codex Dev");
@@ -5432,22 +5444,22 @@ fn without_a_list_from_the_cli_the_model_is_taken_as_written() {
     assert_eq!(h.profile_named("Claude Dev").model, "opus-x");
     // Os níveis de esforço do Claude Code são fixos: vêm da ajuda do CLI.
     assert_eq!(
-        h.command_list("/effort", 6),
+        h.command_list("/model atual", 6),
         ["padrão", "low", "medium", "high", "xhigh", "max"]
     );
     assert_eq!(
         h.palette().hint,
-        "nível: nível de esforço, ou padrão; sem ele, mostra a lista."
+        "esforço: nível, ou padrão; sem ele, os que o modelo aceita."
     );
     h.app.apply(Action::OverlayCancel);
-    h.command("/effort enorme");
+    h.command("/model atual enorme");
     assert_eq!(
         h.refusal(),
-        "nível: enorme não é um nível deste CLI (valem: low, medium, high, xhigh, max)"
+        "esforço: enorme não é um nível deste CLI (valem: low, medium, high, xhigh, max)"
     );
     h.app.apply(Action::OverlayCancel);
     assert_eq!(
-        h.command_notice("/effort max"),
+        h.command_notice("/model atual max"),
         "Claude Dev: esforço max · vale ao reabrir: /resume-agent"
     );
     // Nenhuma pergunta foi feita ao CLI.
@@ -5474,7 +5486,7 @@ fn without_a_list_from_the_cli_the_model_is_taken_as_written() {
     );
     // Sem a lista, o nível também não tem como ser conferido.
     assert_eq!(
-        h.command_notice("/effort altissimo"),
+        h.command_notice("/model atual altissimo"),
         "Codex Dev: esforço altissimo (não conferido com o CLI) · vale ao reabrir: /resume-agent"
     );
     // Pedir a lista de novo pergunta de novo: a falha não fica guardada.
@@ -9860,8 +9872,11 @@ fn model_effort_and_mode_are_changed_in_the_running_chat() {
             h.notice_text(),
             "Dev: modelo modelo-b · vale já, e fica no perfil"
         );
-        // O nome que o agente mostra também serve.
-        h.command("/effort Low");
+        // Escolhido o modelo, a lista seguinte é a do esforço.
+        assert_eq!(h.palette().line, "/model modelo-b ");
+        h.app.apply(Action::OverlayCancel);
+        // O nome que o agente mostra também serve; "atual" mantém o modelo.
+        h.command("/model atual Low");
         h.command(if codex {
             "/mode workspace-write"
         } else {

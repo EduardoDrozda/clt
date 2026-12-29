@@ -1872,7 +1872,7 @@ fn command_library_fits_a_standard_window() {
         "/create-chat [nome]       Cria um chat na sessão selecionada · /meeting",
         "/rename-chat [nome]       Renomeia o chat selecionado",
         "/remove-agent [perfil]    Remove um perfil de agente",
-        "↓ +18",
+        "↓ +17",
         // O pé acompanha a opção marcada: a sintaxe e o que o comando faz.
         "│  /help [comando]   ",
         "│  Lista os comandos ou detalha um.",
@@ -1902,7 +1902,7 @@ fn command_library_fits_a_standard_window() {
     }
     let screen = text(&render(&app, 80, 24).0);
     assert!(screen.contains("/create-terminal"), "{screen}");
-    assert!(screen.contains("↑ +5 · ↓ +13"), "{screen}");
+    assert!(screen.contains("↑ +5 · ↓ +12"), "{screen}");
     assert!(
         screen.contains("│  Abre um shell no chat selecionado."),
         "{screen}"
@@ -2881,7 +2881,7 @@ fn command_library_lists_the_models_the_cli_offers() {
         "gpt-a   GPT A · Rápido.",
         "gpt-b   GPT B",
         "│  /model [modelo]",
-        "│  modelo: nome do modelo, ou padrão; sem ele, mostra a lista.",
+        "│  modelo: nome, padrão ou atual (mantém o modelo); sem ele, a lista.",
     ] {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
     }

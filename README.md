@@ -126,8 +126,8 @@ relatório gravado:
   em blocos separados, porque tokens consumidos não são necessariamente um
   valor cobrado.
   Custo e cobrança ficam N/D: nenhum CLI os informa, e o CLT não estima.
-- **`/model` e `/effort`**: escolhem o modelo e o esforço do perfil do
-  agente, na lista que o próprio CLI fornece.
+- **`/model`**: escolhe o modelo e, em seguida, o esforço do agente, nas
+  listas que o próprio CLI fornece.
 - **Comandos `/`**: `/` abre a biblioteca, com lista filtrada enquanto se
   digita, autocompletar (`Tab`) de nomes e de argumentos, e a explicação do
   comando marcado. Criar, renomear e remover sessões, chats e perfis, abrir,
@@ -307,8 +307,8 @@ têm o markdown mais comum desenhado (títulos, listas, blocos de código,
 negrito).
 
 O modelo e o esforço do perfil são aplicados quando a conversa abre, e no
-chat `/model` e `/effort` **valem na hora**, na conversa em andamento (e
-ficam no perfil). `/mode` troca o modo de trabalho do agente — quanto ele
+chat o modelo e o esforço escolhidos com `/model` **valem na hora**, na
+conversa em andamento (e ficam no perfil). `/mode` troca o modo de trabalho do agente — quanto ele
 pergunta antes de agir, ou só planejar — entre os que ele oferece; vale só
 para aquela conversa, e o CLT nunca muda o modo sozinho. A barra de
 contexto mostra o modelo, o esforço e o modo em uso.
@@ -391,7 +391,10 @@ O CLT mostra o que cada CLI informa de si — e só isso. De onde vem:
 - **Antigravity**: só os limites da conta, que o CLT pergunta ao `agy`
   quando você abre `/usage` ([ADR-065](docs/DECISIONS.md#adr-065)).
 
-`/model` e `/effort` mudam o **perfil** do agente da aba ativa, e valem na
+`/model` escolhe o modelo e, logo depois, o esforço: escolhido o modelo, a
+lista seguinte é a dos níveis que ele aceita (`Esc` fica só com o modelo;
+`/model atual <nível>` muda só o esforço). No terminal, a escolha muda o
+**perfil** do agente da aba ativa, e vale na
 próxima vez que ele for aberto — por exemplo, encerrando o agente
 (`/stop-agent`) e retomando a conversa na mesma aba (`/resume-agent`), já
 com a escolha nova. Sem argumento, mostram a lista que o
@@ -424,7 +427,7 @@ formulário.
 | `/resume-agent [perfil]` | em uma aba guardada ou encerrada, sem argumento: retoma a conversa dela, no lugar; com um perfil (ou em uma aba em execução): abre outra aba e pede ao CLI a conversa mais recente |
 | `/list-agents` | os agentes abertos, com o estado de cada um, os perfis e a legenda dos indicadores |
 | `/create-terminal`, `/close-terminal [aba]` | abre um shell; fecha uma aba |
-| `/model [modelo]`, `/effort [nível]` · `/overtime` | modelo e esforço do perfil do agente da aba ativa; sem argumento, a lista do CLI. No chat do CLT, valem na hora |
+| `/model [modelo] [esforço]` | modelo e, em seguida, esforço do agente da aba ativa; sem argumento, a lista do CLI. `/model atual <nível>` muda só o esforço. No chat do CLT, valem na hora |
 | `/mode [modo]` | no chat do CLT, o modo de trabalho do agente nesta conversa; sem argumento, os que ele oferece |
 | `/usage` · `/payroll` | o uso do agente da aba ativa e um resumo dos demais |
 | `/settings [chave] [valor]` | mostra as configurações e de onde vem cada valor; com chave e valor, guarda a mudança; `padrão` desfaz |

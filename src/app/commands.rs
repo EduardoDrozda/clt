@@ -109,20 +109,22 @@ const ARG_TAB: &[ArgSpec] = &[ArgSpec::optional(
     ArgKind::Tab,
     "posição da aba; sem ela, a ativa",
 )];
-const ARG_MODEL: &[ArgSpec] = &[ArgSpec::optional(
-    "modelo",
-    ArgKind::Model,
-    "nome do modelo, ou padrão; sem ele, mostra a lista",
-)];
+const ARG_MODEL: &[ArgSpec] = &[
+    ArgSpec::optional(
+        "modelo",
+        ArgKind::Model,
+        "nome, padrão ou atual (mantém o modelo); sem ele, a lista",
+    ),
+    ArgSpec::optional(
+        "esforço",
+        ArgKind::Effort,
+        "nível, ou padrão; sem ele, os que o modelo aceita",
+    ),
+];
 const ARG_MODE: &[ArgSpec] = &[ArgSpec::optional(
     "modo",
     ArgKind::Mode,
     "modo de trabalho; sem ele, mostra os que o agente oferece",
-)];
-const ARG_EFFORT: &[ArgSpec] = &[ArgSpec::optional(
-    "nível",
-    ArgKind::Effort,
-    "nível de esforço, ou padrão; sem ele, mostra a lista",
 )];
 
 const ARG_SETTING: &[ArgSpec] = &[
@@ -373,11 +375,15 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "model",
             aliases: &[],
-            summary: "Escolhe o modelo do agente",
+            summary: "Escolhe o modelo e o esforço do agente",
             details: &[
-                "Muda o modelo no perfil do agente da aba ativa.",
-                "Vale a partir da próxima abertura do perfil. /resume-agent",
-                "abre outra aba, já com o modelo novo, continuando a conversa.",
+                "Muda o modelo e o esforço de raciocínio do agente da aba ativa.",
+                "Escolhido o modelo, a lista seguinte é a dos níveis de esforço",
+                "que ele aceita; Esc fica só com o modelo.",
+                "/model atual <nível> muda só o esforço.",
+                "No chat do CLT vale na hora, e fica no perfil. No terminal, muda",
+                "o perfil e vale a partir da próxima abertura: /resume-agent",
+                "abre outra aba, já com a escolha nova, continuando a conversa.",
                 "Sem o nome, mostra os modelos que o próprio CLI diz oferecer.",
                 "/model padrão devolve a escolha ao CLI.",
                 "Para trocar na conversa em andamento, use o comando do CLI:",
@@ -387,22 +393,6 @@ fn library() -> Vec<Command<Handler>> {
             context: Context::AgentTab,
             availability: READY,
             handler: model,
-        },
-        Command {
-            name: "effort",
-            aliases: &["overtime"],
-            summary: "Define o esforço de raciocínio",
-            details: &[
-                "Muda o esforço no perfil do agente da aba ativa.",
-                "Vale a partir da próxima abertura do perfil. /resume-agent",
-                "abre outra aba, já com o nível novo, continuando a conversa.",
-                "Sem o nível, mostra os que o CLI ou o modelo aceitam.",
-                "/effort padrão devolve a escolha ao CLI.",
-            ],
-            args: ARG_EFFORT,
-            context: Context::AgentTab,
-            availability: READY,
-            handler: effort,
         },
         Command {
             name: "mode",
@@ -779,18 +769,64 @@ fn resume_agent(app: &mut App, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `/model`: sem nome, a biblioteca volta com a lista; com ele, o perfil do
-/// agente da aba ativa passa a pedir esse modelo.
+/// O modelo fica como está: `/model atual <nível>` muda só o esforço.
+fn is_kept(wanted: &str) -> bool {
+    matches!(wanted.to_lowercase().as_str(), "atual" | "-")
+}
+
+/// `/model`: o modelo e, em seguida, o esforço de raciocínio. Sem nome, a
+/// biblioteca volta com a lista de modelos; com o modelo e sem o nível, ela
+/// volta com os níveis que o modelo aceita.
 fn model(app: &mut App, args: &[String]) -> Result<(), String> {
-    if app.active_talk().is_some() {
-        return talk_setting(app, args, SettingKind::Model);
-    }
-    let profile = app.active_profile()?;
-    let Some(wanted) = args.first().map(|name| name.trim()) else {
+    let chat = app.active_talk().is_some();
+    let Some(wanted) = args.first().map(|name| name.trim().to_string()) else {
+        if chat {
+            return talk_setting(app, &[], SettingKind::Model);
+        }
+        app.active_profile()?;
         app.want_models(true);
         app.palette_reopen = Some("/model ".to_string());
         return Ok(());
     };
+    let level = args.get(1).map(|level| level.trim().to_string());
+    if !is_kept(&wanted) {
+        if chat {
+            talk_setting(app, std::slice::from_ref(&wanted), SettingKind::Model)?;
+        } else {
+            profile_model(app, &wanted)?;
+        }
+    } else if level.is_none() && !chat {
+        app.active_profile()?;
+        // Os níveis de alguns CLIs dependem do modelo, e vêm do catálogo.
+        app.want_models(true);
+    }
+    match level {
+        Some(level) if chat => talk_setting(app, &[level], SettingKind::Effort),
+        Some(level) => profile_effort(app, &level),
+        // Sem o nível: a lista dos que há, se há.
+        None => {
+            // No terminal a lista pode ainda estar a caminho do CLI.
+            let listed = if chat {
+                !app.candidates(ArgKind::Effort).is_empty()
+            } else {
+                app.want_models(true);
+                app.active_profile().is_ok_and(|profile| {
+                    let adapter = profile.settings.provider.adapter();
+                    !adapter.efforts().is_empty() || adapter.models_query().is_some()
+                })
+            };
+            if is_kept(&wanted) || listed {
+                app.palette_reopen = Some(format!("/model {wanted} "));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// O perfil do agente da aba ativa (do terminal) passa a pedir o modelo
+/// `wanted`.
+fn profile_model(app: &mut App, wanted: &str) -> Result<(), String> {
+    let profile = app.active_profile()?;
     let mut settings = profile.settings.clone();
     let mut remark = "";
     if is_default(wanted) {
@@ -835,13 +871,13 @@ fn mode(app: &mut App, args: &[String]) -> Result<(), String> {
     talk_setting(app, args, SettingKind::Mode)
 }
 
-/// `/model`, `/effort` e `/mode` em uma aba de chat: a troca vale já, na
+/// `/model` (modelo e esforço) e `/mode` em uma aba de chat: a troca vale já, na
 /// conversa em andamento. O modelo e o esforço ficam também no perfil,
 /// para a próxima abertura; o modo, não.
 fn talk_setting(app: &mut App, args: &[String], kind: SettingKind) -> Result<(), String> {
     let (command, what) = match kind {
         SettingKind::Model => ("/model ", "modelo"),
-        SettingKind::Effort => ("/effort ", "esforço"),
+        SettingKind::Effort => ("/model atual ", "esforço"),
         _ => ("/mode ", "modo"),
     };
     let Some(wanted) = args.first().map(|value| value.trim()) else {
@@ -898,18 +934,10 @@ fn talk_setting(app: &mut App, args: &[String], kind: SettingKind) -> Result<(),
     Ok(())
 }
 
-/// `/effort`: como `/model`, para o esforço de raciocínio.
-fn effort(app: &mut App, args: &[String]) -> Result<(), String> {
-    if app.active_talk().is_some() {
-        return talk_setting(app, args, SettingKind::Effort);
-    }
+/// O perfil do agente da aba ativa (do terminal) passa a pedir o esforço
+/// `wanted`.
+fn profile_effort(app: &mut App, wanted: &str) -> Result<(), String> {
     let profile = app.active_profile()?;
-    let Some(wanted) = args.first().map(|level| level.trim()) else {
-        // Os níveis de alguns CLIs dependem do modelo, e vêm do catálogo.
-        app.want_models(true);
-        app.palette_reopen = Some("/effort ".to_string());
-        return Ok(());
-    };
     let mut settings = profile.settings.clone();
     settings.effort = if is_default(wanted) {
         String::new()
@@ -1770,6 +1798,7 @@ impl Catalog for App {
             // Um modelo fora da lista é aceito: o CLT não conhece todos.
             ArgKind::Text | ArgKind::Model | ArgKind::Mode => Ok(()),
             // No chat, quem confere é a conversa, ao trocar.
+            // No chat, quem confere é a conversa, ao trocar.
             ArgKind::Effort if self.active_talk().is_some() => Ok(()),
             ArgKind::Effort => self.effort_problem(value).map_or(Ok(()), Err),
             ArgKind::Setting => match Key::named(value) {
@@ -1827,7 +1856,6 @@ mod tests {
                 "create-terminal",
                 "close-terminal",
                 "model",
-                "effort",
                 "mode",
                 "usage",
                 "memory",
@@ -1853,7 +1881,6 @@ mod tests {
         assert_eq!(target("hire"), Some("add-agent"));
         assert_eq!(target("fire"), Some("stop-agent"));
         assert_eq!(target("payroll"), Some("usage"));
-        assert_eq!(target("overtime"), Some("effort"));
         assert_eq!(target("department"), Some("create-session"));
         assert_eq!(target("meeting"), Some("create-chat"));
     }

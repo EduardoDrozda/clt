@@ -5963,3 +5963,30 @@ raciocínio em pedaços e a retomada de uma conversa — só pelo fictício.
 
 **Limites.** Uma conversa retomada não traz o histórico para a tela. O
 monitor de uso (`clt usage`) ainda lê o Claude Code pelo adaptador ACP.
+
+---
+
+<a id="adr-121"></a>
+## ADR-121 — O esforço se escolhe dentro do `/model`
+
+> **Pedido do usuário em 2026-12-29:** "o effort não deve ser um comando
+> separado, deve fazer parte do /model onde eu escolho o modelo e o effort".
+
+**Decisão.** `/effort` (e o apelido `/overtime`) deixa de existir.
+`/model [modelo] [esforço]`:
+
+- sem argumento, a lista de modelos;
+- escolhido o modelo, ele é aplicado e a biblioteca volta com a lista dos
+  níveis de esforço — `Esc` fica só com o modelo;
+- `/model <modelo> <nível>` faz os dois de uma vez;
+- `/model atual <nível>` (ou `-`) mantém o modelo e muda só o esforço.
+
+Vale igual no chat (na hora, e fica no perfil) e no terminal (no perfil,
+para a próxima abertura). Onde não há níveis a listar, a segunda lista não
+abre.
+
+**Limites.** No terminal, com os dois argumentos escritos de uma vez, o
+nível é conferido com o modelo que o perfil tinha antes da troca; em duas
+etapas, com o novo. No chat, a lista de níveis mostrada logo depois da
+troca pode ainda ser a do modelo anterior por um instante: quem confere é
+a conversa, ao trocar.
