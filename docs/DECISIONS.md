@@ -5612,5 +5612,15 @@ pacotes npm.
   dois caminhos para manter em vez de um.
 - O executável do adaptador do Claude é um programa de terceiros (da
   organização do protocolo) e pesa cerca de 160 MB; o CLT não o baixa.
-- Só as perguntas sobre conta e cota foram feitas ao servidor do Codex;
-  conversa, aprovações e cancelamento por ele não foram testados.
+- **Conversa provada em 2026-12-29** (script avulso, fora do repositório;
+  Codex 0.180.0, login do ChatGPT, três prompts curtos): `thread/start`
+  com aprovação a pedido e sandbox só de leitura, `turn/start` com esforço
+  baixo, resposta em pedaços (`item/agentMessage/delta`), comando com
+  pedido de aprovação (`item/commandExecution/requestApproval`, respondido
+  com `accept`), `turn/interrupt` (turno `interrupted`), `model/list`
+  (nove modelos, sete níveis de esforço), uso de tokens por turno e
+  `thread/resume` em outro processo, com os três turnos de volta. O limite
+  semanal e o saldo de créditos não se moveram.
+- Não testados no servidor do Codex: mudanças de arquivo com aprovação,
+  servidores MCP, imagens, troca de modelo no meio da conversa e o
+  comportamento com o limite esgotado.

@@ -932,7 +932,7 @@ alternativa.
 
 Sem Node ([ADR-113](DECISIONS.md#adr-113)): a conversa com o Codex vai
 pelo servidor do próprio CLI (`codex app-server`), e a dos outros dois por
-ACP. Antes da V2.2, falta provar a conversa pelo servidor do Codex como a
+ACP. A conversa pelo servidor do Codex foi provada em 2026-12-29, como a
 prova de conceito provou a do ACP.
 
 Em aberto: como o chat por ACP convive com as equipes da Fase 10, que hoje
