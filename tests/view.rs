@@ -3679,3 +3679,64 @@ fn the_theme_window_lists_the_themes_with_a_sample_of_each() {
         Color::Rgb(text_color.r, text_color.g, text_color.b)
     );
 }
+
+// -- assinaturas na janela de uso ---------------------------------------------
+
+#[test]
+fn usage_window_draws_a_bar_per_subscription_limit() {
+    let path = fake_codex_path("view-acp", "--plan pro --used 85");
+    let (mut app, mut events) = App::new(Setup {
+        engine: EngineConfig::default(),
+        store: Store::open_in_memory().unwrap(),
+        start_dir: std::fs::canonicalize(temp_dir("view")).unwrap(),
+        worktrees_dir: temp_dir("view-clt").join("worktrees"),
+        agent_path: Some(path.into_os_string()),
+        agent_home: Some(temp_dir("view-home")),
+        settings: Settings::default(),
+        config_file: None,
+        panel: layout::panel_size(100, 30, true),
+    })
+    .unwrap();
+    run_command(&mut app, "/usage");
+    let (buffer, _) = render(&app, 100, 30);
+    assert!(text(&buffer).contains("lendo o uso das assinaturas…"));
+
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    let done = loop {
+        match events.queries.try_recv() {
+            Ok(done) => break done,
+            Err(_) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => panic!("a leitura das assinaturas não chegou"),
+        }
+    };
+    assert!(app.on_query(done));
+
+    let (buffer, _) = render(&app, 100, 30);
+    let screen = text(&buffer);
+    assert!(screen.contains(" Assinaturas"), "{screen}");
+    assert!(screen.contains(" Codex "), "{screen}");
+    assert!(screen.contains("ChatGPT Pro"), "{screen}");
+    // 85 % de catorze células: onze cheias.
+    let bar = format!(
+        "{}{}    85 %  perto do limite · ",
+        "█".repeat(11),
+        "░".repeat(3)
+    );
+    assert!(screen.contains(&bar), "{screen}");
+    assert!(screen.contains("créditos"), "{screen}");
+    assert_no_white(&buffer, "assinaturas na janela de uso");
+
+    // Perto do limite, a barra e o percentual saem na cor de atenção.
+    let theme = Theme::new(ColorDepth::TrueColor);
+    let warn = theme.color(theme::ORANGE);
+    let area = buffer.area;
+    let full: Vec<Color> = (0..area.height)
+        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+        .filter(|at| buffer[*at].symbol() == "█")
+        .map(|at| buffer[at].fg)
+        .collect();
+    assert_eq!(full.len(), 11);
+    assert!(full.iter().all(|color| *color == warn), "{full:?}");
+}

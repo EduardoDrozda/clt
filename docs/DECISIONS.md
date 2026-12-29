@@ -5451,3 +5451,166 @@ OSC 11 continua com as faixas; se o CLT for morto sem chance de sair
 (SIGKILL), o fundo só volta ao reabrir o terminal ou a aba. Não há temas
 definidos pelo usuário. Os temas foram conferidos por testes e por captura
 de tela no tmux, não em cada emulador de terminal.
+
+<a id="adr-110"></a>
+
+## ADR-110 — V2: falar com os agentes por ACP, com o terminal como alternativa
+
+**Contexto.** A V1 abre o CLI de cada agente num terminal emulado e descobre
+o que ele faz lendo a tela, o título e os arquivos de sessão. Em 2026-12-29
+o usuário pediu uma prova de conceito do Agent Client Protocol (ACP) antes
+da V2, com uma condição: os agentes têm de funcionar pelas assinaturas já
+contratadas, sem chave de API e sem cobrança à parte.
+
+**O que a prova mostrou** (cliente Rust isolado, fora deste repositório;
+Codex 0.180.0 com `@agentclientprotocol/codex-acp` 2.18.0, Claude Code
+2.1.358 com `@agentclientprotocol/claude-agent-acp` 0.120.1, Antigravity
+1.6.5 com `agy acp`). Os três, pelo protocolo na versão 1 e com o login do
+próprio CLI: abrem sessão, respondem em pedaços, executam um comando com
+`tool_call`/`tool_call_update`, pedem aprovação, listam comandos internos,
+modelos e níveis de esforço, trocam de modo, de esforço e de modelo
+(`session/set_config_option`), cancelam um turno e restauram uma sessão
+(`session/load`). Nenhuma variável de chave de API ou de gateway estava no
+ambiente; a cota que se moveu foi a do plano.
+
+**Decisão.** A V2 conversa com os agentes por ACP. O terminal da V1 fica
+como alternativa, por agente: se o adaptador faltar, quebrar ou deixar de
+ser aceito pelo provedor, o chat abre como hoje.
+
+**Limites e riscos.**
+
+- Os adaptadores do Codex e do Claude Code são pacotes npm da organização
+  do protocolo, não dos provedores; só o `agy acp` vem do fornecedor. Eles
+  chamam o CLI oficial instalado, sem modificá-lo. O CLT não os instala.
+- A política da Anthropic permite o login da assinatura no executável
+  oficial e proíbe terceiros de oferecer login claude.ai sem aprovação; ela
+  não cita ACP. O CLT não oferece login, não lê credenciais e não repassa
+  pedidos: abre o adaptador, que abre o `claude` do usuário. A Anthropic
+  pode mudar a aplicação da regra sem aviso — daí a alternativa acima.
+- O Antigravity não informa conta nem cota pelo protocolo.
+- Não foram testados: arquivos e terminais oferecidos pelo cliente,
+  servidores MCP, imagens e `session/resume`.
+- Os nomes das opções diferem entre agentes (`reasoning_effort`, `effort`,
+  `thought_level`): a V2 se guia pela categoria da opção.
+
+<a id="adr-111"></a>
+
+## ADR-111 — Cliente ACP: ambiente limpo, versão 1, nada oferecido ao agente
+
+**Decisão.**
+
+- **`acp`** é um módulo do domínio: não conhece a interface. Fala JSON-RPC
+  2.0 pela entrada e saída padrão do agente, uma mensagem por linha.
+- **O agente nasce num ambiente montado do zero.** Só passam as variáveis
+  de uma lista fixa (pasta pessoal, `PATH`, idioma, pastas dos logins dos
+  CLIs, proxy e certificados). Chave de API, token avulso, gateway e
+  provedor alternativo não fazem parte dela, e um pedido que tente
+  incluí-los é recusado antes de qualquer processo abrir. É o que sustenta
+  "pela assinatura": não há caminho para a cobrança por uso chegar ao
+  agente pelo CLT.
+- **Só a versão 1 do protocolo.** Um agente que responda outra é recusado.
+- **O CLT não oferece ao agente acesso a arquivos nem a terminais**: o
+  agente usa os próprios. Um pedido do agente que ninguém atende volta como
+  método desconhecido.
+- **O adaptador do Claude Code é procurado no `PATH`** e apontado para o
+  `claude` encontrado lá (`CLAUDE_CODE_EXECUTABLE`), para rodar o
+  executável que o usuário instalou e autenticou, e não uma cópia. O Codex
+  não usa adaptador ([ADR-113](#adr-113)).
+- **O que o agente escreve no erro padrão não é lido**: pode trazer dados
+  da conta.
+- **Chamadas síncronas, com uma thread lendo a saída.** Basta para o
+  monitor de uso; o chat da V2 decide se precisa de outra forma.
+
+**Testes.** Um agente fictício no simulador (`clt sim acp`) responde com
+dados fixos; nenhum teste abre um agente real.
+
+<a id="adr-112"></a>
+
+## ADR-112 — Monitor de uso das assinaturas: `clt usage`
+
+**Contexto.** Pedido do usuário em 2026-12-29: um processo que observe o uso
+das assinaturas e alimente um arquivo; perto do limite, a informação
+aparece em amarelo.
+
+**Decisão.**
+
+- **`clt usage`** lê os três agentes ao mesmo tempo, mostra e grava
+  `~/.clt/usage.json` (de uma vez: quem lê nunca vê metade). `--json`
+  imprime o mesmo conteúdo, `--no-file` não grava, `--watch SEGUNDOS`
+  repete a leitura (no mínimo a cada 60 s).
+- **Sem serviço em segundo plano** (a especificação não permite daemon):
+  `--watch` roda em primeiro plano e termina com Ctrl+C.
+- **Nenhum prompt é enviado.** O Codex informa conta e cota pelo servidor
+  do próprio CLI ([ADR-113](#adr-113)); o Claude Code, pelo ACP
+  (`auth/status`, `quota/status`); o Antigravity, por `agy usage`.
+- **O Claude Code só informa a cota com uma sessão aberta.** Quando a cota
+  vem vazia, o CLT abre uma sessão sem prompt em `~/.clt/usage-probe` — uma
+  pasta dele, vazia, para o agente não ler configuração de projeto algum —,
+  lê e fecha.
+- **Uma barra por limite**, verde enquanto há folga. A partir de 80 %
+  usado, "perto do limite", em amarelo; a partir de 95 %, "quase esgotado",
+  em vermelho. A frase vale sem cor (saída redirecionada, `NO_COLOR`); o
+  arquivo leva o nível de cada limite. Nada é pintado de branco.
+- **A janela `/usage` do CLT mostra a mesma leitura**, na seção
+  "Assinaturas", com as barras nas cores do tema (o âmbar do tema faz o
+  papel do amarelo). A leitura é feita em segundo plano ao abrir a janela,
+  vale por um minuto e também atualiza o `usage.json`.
+- **Sem dados da conta:** do login fica só o rótulo do plano. E-mail e
+  organização não são guardados nem mostrados.
+- **O que um agente não informa fica N/D**, com o motivo em uma linha.
+
+**Limites.** O arquivo só é atualizado quando o comando roda. O Antigravity
+não informa plano nem créditos. O rótulo do plano é o que o adaptador diz,
+e pode diferir do nome comercial. Na janela `/usage`, os limites que o CLI
+da aba informa (Fase 7) continuam no detalhe da aba, ao lado desta seção:
+as duas fontes ainda não foram unificadas. A barra de contexto não mostra
+os limites.
+
+<a id="adr-113"></a>
+
+## ADR-113 — Sem Node: o Codex pelo servidor dele, o Claude pelo binário do adaptador
+
+**Contexto.** Pedido do usuário em 2026-12-29: o CLT não deve depender de
+Node nem de outra linguagem além da própria. Os adaptadores ACP do Codex e
+do Claude Code, usados na prova de conceito ([ADR-110](#adr-110)), são
+pacotes npm.
+
+**O que foi conferido.**
+
+- O Codex é um executável nativo; o Node só aparece como lançador quando a
+  instalação é feita por npm. Ele traz um servidor JSON-RPC pela entrada e
+  saída padrão (`codex app-server`, marcado como experimental), com métodos
+  próprios — não é ACP. Sem abrir conversa, informa o tipo de login, o
+  plano, os limites e os créditos.
+- O adaptador ACP do Codex não publica executável pronto: só roda com Node.
+- O adaptador ACP do Claude Code publica executáveis prontos (Linux, macOS,
+  Windows) a cada versão, que funcionam sem Node instalado.
+- O Antigravity fala ACP pelo próprio `agy`.
+
+**Decisão.**
+
+- **Codex:** o CLT fala com `codex app-server`, pedindo o login do ChatGPT
+  (`--forced-login-method chatgpt`: uma chave de API guardada no CLI é
+  ignorada). O adaptador ACP do Codex deixa de ser usado. Um login que não
+  seja o do ChatGPT aparece como N/D, e não como assinatura.
+- **Claude Code:** continua pelo adaptador ACP, que pode ser o executável
+  pronto ou o do npm — o CLT procura `claude-agent-acp` no `PATH` e não
+  distingue os dois. Ele é apontado para o `claude` instalado.
+- **Antigravity:** nada muda.
+- O mesmo cliente de linhas JSON atende aos dois protocolos; o que muda são
+  os métodos ([`acp/appserver.rs`](../src/acp/appserver.rs)).
+
+**Consequências e limites.**
+
+- Com o Codex e o Antigravity instalados e o executável do adaptador do
+  Claude no `PATH`, nada depende de Node. Conferido: o Codex e o Antigravity
+  sem adaptador algum, e o Claude com o executável pronto num `PATH` sem
+  Node.
+- O servidor do Codex é experimental e pode mudar entre versões do CLI
+  (conferido na 0.180.0). Na V2, a conversa com o Codex terá de ser escrita
+  para esse protocolo, ao lado da conversa por ACP dos outros dois: são
+  dois caminhos para manter em vez de um.
+- O executável do adaptador do Claude é um programa de terceiros (da
+  organização do protocolo) e pesa cerca de 160 MB; o CLT não o baixa.
+- Só as perguntas sobre conta e cota foram feitas ao servidor do Codex;
+  conversa, aprovações e cancelamento por ele não foram testados.

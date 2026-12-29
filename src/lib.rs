@@ -23,6 +23,7 @@
 // O projeto não tem nenhum bloco `unsafe`, e o compilador passa a recusar um.
 #![forbid(unsafe_code)]
 
+pub mod acp;
 pub mod agents;
 pub mod app;
 pub mod chats;

@@ -1921,7 +1921,10 @@ fn model_tokens_and_usage_come_from_what_the_cli_reports() {
     let models = r#"{"models":[
       {"slug":"gpt-a","display_name":"GPT A","description":"Rápido.","visibility":"list"},
       {"slug":"gpt-b","display_name":"GPT B","visibility":"list"}]}"#;
-    let fake = FakeCli::answering("codex", &[("debug models", models, 0)]);
+    // O `/usage` também pergunta ao servidor do próprio Codex pela
+    // assinatura; este CLI falso não fala o protocolo e só termina.
+    let server = "app-server --forced-login-method chatgpt";
+    let fake = FakeCli::answering("codex", &[("debug models", models, 0), (server, "", 0)]);
     let bin = fake.script.parent().expect("pasta do CLI falso");
     let home = temp_dir("e2e-uso-home");
     let host = Host::launch_in(
@@ -2014,7 +2017,7 @@ fn model_tokens_and_usage_come_from_what_the_cli_reports() {
     host.type_text("gpt-b");
     host.press(Key::Enter);
     host.expect("Codex: modelo gpt-b · vale ao reabrir: /resume-agent");
-    assert_eq!(fake.questions(), ["debug models"]);
+    assert_eq!(fake.questions(), [server, "debug models"]);
     assert_eq!(fake.launches(), 1, "nenhum agente foi aberto para isso");
 
     host.press(Key::Char('/'));

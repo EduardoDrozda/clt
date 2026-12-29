@@ -46,7 +46,7 @@
 ```sh
 cargo fmt --check
 cargo clippy --all-targets      # sem avisos
-cargo test                      # 787 testes, ~15 s depois de compilado
+cargo test                      # 824 testes, ~15 s depois de compilado
 cargo test --test engine        # só uma suíte
 ```
 
@@ -88,6 +88,20 @@ aplicação, 72 de renderização, 42 do motor, 43 de ponta a ponta e 7 do
 instalador —, todos passando, com `cargo fmt --check` e `cargo clippy`
 limpos. Os testes existentes foram ajustados às posições novas (o painel
 uma linha menor, os separadores, a barra lateral); os novos conferem:
+
+Com o cliente ACP e o monitor de uso ([ADR-111](DECISIONS.md#adr-111),
+[ADR-112](DECISIONS.md#adr-112), [ADR-113](DECISIONS.md#adr-113)): **824
+ao todo** — 475 de unidade, 15 de integração novos em `tests/acp.rs`, 169
+de aplicação e 73 de renderização,
+contra o agente fictício `clt sim acp`.
+Conferem a negociação da versão, o ambiente limpo do agente (nenhuma
+variável fora da lista chega a ele), a recusa de variáveis de cobrança, os
+pedidos do agente ao cliente, a leitura de plano, limites, créditos e uso
+extra, a sessão de sondagem, os avisos de 80 % e 95 %, a ausência de dados
+da conta, o arquivo gravado e a seção "Assinaturas" da janela `/usage`,
+com a barra na cor de atenção, e o Codex lido pelo servidor dele (o
+fictício fala os dois protocolos), inclusive o login por chave de API, que
+não é mostrado como assinatura. Nenhum deles abre um agente real.
 
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como

@@ -540,6 +540,8 @@ pub struct App {
     catalogs: HashMap<usage::QueryKey, Lookup<Vec<ModelEntry>>>,
     /// Limites da conta informados por cada CLI, e quando foram pedidos.
     limits: HashMap<usage::QueryKey, (Lookup<Vec<LimitGroup>>, Instant)>,
+    /// O uso das assinaturas ([`crate::acp::usage`]), e quando foi pedido.
+    subscriptions: Option<(Lookup<crate::acp::usage::Snapshot>, Instant)>,
     /// Quando ler os arquivos de sessão que ficaram para depois.
     usage_wake: Option<Instant>,
     /// Linha com que a biblioteca de comandos reabre depois do comando em
@@ -598,6 +600,7 @@ impl App {
             queries,
             catalogs: HashMap::new(),
             limits: HashMap::new(),
+            subscriptions: None,
             usage_wake: None,
             palette_reopen: None,
             memory_found: memory::Search::default(),

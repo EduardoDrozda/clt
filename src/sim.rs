@@ -68,6 +68,40 @@ pub enum Scenario {
     Size,
     /// Fica em execução sem escrever nada, até ser encerrado.
     Silent,
+    /// Agente ACP fictício (JSON-RPC pela entrada e saída padrão): conta,
+    /// cota e sessão com dados fixos.
+    Acp {
+        /// Rótulo do plano informado.
+        #[arg(long, default_value = "Plano Fictício")]
+        plan: String,
+        /// Como a cota é informada.
+        #[arg(long, value_enum, default_value = "always")]
+        quota: crate::acp::fake::FakeQuota,
+        /// Percentual usado do limite.
+        #[arg(long, default_value_t = 42.0)]
+        used: f64,
+        /// Versão do protocolo que o agente diz falar.
+        #[arg(long, default_value_t = 1)]
+        protocol: u64,
+        /// Responde como quem não fez login.
+        #[arg(long)]
+        logged_out: bool,
+        /// Faz um pedido ao cliente ao abrir a sessão.
+        #[arg(long)]
+        asks: bool,
+        /// Grava os nomes das variáveis de ambiente recebidas.
+        #[arg(long, value_name = "ARQUIVO")]
+        env_out: Option<std::path::PathBuf>,
+        /// Fala como `codex app-server`, não como ACP.
+        #[arg(long)]
+        app_server: bool,
+        /// No modo do Codex: login por chave de API.
+        #[arg(long)]
+        api_key: bool,
+        /// O que o CLI de verdade receberia a mais; é ignorado.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        rest: Vec<String>,
+    },
 }
 
 /// Executa o cenário e devolve o código de saída do processo.
@@ -85,6 +119,28 @@ pub fn run(args: SimArgs) -> io::Result<i32> {
         Scenario::Query => query(),
         Scenario::StatusQuery { st } => status_query(st),
         Scenario::Size => size_watch(),
+        Scenario::Acp {
+            plan,
+            quota,
+            used,
+            protocol,
+            logged_out,
+            asks,
+            env_out,
+            app_server,
+            api_key,
+            rest: _,
+        } => crate::acp::fake::run(&crate::acp::fake::FakeOptions {
+            plan,
+            quota,
+            used,
+            protocol,
+            logged_out,
+            asks,
+            env_out,
+            app_server,
+            api_key,
+        }),
         Scenario::Silent => loop {
             thread::sleep(Duration::from_secs(3600));
         },

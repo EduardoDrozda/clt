@@ -33,6 +33,7 @@ fn main() -> ExitCode {
         Some(Command::CreateAgent(args)) => profiles(|store| profile_cli::create(store, &args)),
         Some(Command::EditAgent(args)) => profiles(|store| profile_cli::edit(store, &args)),
         Some(Command::RemoveAgent(args)) => profiles(|store| profile_cli::remove(store, &args)),
+        Some(Command::Usage(args)) => usage(&args),
         None => run_tui(&cli).map(|()| 0),
     };
     match result {
@@ -40,6 +41,55 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("clt: {error:#}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// Intervalo mínimo entre duas leituras de uso: os limites mudam devagar.
+const USAGE_WATCH_FLOOR: u64 = 60;
+
+/// Lê o uso das assinaturas, mostra e guarda em `~/.clt/usage.json`. Com
+/// `--watch`, repete em primeiro plano até ser interrompido.
+fn usage(args: &clt::cli::UsageArgs) -> anyhow::Result<i32> {
+    use std::io::IsTerminal;
+
+    let home = config::clt_home();
+    let sources = clt::acp::usage::Sources::detect(
+        std::env::var_os("PATH").as_deref(),
+        home.as_ref().map(|home| home.join("usage-probe")),
+    );
+    let file = home
+        .filter(|_| !args.no_file)
+        .map(|home| home.join("usage.json"));
+    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    loop {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| {
+                i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+            });
+        let snapshot = clt::acp::usage::read_all(&sources, now);
+        if args.json {
+            println!("{:#}", snapshot.to_json());
+        } else {
+            print!("{}", snapshot.render(color));
+        }
+        if let Some(file) = &file {
+            snapshot
+                .write(file)
+                .with_context(|| format!("gravar {}", config::display_path(file)))?;
+            if !args.json {
+                println!("\nGuardado em {}", config::display_path(file));
+            }
+        }
+        let Some(seconds) = args.watch else {
+            return Ok(0);
+        };
+        std::thread::sleep(std::time::Duration::from_secs(
+            seconds.max(USAGE_WATCH_FLOOR),
+        ));
+        if !args.json {
+            println!();
         }
     }
 }

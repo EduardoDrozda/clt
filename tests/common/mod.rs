@@ -317,3 +317,18 @@ pub fn take_session_id(args: &mut Vec<String>) -> String {
 pub fn no_agents_path() -> std::ffi::OsString {
     std::ffi::OsString::from("/clt-testes/sem-cli-de-agente")
 }
+
+/// Uma pasta de executáveis com um `codex` fictício: o simulador falando
+/// como `codex app-server`, com `args`. É o único "agente" que há nela.
+pub fn fake_codex_path(name: &str, args: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir(name);
+    let script = dir.join("codex");
+    let run = format!(
+        "#!/bin/sh\nexec '{}' sim acp --app-server {args}\n",
+        clt_bin()
+    );
+    std::fs::write(&script, run).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    dir
+}

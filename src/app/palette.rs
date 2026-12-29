@@ -67,6 +67,13 @@ pub enum InfoLine {
         muted: bool,
     },
     Text(String),
+    /// Um limite com barra: o nome, quanto já foi usado (em milésimos) e o
+    /// que se diz dele (quando volta, um aviso).
+    Meter {
+        label: String,
+        used_permille: Option<u16>,
+        note: String,
+    },
     /// Uma observação sobre a linha de cima: recuada e apagada, na largura
     /// toda da janela.
     Note(String),

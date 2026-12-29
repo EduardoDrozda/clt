@@ -11,7 +11,7 @@
 //! motivo quando ele é conhecido — nunca como um número estimado.
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,7 @@ use unicode_width::UnicodeWidthStr;
 use super::palette::InfoLine;
 use super::persist::HISTORY_SHOWN;
 use super::{App, Overlay, Tab, UNAVAILABLE};
+use crate::acp::usage::{Level, Snapshot, Sources};
 use crate::agents::catalog::ModelEntry;
 use crate::agents::usage::{Limit, grouped, percent, span};
 use crate::agents::{
@@ -67,7 +68,9 @@ struct Target {
 /// A resposta de uma pergunta feita a um CLI, pronta para a aplicação.
 #[derive(Debug)]
 pub struct QueryDone {
-    key: QueryKey,
+    /// A quem a pergunta foi feita. `None`: a leitura das assinaturas, que
+    /// não é de um CLI só.
+    key: Option<QueryKey>,
     answer: Answer,
 }
 
@@ -75,6 +78,7 @@ pub struct QueryDone {
 enum Answer {
     Models(Result<Vec<ModelEntry>, String>),
     Limits(Result<Vec<LimitGroup>, String>),
+    Subscriptions(Box<Snapshot>),
 }
 
 /// Faz a pergunta `ask`. Aconteça o que acontecer, há uma resposta: sem
@@ -442,6 +446,105 @@ impl App {
         self.start_query(target, true);
     }
 
+    /// Pede a leitura do uso das assinaturas, se a última já não é recente.
+    /// Nenhum prompt é enviado; a resposta chega por [`Self::on_query`] e
+    /// também vai para `usage.json`, ao lado do banco.
+    fn want_subscriptions(&mut self) {
+        match &self.subscriptions {
+            Some((Lookup::Loading, _)) => return,
+            Some((_, at)) if at.elapsed() < LIMITS_FRESH => return,
+            _ => {}
+        }
+        let path = self.agent_path.clone().or_else(|| std::env::var_os("PATH"));
+        // A pasta do CLT: a dos worktrees fica dentro dela.
+        let home = self.worktrees_dir.parent().map(Path::to_path_buf);
+        let sources = Sources::detect(
+            path.as_deref(),
+            home.as_ref().map(|home| home.join("usage-probe")),
+        );
+        if sources.codex.is_none() && sources.claude.is_none() && sources.antigravity.is_none() {
+            let why = "nenhum adaptador ACP nem o agy foram encontrados no PATH".to_string();
+            self.subscriptions = Some((Lookup::Failed(why), Instant::now()));
+            return;
+        }
+        self.subscriptions = Some((Lookup::Loading, Instant::now()));
+        let sender = self.queries.clone();
+        let spawned = thread::Builder::new()
+            .name("clt-assinaturas".to_string())
+            .spawn(move || {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| {
+                        i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+                    });
+                let snapshot = crate::acp::usage::read_all(&sources, now);
+                if let Some(home) = home
+                    && let Err(error) = snapshot.write(&home.join("usage.json"))
+                {
+                    tracing::warn!(%error, "o uso das assinaturas não foi gravado");
+                }
+                let _ = sender.send(QueryDone {
+                    key: None,
+                    answer: Answer::Subscriptions(Box::new(snapshot)),
+                });
+            });
+        if let Err(error) = spawned {
+            let why = format!("não foi possível ler as assinaturas: {error}");
+            self.subscriptions = Some((Lookup::Failed(why), Instant::now()));
+        }
+    }
+
+    /// As assinaturas na janela de uso: uma barra por limite.
+    fn subscription_lines(&self, lines: &mut Vec<InfoLine>) {
+        lines.push(InfoLine::Heading("Assinaturas".to_string()));
+        let snapshot = match &self.subscriptions {
+            Some((Lookup::Ready(snapshot), _)) => snapshot,
+            Some((Lookup::Failed(why), _)) => {
+                note(lines, &format!("{UNAVAILABLE}: {why}"));
+                return;
+            }
+            _ => {
+                note(lines, "lendo o uso das assinaturas…");
+                return;
+            }
+        };
+        for agent in &snapshot.agents {
+            lines.push(row(
+                crate::acp::usage::name(agent.provider),
+                agent
+                    .plan
+                    .clone()
+                    .unwrap_or_else(|| UNAVAILABLE.to_string()),
+            ));
+            for window in &agent.windows {
+                // O aviso vem primeiro: numa janela estreita, é o fim da
+                // linha que se perde.
+                let mut said: Vec<String> = Level::of(window.used_permille)
+                    .warning()
+                    .map(str::to_string)
+                    .into_iter()
+                    .collect();
+                if let Some(at) = window.resets_at {
+                    said.push(format!("volta em {}", span(at - snapshot.read_at)));
+                }
+                lines.push(InfoLine::Meter {
+                    label: format!("  {}", window.name()),
+                    used_permille: window.used_permille,
+                    note: said.join(" · "),
+                });
+            }
+            if let Some(credits) = &agent.credits {
+                lines.push(muted("  créditos", credits.clone()));
+            }
+            if let Some(extra) = &agent.extra_usage {
+                lines.push(muted("  uso extra", extra.clone()));
+            }
+            if let Some(why) = &agent.note {
+                note(lines, &format!("{UNAVAILABLE}: {why}"));
+            }
+        }
+    }
+
     /// Faz a pergunta em outra linha de execução; a resposta chega por
     /// [`Self::on_query`].
     fn start_query(&mut self, target: Target, limits: bool) {
@@ -471,7 +574,10 @@ impl App {
                     }
                 });
                 // Sem quem receba, a aplicação já terminou.
-                let _ = sender.send(QueryDone { key: asked, answer });
+                let _ = sender.send(QueryDone {
+                    key: Some(asked),
+                    answer,
+                });
             });
         if let Err(error) = spawned {
             let why = format!("não foi possível perguntar ao CLI: {error}");
@@ -487,10 +593,21 @@ impl App {
     /// Chegou a resposta de um CLI. Devolve `true`: há o que redesenhar.
     pub fn on_query(&mut self, done: QueryDone) -> bool {
         let QueryDone { key, answer } = done;
-        let provider = key.provider.key();
         // A opção que o usuário já marcou na lista, antes de ela mudar.
         let picked = self.palette_picked();
+        let key = match (key, answer) {
+            (_, Answer::Subscriptions(snapshot)) => {
+                self.subscriptions = Some((Lookup::Ready(*snapshot), Instant::now()));
+                self.refresh_usage_window();
+                return true;
+            }
+            (Some(key), answer) => (key, answer),
+            (None, _) => return false,
+        };
+        let (key, answer) = key;
+        let provider = key.provider.key();
         match answer {
+            Answer::Subscriptions(_) => {}
             Answer::Models(result) => {
                 if let Err(error) = &result {
                     tracing::warn!(provider, %error, "o CLI não listou os modelos");
@@ -536,6 +653,7 @@ impl App {
             self.read_session(id, true);
         }
         self.want_limits();
+        self.want_subscriptions();
         let title = match &active {
             Some((_, label)) => format!("Uso — {label}"),
             None => "Uso".to_string(),
@@ -573,6 +691,8 @@ impl App {
                 "Selecione uma aba de agente para ver o uso dela em detalhe.",
             ),
         }
+        lines.push(InfoLine::Blank);
+        self.subscription_lines(&mut lines);
         lines.push(InfoLine::Blank);
         lines.push(InfoLine::Heading("Agentes abertos".to_string()));
         let mut any = false;

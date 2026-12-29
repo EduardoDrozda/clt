@@ -94,13 +94,29 @@ impl Harness {
         home: PathBuf,
         db: Option<PathBuf>,
     ) -> Self {
-        let worktrees = temp_dir("app-worktrees");
+        Self::build_at(store, dir, engine, settings, home, db, no_agents_path())
+    }
+
+    /// Como [`Self::build`], procurando os executáveis de agentes em
+    /// `agent_path`.
+    fn build_at(
+        store: Store,
+        dir: PathBuf,
+        engine: EngineConfig,
+        settings: Settings,
+        home: PathBuf,
+        db: Option<PathBuf>,
+        agent_path: std::ffi::OsString,
+    ) -> Self {
+        // Uma pasta do CLT só deste teste: `usage.json` fica ao lado dos
+        // worktrees.
+        let worktrees = temp_dir("app-clt").join("worktrees");
         let (app, events) = App::new(Setup {
             engine,
             store,
             start_dir: dir.clone(),
             worktrees_dir: worktrees.clone(),
-            agent_path: Some(no_agents_path()),
+            agent_path: Some(agent_path),
             agent_home: Some(home.clone()),
             settings,
             config_file: None,
@@ -2657,6 +2673,11 @@ impl Harness {
                 InfoLine::Row { left, right, muted } => {
                     format!("{left} | {right}{}", if *muted { " (apagado)" } else { "" })
                 }
+                InfoLine::Meter {
+                    label,
+                    used_permille,
+                    note,
+                } => format!("{label} | {used_permille:?} | {note}"),
                 InfoLine::Blank => String::new(),
             })
             .collect();
@@ -9362,4 +9383,77 @@ fn the_sidebar_side_is_a_setting() {
     let shown = format!("{:?}", h.app.overlay());
     assert!(shown.contains("esquerda, direita"), "{shown}");
     assert!(h.app.settings().sidebar_right());
+}
+
+// -- assinaturas na janela de uso ---------------------------------------------
+
+#[test]
+fn usage_window_says_when_no_subscription_can_be_read() {
+    let mut h = Harness::new();
+    h.command("/usage");
+    let (_, lines) = h.info();
+    let at = lines
+        .iter()
+        .position(|line| line == "Assinaturas")
+        .expect("seção");
+    assert_eq!(
+        lines[at + 1],
+        "  N/D: nenhum adaptador ACP nem o agy foram encontrados no PATH"
+    );
+    // Sem o que ler, nada é gravado.
+    assert!(!h.worktrees.parent().unwrap().join("usage.json").exists());
+}
+
+#[test]
+fn usage_window_shows_the_subscriptions_with_a_bar_per_limit() {
+    let path = common::fake_codex_path("app-acp", "--plan pro --used 85");
+    let mut h = Harness::build_at(
+        Store::open_in_memory().expect("banco em memória"),
+        std::fs::canonicalize(temp_dir("app")).expect("caminho canônico"),
+        EngineConfig::default(),
+        Settings::default(),
+        temp_dir("app-home"),
+        None,
+        path.into_os_string(),
+    );
+    h.command("/usage");
+    let (_, lines) = h.info();
+    let at = lines
+        .iter()
+        .position(|line| line == "Assinaturas")
+        .expect("seção");
+    assert_eq!(lines[at + 1], "  lendo o uso das assinaturas…");
+
+    // A resposta chega depois e a janela aberta se atualiza sozinha.
+    h.pump_until("a leitura das assinaturas", |app| {
+        matches!(app.overlay(), Overlay::Info(info)
+            if info.lines.iter().any(|line| matches!(line, InfoLine::Meter { .. })))
+    });
+    let (_, lines) = h.info();
+    let at = lines
+        .iter()
+        .position(|line| line == "Assinaturas")
+        .expect("seção");
+    assert_eq!(lines[at + 1], "Codex | ChatGPT Pro");
+    assert!(
+        lines[at + 2]
+            .starts_with("  codex · limite semanal | Some(850) | perto do limite · volta em "),
+        "{}",
+        lines[at + 2]
+    );
+    assert_eq!(lines[at + 3], "  créditos | 1 234 (apagado)");
+    assert_eq!(lines[at + 4], "Claude Code | N/D");
+    assert!(lines[at + 5].starts_with("  N/D: adaptador ACP não encontrado"));
+    assert!(!lines.iter().any(|line| line.contains("example.com")));
+
+    // A mesma leitura fica no arquivo, ao lado do banco.
+    let file = h.worktrees.parent().unwrap().join("usage.json");
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(file).expect("ler")).expect("json");
+    assert_eq!(saved["agents"]["codex"]["level"], "warn");
+
+    // Reabrir logo em seguida reaproveita a leitura: nada de "lendo".
+    h.command("/usage");
+    let (_, lines) = h.info();
+    assert!(lines.contains(&"Codex | ChatGPT Pro".to_string()));
 }

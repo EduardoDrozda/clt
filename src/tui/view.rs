@@ -13,6 +13,8 @@ use super::layout::{self, Regions};
 use super::sidebar::{truncate, truncate_start};
 use super::theme::{self, Theme};
 use super::{chat, context_bar, sidebar, tabs, terminal};
+use crate::acp::usage::{Level, bar_cells};
+use crate::agents::usage::percent;
 use crate::app::form::{Form, FormLine};
 use crate::app::palette::{Info, InfoLine};
 use crate::app::prompt::{self, TAB_WIDTH};
@@ -933,6 +935,8 @@ fn palette(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &mut 
 /// Largura da janela de informações e, nela, da coluna dos itens.
 const INFO_WIDTH: u16 = 76;
 const INFO_LABEL: usize = 28;
+/// Largura da barra de um limite na janela de uso.
+const INFO_BAR: usize = 14;
 
 /// Janela de leitura: a lista dos comandos, o detalhe de um, os agentes.
 fn info_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, info: &Info) {
@@ -962,6 +966,7 @@ fn info_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, info: &I
         .iter()
         .filter_map(|line| match line {
             InfoLine::Row { left, .. } => Some(left.width()),
+            InfoLine::Meter { label, .. } => Some(label.width()),
             _ => None,
         })
         .max()
@@ -987,6 +992,32 @@ fn info_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, info: &I
                 format!("   {}", truncate(content, room.saturating_sub(2))),
                 dim,
             )),
+            InfoLine::Meter {
+                label,
+                used_permille,
+                note,
+            } => {
+                let shown = truncate(label, label_width);
+                let pad = label_width.saturating_sub(shown.width());
+                // Verde enquanto há folga, âmbar perto do fim, vermelho
+                // quase esgotado.
+                let tone = match Level::of(*used_permille) {
+                    Level::Ok => theme::GREEN,
+                    Level::Warn => theme::ORANGE,
+                    Level::Critical => theme::RED,
+                };
+                let tone = theme.style(tone, theme::BG_ALT);
+                let full = used_permille.map_or(0, |used| bar_cells(used, INFO_BAR));
+                let used = used_permille.map_or_else(|| "N/D".to_string(), percent);
+                let rest = room.saturating_sub(label_width + INFO_BAR + 13);
+                Line::from(vec![
+                    Span::styled(format!(" {shown}{}  ", " ".repeat(pad)), text),
+                    Span::styled("█".repeat(full), tone),
+                    Span::styled("░".repeat(INFO_BAR - full), dim),
+                    Span::styled(format!(" {used:>7}"), tone),
+                    Span::styled(format!("  {}", truncate(note, rest)), dim),
+                ])
+            }
             InfoLine::Row { left, right, muted } => {
                 let label = truncate(left, label_width);
                 let pad = label_width.saturating_sub(label.width());

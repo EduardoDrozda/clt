@@ -197,6 +197,8 @@ relatório gravado:
   protocolo de teclado kitty, atualização sincronizada.
 - Abas ocultas continuam executando e têm a tela preservada.
 - Detecção dos CLIs instalados (`clt agents`).
+- Uso das assinaturas dos três agentes num comando (`clt usage`), sem
+  enviar prompt algum, com aviso perto do limite.
 - Encerramento controlado dos processos (SIGHUP → carência → SIGKILL) e
   detecção do código de saída.
 - Confirmação obrigatória antes de encerrar processos em execução — só com um
@@ -771,6 +773,52 @@ Ao criar um chat, as opções de branch trocam a branch do diretório da sessão
 Mouse: clique em uma sessão, em um chat, em uma aba, no painel ou na área de
 entrada para focar; roda para rolar o terminal.
 `Shift`+arrastar usa a seleção nativa do seu terminal (ou inicie com `--no-mouse`).
+
+### Uso das assinaturas
+
+```sh
+clt usage                 # lê os três agentes, mostra e grava ~/.clt/usage.json
+clt usage --json          # o mesmo conteúdo, em JSON
+clt usage --watch 300     # repete a cada 5 minutos, até Ctrl+C
+```
+
+```text
+  USO DAS ASSINATURAS
+
+  ● Codex  ChatGPT Plus
+    codex · limite semanal        ████████████████░░░░     82 %  volta em 2 d 3 h  perto do limite
+    créditos 120
+
+  ● Claude Code  Claude Pro
+    Plan usage · Weekly limit     ██░░░░░░░░░░░░░░░░░░   12,5 %  volta em 4 d 11 h
+    uso extra desativado
+
+  ● Antigravity
+    Gemini Models · Weekly Limit  █░░░░░░░░░░░░░░░░░░░      2 %  volta em 8 h 54 min
+    N/D: o agy não informa o plano nem os créditos
+```
+
+A barra é verde enquanto há folga; a partir de 80 % sai em amarelo ("perto
+do limite") e, a partir de 95 %, em vermelho ("quase esgotado"). Nenhum
+prompt é enviado e nenhum dado da conta é guardado, só o nome do plano.
+
+Dentro do CLT, **`/usage`** mostra a mesma leitura na seção "Assinaturas",
+entre o uso da aba e os agentes abertos.
+
+Nada disso pede Node:
+
+- **Codex** e **Antigravity** são lidos pelo próprio CLI, sem nada a mais.
+- **Claude Code** é lido pelo
+  [Agent Client Protocol](https://agentclientprotocol.com), que pede o
+  adaptador `claude-agent-acp` no `PATH`. Há um executável pronto em cada
+  [versão](https://github.com/agentclientprotocol/claude-agent-acp/releases)
+  (basta o arquivo `claude-agent-acp`; o `claude` usado é o que você já
+  tem). Quem preferir pode instalá-lo por npm.
+
+Sem o adaptador, o Claude Code aparece como N/D. Os agentes são abertos num
+ambiente sem variáveis de chave de API: a leitura usa o login que cada CLI
+já tem. Detalhes em [ADR-111](docs/DECISIONS.md#adr-111) a
+[ADR-113](docs/DECISIONS.md#adr-113).
 
 ## Desenvolvimento
 

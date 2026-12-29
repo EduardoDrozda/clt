@@ -910,6 +910,34 @@ configuração dos CLIs**, e **nenhum teste com agentes reais que envie
 prompts foi feito nem está combinado** — nem o de continuidade da Fase 9,
 nem o plano mínimo da Fase 10.
 
+## V2 — Agentes por ACP
+
+Decidida depois da prova de conceito de 2026-12-29
+([ADR-110](DECISIONS.md#adr-110)). O terminal da V1 continua como
+alternativa.
+
+- **V2.1 — Cliente ACP e monitor de uso · feita, aguardando aceite.** O
+  módulo `acp` ([ADR-111](DECISIONS.md#adr-111)) e `clt usage`
+  ([ADR-112](DECISIONS.md#adr-112)), também na janela `/usage`. O comando
+  foi conferido com os três agentes reais, sem prompts; a janela, só com o
+  agente fictício.
+- **V2.2 — Conversa por ACP no domínio.** Sessão, prompt, respostas em
+  pedaços, chamadas de ferramenta e cancelamento como eventos do CLT, sem
+  interface.
+- **V2.3 — Chat próprio na interface.** O chat de um agente ACP desenhado
+  pelo CLT, no lugar do terminal do CLI.
+- **V2.4 — Aprovações, modos, modelos e esforço** pelas opções da sessão.
+- **V2.5 — Restauração e uso.** Retomar conversas por `session/load`;
+  os limites do monitor na barra de contexto, em amarelo perto do fim.
+
+Sem Node ([ADR-113](DECISIONS.md#adr-113)): a conversa com o Codex vai
+pelo servidor do próprio CLI (`codex app-server`), e a dos outros dois por
+ACP. Antes da V2.2, falta provar a conversa pelo servidor do Codex como a
+prova de conceito provou a do ACP.
+
+Em aberto: como o chat por ACP convive com as equipes da Fase 10, que hoje
+entregam tarefas pelo terminal.
+
 ## Pedidos fora das fases
 
 - **Script de instalação (`install.sh`)** — pedido pelo usuário em 2026-12-28,

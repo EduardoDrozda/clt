@@ -106,9 +106,27 @@ pub enum Command {
     EditAgent(EditAgentArgs),
     /// Remove um perfil de agente (pede --yes).
     RemoveAgent(RemoveAgentArgs),
+    /// Mostra o uso das assinaturas dos agentes, sem enviar prompt algum,
+    /// e guarda a leitura em ~/.clt/usage.json.
+    Usage(UsageArgs),
     /// Simulador determinístico de agente (usado pelos testes).
     #[command(hide = true)]
     Sim(SimArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct UsageArgs {
+    /// Imprime a leitura em JSON, como ela vai para o arquivo.
+    #[arg(long)]
+    pub json: bool,
+
+    /// Repete a leitura a cada tantos segundos (no mínimo 60), até Ctrl+C.
+    #[arg(long, value_name = "SEGUNDOS")]
+    pub watch: Option<u64>,
+
+    /// Não grava o arquivo.
+    #[arg(long)]
+    pub no_file: bool,
 }
 
 /// Os campos de um perfil que podem vir pela linha de comando. Um campo que
