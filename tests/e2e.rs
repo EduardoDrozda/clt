@@ -227,13 +227,13 @@ fn full_session_with_a_simulated_agent() {
     // O painel tem o tamanho da janela menos as 6 linhas de interface e as
     // 25 colunas da barra lateral.
     type_line(host.terminal(), "/size");
-    host.expect("SIZE 75x21");
+    host.expect("SIZE 75x19");
     host.resize(TermSize::new(90, 24));
     // O aviso de redimensionamento é um sinal, assíncrono em relação às
     // teclas: espera o CLT aplicá-lo antes de perguntar o tamanho ao programa.
-    host.expect("68×15");
+    host.expect("68×13");
     type_line(host.terminal(), "/size");
-    host.expect("SIZE 68x15");
+    host.expect("SIZE 68x13");
 
     // Tela alternativa dentro do painel.
     type_line(host.terminal(), "/alt");
@@ -330,20 +330,20 @@ fn tabs_switch_by_mouse_and_keyboard_while_hidden_ones_keep_running() {
     // Clique na segunda aba: o painel passa a mostrar o outro processo.
     let col = host.column_of(tabs_row, "clt 2");
     host.click(col, tabs_row);
-    let text = host.expect("SIZE 75x21");
+    let text = host.expect("SIZE 75x19");
     assert!(!text.contains("agente simulado"), "{text}");
 
     // Volta pelo teclado; a tela da primeira aba foi preservada.
     host.leave_terminal_mode();
     host.press(Key::Left);
     let text = host.expect("✦ agente simulado pronto");
-    assert!(!text.contains("SIZE 75x21"), "{text}");
+    assert!(!text.contains("SIZE 75x19"), "{text}");
 
     // Redimensiona com a segunda aba oculta: ela recebe o novo tamanho mesmo
     // sem estar na tela, e mostra isso quando volta a ser exibida.
     host.resize(TermSize::new(90, 24));
     host.press(Key::Char('2'));
-    host.expect("SIZE 68x15");
+    host.expect("SIZE 68x13");
 
     host.press(Key::Char('q'));
     host.expect("Sair do CLT");
@@ -667,9 +667,10 @@ fn rejects_an_invalid_working_directory() {
     assert!(stderr.contains("diretório inválido"), "{stderr}");
 }
 
-/// Última linha de texto da área de entrada em uma janela de 30 linhas: a
-/// linha 29 é o rodapé e a 28, a borda de baixo da caixa.
-const INPUT_ROW: u16 = 27;
+/// Primeira linha de texto da área de entrada em uma janela de 30 linhas: a
+/// linha 29 é o rodapé, a 28 a borda de baixo da caixa, e a caixa tem três
+/// linhas de texto (25 a 27).
+const INPUT_ROW: u16 = 25;
 
 #[test]
 fn prompt_written_in_the_input_area_reaches_the_agent() {
@@ -690,10 +691,10 @@ fn prompt_written_in_the_input_area_reaches_the_agent() {
     host.key(Key::Enter, Mods::ALT);
     type_text(host.terminal(), "segunda linha");
     // A área de entrada cresceu para duas linhas, acima do rodapé.
-    host.expect_row(INPUT_ROW - 1, "primeira linha do rascunho", |row| {
+    host.expect_row(INPUT_ROW, "primeira linha do rascunho", |row| {
         row.contains("> primeira linha")
     });
-    host.expect_row(INPUT_ROW, "segunda linha do rascunho", |row| {
+    host.expect_row(INPUT_ROW + 1, "segunda linha do rascunho", |row| {
         row.contains("  segunda linha")
     });
     assert!(!screen(host.terminal()).contains("ENVIADO"));
@@ -709,7 +710,7 @@ fn prompt_written_in_the_input_area_reaches_the_agent() {
     host.terminal()
         .send_paste("colado\ncom quebra")
         .expect("colar");
-    host.expect_row(INPUT_ROW, "texto colado", |row| {
+    host.expect_row(INPUT_ROW + 1, "texto colado", |row| {
         row.contains("  com quebra")
     });
     host.press(Key::Enter);
@@ -718,7 +719,9 @@ fn prompt_written_in_the_input_area_reaches_the_agent() {
 
     // ↑ traz o último prompt de volta; Ctrl+C limpa o rascunho.
     host.press(Key::Up);
-    host.expect_row(INPUT_ROW, "histórico", |row| row.contains("  com quebra"));
+    host.expect_row(INPUT_ROW + 1, "histórico", |row| {
+        row.contains("  com quebra")
+    });
     host.key(Key::Char('c'), Mods::CTRL);
     host.expect_row(INPUT_ROW, "rascunho limpo", |row| {
         row.contains("> Digite o prompt")
@@ -834,12 +837,12 @@ fn chats_are_created_and_selected_from_the_sidebar() {
 #[test]
 fn hiding_the_sidebar_gives_its_columns_to_the_program() {
     let host = Host::launch(&[sim_command("size")], TermSize::new(100, 30));
-    host.expect("SIZE 75x21");
+    host.expect("SIZE 75x19");
     host.expect("SESSÕES");
 
     host.leave_terminal_mode();
     host.press(Key::Char('b'));
-    let text = host.expect("SIZE 100x21");
+    let text = host.expect("SIZE 100x19");
     assert!(!text.contains("SESSÕES"), "{text}");
     // Sem a barra lateral, o chat selecionado aparece no cabeçalho.
     assert!(
@@ -854,7 +857,7 @@ fn hiding_the_sidebar_gives_its_columns_to_the_program() {
         screen(host.terminal())
             .lines()
             .rfind(|line| line.contains("SIZE "))
-            .is_some_and(|line| line.contains("SIZE 75x21"))
+            .is_some_and(|line| line.contains("SIZE 75x19"))
     });
     host.quit();
 }
@@ -862,13 +865,13 @@ fn hiding_the_sidebar_gives_its_columns_to_the_program() {
 #[test]
 fn narrow_window_starts_without_the_sidebar() {
     let mut host = Host::launch(&[sim_command("size")], TermSize::new(60, 20));
-    let text = host.expect("SIZE 60x11");
+    let text = host.expect("SIZE 60x9");
     assert!(!text.contains("SESSÕES"), "{text}");
 
     // Ao alargar a janela a barra lateral aparece e o programa é avisado.
     host.resize(TermSize::new(100, 30));
     host.expect("SESSÕES");
-    host.expect("SIZE 75x21");
+    host.expect("SIZE 75x19");
     host.leave_terminal_mode();
     host.quit();
 }

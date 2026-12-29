@@ -9657,6 +9657,22 @@ fn a_chat_profile_without_its_agent_says_what_is_missing() {
 }
 
 #[test]
+fn the_project_memory_is_pointed_out_to_a_chat_agent_too() {
+    let mut h = Harness::with_chat_agents();
+    h.seed_memory();
+    let id = h.open_chat_agent(Provider::Codex, "Dev");
+    let tab = h.app.tabs().iter().find(|tab| tab.terminal == id).unwrap();
+    assert!(
+        matches!(
+            tab.agent.as_ref().unwrap().memory,
+            MemoryNotice::Sent { files: 2, .. }
+        ),
+        "{:?}",
+        tab.agent.as_ref().unwrap().memory
+    );
+}
+
+#[test]
 fn a_claude_profile_opens_in_the_chat_with_the_cli_alone() {
     let mut h = Harness::with_chat_agents();
     h.open_chat_agent(Provider::Claude, "Revisor");

@@ -180,6 +180,21 @@ mesmos 897. Os testes que usavam `/effort` passaram a usar
 `/model atual <nível>`; a lista de esforço que abre depois do modelo é
 conferida no terminal, no chat e de ponta a ponta.
 
+Com a linha de atividade ([ADR-122](DECISIONS.md#adr-122)): **898 ao
+todo**. De unidade: o que a conversa diz que o agente faz (pensando,
+respondendo, usando uma ferramenta), e o silêncio à espera de aprovação e
+com o turno acabado. De tela: a linha no pé da conversa durante o turno, e
+sem ela depois.
+
+Com o aviso da memória do projeto também no chat: **899 ao todo**. De
+aplicação: uma aba de chat registra o aviso entregue.
+
+Com os ajustes de aparência do chat ([ADR-123](DECISIONS.md#adr-123)):
+**900 ao todo**. De unidade: o tom das linhas do usuário e o respiro entre
+ferramenta e fala; o layout com a caixa de entrada de três linhas (e de
+uma, em janela baixa). As medidas dos testes de tela e de ponta a ponta
+foram atualizadas (o painel de uma janela de 30 linhas tem 19).
+
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como
   veio;

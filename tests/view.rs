@@ -438,13 +438,13 @@ fn panel_shows_the_program_screen_and_context() {
     assert!(screen.contains("Processo: em execução   PID: "), "{screen}");
     // Janela de 100×30: a barra lateral fica com 25 colunas e a moldura
     // com 8 linhas (a área de entrada é uma caixa de três).
-    assert!(screen.contains("75×21"), "{screen}");
+    assert!(screen.contains("75×19"), "{screen}");
     assert!(screen.contains("TERMINAL"), "{screen}");
     // Abas de comando/shell não têm métricas de agente, nem como N/D.
     assert!(!screen.contains("Modelo:"), "{screen}");
     assert_eq!(state.snapshot.cols, 75);
-    assert_eq!(state.snapshot.rows, 21);
-    assert_eq!(state.regions.panel, Rect::new(25, 3, 75, 21));
+    assert_eq!(state.snapshot.rows, 19);
+    assert_eq!(state.regions.panel, Rect::new(25, 3, 75, 19));
     // O programa é pintado dentro do painel, à direita da barra lateral.
     let panel = region_text(&buffer, state.regions.panel);
     assert!(
@@ -602,7 +602,7 @@ fn sidebar_is_hidden_in_narrow_windows_and_on_request() {
 
     // A pedido do usuário, em qualquer largura.
     let mut wide = app(100, 30);
-    assert_eq!(layout::panel_size(100, 30, true), TermSize::new(75, 21));
+    assert_eq!(layout::panel_size(100, 30, true), TermSize::new(75, 19));
     wide.apply(Action::ToggleSidebar);
     let (buffer, state) = render(&wide, 100, 30);
     assert_eq!(state.regions.sidebar.width, 0);
@@ -610,7 +610,7 @@ fn sidebar_is_hidden_in_narrow_windows_and_on_request() {
     assert!(!text(&buffer).contains("SESSÕES"));
     assert_eq!(
         layout::panel_size(100, 30, wide.sidebar_enabled()),
-        TermSize::new(100, 21)
+        TermSize::new(100, 19)
     );
 }
 
@@ -779,8 +779,8 @@ fn input_area_grows_over_the_panel_without_resizing_the_program() {
     // Sem foco, volta a uma linha e avisa quanto ficou de fora.
     app.apply(Action::FocusNavigation);
     let (buffer, state) = render(&app, 100, 30);
-    assert_eq!(state.regions.input.height, 3);
-    assert_eq!(state.regions.panel.height, 21);
+    assert_eq!(state.regions.input.height, 5);
+    assert_eq!(state.regions.panel.height, 19);
     let row = prompt_text(&buffer, state.regions.input).remove(0);
     assert!(row.starts_with("> um"), "{row:?}");
     assert!(row.trim_end().ends_with("+3 linhas"), "{row:?}");
@@ -2125,14 +2125,14 @@ fn information_window_lists_the_commands_and_scrolls() {
 
 #[test]
 fn stopping_an_agent_says_that_the_tab_stays() {
-    let mut app = app(100, 30);
+    let mut app = app(100, 34);
     add_profile(&mut app, "Codex Dev", &[("Executável", &sim_script())]);
     run_command(&mut app, "/add-agent Codex Dev");
     wait_for_text(app.active_terminal().unwrap(), "sim>");
     run_command(&mut app, "/fire");
     let id = app.tabs()[0].terminal;
     assert_eq!(*app.overlay(), Overlay::Confirm(Confirm::StopAgent(id)));
-    let (buffer, _) = render(&app, 100, 30);
+    let (buffer, _) = render(&app, 100, 34);
     let screen = text(&buffer);
     for expected in [
         "╭ Encerrar agente ",
@@ -2147,7 +2147,7 @@ fn stopping_an_agent_says_that_the_tab_stays() {
     // A lista de agentes, com o agente aberto e os perfis.
     app.apply(Action::OverlayCancel);
     run_command(&mut app, "/list-agents");
-    let (buffer, _) = render(&app, 100, 30);
+    let (buffer, _) = render(&app, 100, 34);
     let screen = text(&buffer);
     for expected in [
         "╭ Agentes ",
@@ -3329,7 +3329,7 @@ fn the_team_dialogs_and_window_say_what_will_happen() {
 
     // A janela mostra o plano conferido, os limites e os comandos.
     run_command(&mut app, "/team");
-    let (buffer, _) = render(&app, 100, 34);
+    let (buffer, _) = render(&app, 100, 40);
     let screen = text(&buffer);
     for expected in [
         "Equipe — chat 01",
@@ -3348,7 +3348,7 @@ fn the_team_dialogs_and_window_say_what_will_happen() {
 
     // Iniciar pede confirmação, e ela diz o que vai acontecer.
     run_command(&mut app, "/team run");
-    let (buffer, _) = render(&app, 100, 34);
+    let (buffer, _) = render(&app, 100, 40);
     let screen = text(&buffer);
     for expected in [
         "Iniciar plano de equipe",
@@ -3402,7 +3402,7 @@ fn the_team_dialogs_and_window_say_what_will_happen() {
     );
     app.apply(Action::OverlayCancel);
     run_command(&mut app, "/team cancel");
-    let (buffer, _) = render(&app, 100, 34);
+    let (buffer, _) = render(&app, 100, 40);
     let screen = text(&buffer);
     for expected in [
         "Cancelar plano de equipe",
@@ -3462,7 +3462,7 @@ fn a_plan_that_waits_for_the_user_stays_in_the_header() {
     assert_eq!(app.waiting_count(), 0);
 
     // O aviso do rodapé dura segundos; o do cabeçalho fica.
-    let (buffer, _) = render(&app, 100, 34);
+    let (buffer, _) = render(&app, 100, 40);
     let screen = text(&buffer);
     let first = screen.lines().next().unwrap_or_default();
     assert!(first.contains("▲ plano parado · /team"), "{first}");
@@ -3568,7 +3568,8 @@ fn the_home_screen_shrinks_with_the_window() {
         let app = app(80, height);
         let (buffer, state) = render(&app, 80, height);
         let regions = state.regions;
-        assert_eq!(regions.input.height, 3, "{height}");
+        let rows = if height >= 20 { 5 } else { 3 };
+        assert_eq!(regions.input.height, rows, "{height}");
         assert!(regions.input.y >= regions.panel.y, "{height}");
         assert!(
             regions.below.y + regions.below.height <= regions.context.y,
@@ -3829,7 +3830,7 @@ fn a_chat_tab_draws_the_conversation_instead_of_a_terminal() {
         .collect();
     assert_eq!(
         panel[..6],
-        [" você", " oi", "", " Tech Lead", " pensando", " pong"],
+        [" você", "  oi", "", " Tech Lead", " pensando", " pong"],
         "{panel:#?}"
     );
     // Quem fala tem a sua cor; nada em branco.
@@ -3971,6 +3972,20 @@ fn the_bars_around_a_chat_tab_follow_the_conversation() {
         "{input}"
     );
     assert!(footer.contains("Esc Interromper"), "{footer}");
+    // No pé da conversa, o que o agente faz e há quanto tempo.
+    let (buffer, _) = render(&app, 120, 30);
+    let screen = text(&buffer);
+    assert!(screen.contains(" Respondendo… ("), "{screen}");
+    app.apply(Action::CancelTurn);
+    talk_until(&mut app, &mut events, "o fim do turno", |app| {
+        app.active_talk()
+            .is_some_and(|talk| talk.activity().is_none())
+    });
+    let (buffer, _) = render(&app, 120, 30);
+    assert!(
+        !text(&buffer).contains("Respondendo…"),
+        "parado, a linha some"
+    );
     app.apply(Action::CancelTurn);
     talk_until(&mut app, &mut events, "a interrupção", |app| {
         active_state(app) == AgentState::Idle

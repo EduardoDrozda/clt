@@ -87,6 +87,16 @@ pub enum Phase {
     },
 }
 
+/// O que o agente faz agora, para a linha de atividade da conversa.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Activity {
+    pub what: String,
+    /// Quando o turno começou.
+    pub since: Option<Instant>,
+    /// Tokens no contexto, quando o agente informa.
+    pub tokens: Option<u64>,
+}
+
 /// Um resultado que o usuário ainda não viu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unseen {
@@ -102,6 +112,8 @@ pub enum Tone {
     /// Quem fala: o agente.
     Agent,
     Text,
+    /// Uma linha do que o usuário escreveu: tem o fundo mais claro.
+    Mine,
     Thought,
     Tool(ToolStatus),
     /// A moldura e o título de um pedido de aprovação à espera.
@@ -178,6 +190,8 @@ pub struct Talk {
     /// As saídas e os diffs das ferramentas estão abertos.
     pub expanded: bool,
     unseen: Option<Unseen>,
+    /// Quando o turno em andamento começou.
+    turn_since: Option<Instant>,
     /// O papel e as instruções do perfil: vão junto com o primeiro prompt.
     preface: Option<String>,
     /// Um prompt escrito antes de a conversa abrir.
@@ -203,6 +217,7 @@ impl Talk {
             scroll: 0,
             expanded: false,
             unseen: None,
+            turn_since: None,
             preface: None,
             queued: None,
             asked_at: None,
@@ -543,6 +558,7 @@ impl Talk {
         };
         self.entries.push(Entry::User(text.to_string()));
         self.phase = Phase::Working;
+        self.turn_since = Some(Instant::now());
         self.unseen = None;
         self.scroll = 0;
         self.send(Command::Prompt(sent));
@@ -585,6 +601,39 @@ impl Talk {
         }
     }
 
+    /// O que o agente faz agora, enquanto trabalha: `None` com a conversa
+    /// parada ou à espera de uma aprovação (aí quem age é o usuário).
+    pub fn activity(&self) -> Option<Activity> {
+        if self.phase != Phase::Working || self.pending_approval().is_some() {
+            return None;
+        }
+        let what = match self.entries.last() {
+            Some(Entry::Tool {
+                title,
+                status: ToolStatus::Pending | ToolStatus::Running,
+                ..
+            }) => title.clone(),
+            Some(Entry::Agent(_)) => "Respondendo".to_string(),
+            // O raciocínio que o agente mostra: o trecho mais recente.
+            Some(Entry::Thought(text)) => {
+                let last = text.lines().rev().find(|line| !line.trim().is_empty());
+                match last {
+                    Some(line) => {
+                        let line: String = line.trim().chars().take(80).collect();
+                        format!("Pensando: {line}")
+                    }
+                    None => "Pensando".to_string(),
+                }
+            }
+            _ => "Pensando".to_string(),
+        };
+        Some(Activity {
+            what,
+            since: self.turn_since,
+            tokens: self.context.0,
+        })
+    }
+
     /// A conversa em linhas de até `width` colunas. `label` é o nome do
     /// agente; `typing`, se há um rascunho na área de entrada (as teclas de
     /// aprovação só valem com ela vazia).
@@ -592,6 +641,9 @@ impl Talk {
         let width = width.max(8);
         let mut rows = Vec::new();
         let mut speaker = None;
+        // A parte anterior do mesmo falante era trabalho (ferramenta,
+        // aprovação) ou fala: entre uma coisa e outra vai um respiro.
+        let mut working: Option<bool> = None;
         for (index, entry) in self.entries.iter().enumerate() {
             // Quem fala é anunciado quando muda.
             let who = match entry {
@@ -610,13 +662,26 @@ impl Talk {
                 }
                 rows.push(Row::new(who, if who == Tone::You { "você" } else { label }));
                 speaker = Some(who);
+                working = None;
             }
+            let work = match entry {
+                Entry::Tool { .. } | Entry::Approval { .. } => Some(true),
+                Entry::Agent(_) | Entry::Thought(_) => Some(false),
+                Entry::User(_) | Entry::Note { .. } => None,
+            };
+            if let (Some(now), Some(before)) = (work, working)
+                && now != before
+            {
+                rows.push(Row::new(Tone::Blank, ""));
+            }
+            working = work.or(working);
             match entry {
                 Entry::User(text) => {
+                    // Uma coluna de folga de cada lado, dentro do fundo.
                     rows.extend(
-                        wrap(text, width)
+                        wrap(text, width.saturating_sub(2))
                             .into_iter()
-                            .map(|line| Row::new(Tone::Text, line)),
+                            .map(|line| Row::new(Tone::Mine, format!(" {line}"))),
                     );
                 }
                 Entry::Agent(text) => rows.extend(markdown(text, width)),
@@ -1133,6 +1198,12 @@ impl App {
             ));
         }
         let cwd = self.chats[index].work_dir().to_path_buf();
+        // O aviso da memória do projeto, como no terminal: aqui ele vai
+        // junto com o primeiro prompt, com o papel e as instruções.
+        let project = self
+            .session(self.chats[index].session())
+            .map(|session| session.project_dir.clone());
+        let (notice, memory) = self.memory_notice(project.as_deref(), &cwd, settings, mode);
         let path = self.agent_search_path();
         // O executável escolhido no perfil é o que roda; sem escolha, o
         // CLI do `PATH`. Nos três agentes o servidor é o próprio CLI.
@@ -1173,7 +1244,10 @@ impl App {
         );
         let mut talk = Talk::detached();
         talk.conversation = Some(conversation);
-        talk.preface = settings.instructions_text();
+        talk.preface = match (settings.instructions_text(), notice) {
+            (Some(text), Some(notice)) => Some(format!("{text}\n\n{notice}")),
+            (text, notice) => text.or(notice),
+        };
         talk.wanted = [
             (SettingKind::Model, settings.model.trim()),
             (SettingKind::Effort, settings.effort.trim()),
@@ -1185,7 +1259,8 @@ impl App {
         self.talks.insert(id, talk);
 
         let tracking = Tracking::none("conversa pelo chat do CLT");
-        let instance = AgentInstance::new(profile, mode, Timestamp::now(), tracking);
+        let mut instance = AgentInstance::new(profile, mode, Timestamp::now(), tracking);
+        instance.memory = memory;
         let label = self.unique_label(index, &settings.name);
         if focus {
             self.clear_attention();
@@ -1475,7 +1550,7 @@ mod tests {
             texts(&talk, 40),
             [
                 "você",
-                "Crie o endpoint",
+                " Crie o endpoint",
                 "",
                 "Tech Lead",
                 "Vou começar pelo modelo."
@@ -1687,6 +1762,81 @@ mod tests {
         let shown = texts(&long, 60);
         assert_eq!(shown.len(), 5 + 1 + DETAIL_ROWS + 1);
         assert_eq!(shown.last().map(String::as_str), Some("  … mais 12 linhas"));
+    }
+
+    #[test]
+    fn the_users_lines_stand_apart_and_work_is_spaced_from_speech() {
+        let mut talk = talking();
+        talk.prompt("edite").expect("enviar");
+        talk.apply(Event::Message("vou editar".into()), true, now());
+        talk.apply(edit(1), true, now());
+        talk.apply(Event::Message("pronto".into()), true, now());
+        let rows = talk.rows(60, "Dev", false);
+        let tones: Vec<Tone> = rows.iter().map(|row| row.tone).collect();
+        // O que o usuário escreveu tem o seu tom (o fundo mais claro).
+        assert_eq!(tones[1], Tone::Mine);
+        assert_eq!(rows[1].text, " edite");
+        // Entre a fala e a ferramenta, e entre a ferramenta e a fala, um
+        // respiro.
+        let texts: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+        let said = texts.iter().position(|text| *text == "vou editar").unwrap();
+        let done = texts.iter().position(|text| *text == "pronto").unwrap();
+        assert_eq!(tones[said + 1], Tone::Blank);
+        assert!(matches!(tones[said + 2], Tone::Tool(_)), "{texts:?}");
+        assert_eq!(tones[done - 1], Tone::Blank);
+    }
+
+    #[test]
+    fn while_the_agent_works_the_conversation_says_what_it_is_doing() {
+        let mut talk = talking();
+        assert_eq!(talk.activity(), None, "parada, nada a dizer");
+        talk.prompt("edite").expect("enviar");
+        let what = |talk: &Talk| talk.activity().map(|activity| activity.what);
+        assert_eq!(what(&talk).as_deref(), Some("Pensando"));
+        assert!(
+            talk.activity()
+                .is_some_and(|activity| activity.since.is_some())
+        );
+        talk.apply(
+            Event::Thought("primeiro\nvou ler o arquivo\n".into()),
+            true,
+            now(),
+        );
+        assert_eq!(what(&talk).as_deref(), Some("Pensando: vou ler o arquivo"));
+        talk.apply(Event::Message("vou editar".into()), true, now());
+        assert_eq!(what(&talk).as_deref(), Some("Respondendo"));
+        talk.apply(
+            Event::Usage {
+                used: Some(1200),
+                window: None,
+            },
+            true,
+            now(),
+        );
+        assert_eq!(
+            talk.activity().and_then(|activity| activity.tokens),
+            Some(1200)
+        );
+        talk.apply(edit(1), true, now());
+        // Com uma ferramenta em andamento, o que ela faz.
+        assert!(
+            what(&talk).is_some_and(|what| what.contains("nota.txt")),
+            "{:?}",
+            what(&talk)
+        );
+        // À espera de uma aprovação, quem age é o usuário.
+        talk.apply(
+            Event::Approval {
+                id: 1,
+                title: "alterar nota.txt".into(),
+                choices: vec![Choice::AllowOnce, Choice::Deny],
+            },
+            true,
+            now(),
+        );
+        assert_eq!(talk.activity(), None);
+        talk.apply(Event::TurnEnded(Stop::Completed), true, now());
+        assert_eq!(talk.activity(), None);
     }
 
     #[test]

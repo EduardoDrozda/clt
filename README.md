@@ -306,6 +306,10 @@ aparece aberto sozinho: o diff fica à vista antes da resposta. As respostas
 têm o markdown mais comum desenhado (títulos, listas, blocos de código,
 negrito).
 
+Enquanto o agente trabalha, o pé da conversa mostra o que ele faz
+(pensando, respondendo, usando uma ferramenta), há quanto tempo e com
+quantos tokens no contexto.
+
 O modelo e o esforço do perfil são aplicados quando a conversa abre, e no
 chat o modelo e o esforço escolhidos com `/model` **valem na hora**, na
 conversa em andamento (e ficam no perfil). `/mode` troca o modo de trabalho do agente — quanto ele

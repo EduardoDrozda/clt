@@ -29,7 +29,7 @@ const SUMMARY_REFRESH: Duration = Duration::from_secs(60);
 pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &mut ViewState) {
     // Uma aba de chat não tem terminal: o CLT desenha a conversa.
     if let Some(talk) = app.active_talk() {
-        super::talk::render(frame, app, theme, area, talk);
+        super::talk::render(frame, app, theme, area, talk, state);
         return;
     }
     let Some(terminal) = app.active_terminal() else {

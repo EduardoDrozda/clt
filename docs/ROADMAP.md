@@ -955,6 +955,14 @@ entregam tarefas pelo terminal.
 
 ## Pedidos fora das fases
 
+- **Memória do projeto no chat** — as abas de chat não recebiam o aviso da
+  memória ([ADR-086](DECISIONS.md#adr-086)); corrigido em 2026-12-29: ele
+  vai junto com o primeiro prompt, com o papel e as instruções.
+
+- **O agente trabalhando, à vista** — pedido pelo usuário em 2026-12-29.
+  **Feito no mesmo dia** ([ADR-122](DECISIONS.md#adr-122)): linha de
+  atividade animada no pé da conversa.
+
 - **Esforço dentro do `/model`** — pedido pelo usuário em 2026-12-29.
   **Feito no mesmo dia** ([ADR-121](DECISIONS.md#adr-121)); `/effort`
   deixou de existir.

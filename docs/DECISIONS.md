@@ -5990,3 +5990,52 @@ nível é conferido com o modelo que o perfil tinha antes da troca; em duas
 etapas, com o novo. No chat, a lista de níveis mostrada logo depois da
 troca pode ainda ser a do modelo anterior por um instante: quem confere é
 a conversa, ao trocar.
+
+---
+
+<a id="adr-122"></a>
+## ADR-122 — A conversa mostra o agente trabalhando
+
+> **Pedido do usuário em 2026-12-29:** "eu mando mensagem hoje e espero ele
+> responder e não tem animação alguma".
+
+**Decisão.** Enquanto o agente trabalha, o pé da conversa é uma linha de
+atividade: um símbolo que gira, o que ele faz (`Pensando: <o trecho mais
+recente do raciocínio>`, `Respondendo`, ou a ferramenta em andamento —
+o comando, o arquivo lido ou editado), há quanto tempo o turno começou e os tokens no
+contexto, quando o agente os informa.
+
+- O que ele faz vem da última parte da conversa: uma ferramenta em
+  andamento, um pedaço de resposta, ou nada ainda.
+- À espera de uma aprovação a linha some: quem age é o usuário, e o pedido
+  já diz isso.
+- Com a conversa rolada para cima, ou com menos de quatro linhas, a linha
+  não é desenhada.
+- O quadro seguinte só é pedido enquanto a linha está na tela (a cada
+  100 ms). Com as animações desligadas (`interface.blink`), o símbolo fica
+  parado, o tempo não é mostrado e nenhum quadro é pedido por ela.
+
+**Limites.** Os tokens são os do contexto, não os gerados no turno: é o que
+os agentes informam. Só no chat do CLT; no terminal, quem mostra a
+atividade é o próprio CLI.
+
+---
+
+<a id="adr-123"></a>
+## ADR-123 — Ajustes de aparência do chat pedidos em 2026-12-29
+
+> **Pedidos do usuário:** mudar a cor da linha de atividade; aumentar um
+> pouco a altura da caixa de texto; a mensagem do usuário com o fundo mais
+> claro que as respostas; um espaço entre o que o agente executa e a
+> resposta dele.
+
+- **Linha de atividade em verde**, em negrito — a cor de "trabalhando" nos
+  indicadores de estado.
+- **A caixa de entrada tem três linhas de texto em repouso** (era uma), em
+  janelas de 20 linhas ou mais; nas mais baixas continua com uma. O painel
+  é dimensionado para essa altura: os programas ganham duas linhas a menos.
+  Um rascunho maior continua crescendo por cima do painel.
+- **O que o usuário escreveu tem o fundo mais claro** (a cor de seleção do
+  tema), na largura toda da conversa, com uma coluna de folga.
+- **Uma linha em branco separa trabalho de fala** na vez do agente: entre
+  uma ferramenta (ou pedido de aprovação) e o texto que vem antes ou depois.
