@@ -5850,3 +5850,66 @@ nada na conta). No Codex real, a troca indo com o turno: um prompt curto
 com outro modelo e outro esforço pedidos, e o registro do próprio Codex
 mostrou o turno com os dois valores pedidos e o sandbox de leitura
 mantido. A troca de modo do Codex ficou só no agente fictício.
+
+---
+
+<a id="adr-118"></a>
+## ADR-118 — A aba guardada que está à vista é retomada sozinha
+
+> **Pedido do usuário em 2026-12-29:** "não faz sentido eu abrir o clt, ter
+> que apertar enter pra restaurar uma conversa, eu devo entrar na conversa
+> assim que acessar o chat". Muda uma consequência da
+> [ADR-074](#adr-074) ("retomar o trabalho é um `Enter` por aba").
+
+**Decisão.** Uma aba guardada que fica à vista — a aba ativa do chat
+selecionado — por 400 ms é retomada sem o `Enter`, pelo mesmo caminho da
+[ADR-075](#adr-075) e com o mesmo aviso do que foi pedido ao CLI.
+
+- **Só a que está à vista.** As abas guardadas dos outros chats, e as outras
+  abas do mesmo chat, continuam paradas até o usuário chegar nelas. Reabrir
+  o CLT ainda não inicia todos os CLIs de uma vez — o que a ADR-074 quis
+  evitar continua evitado.
+- **A espera recomeça a cada troca**: passar pelos chats na barra lateral
+  não inicia um CLI em cada um.
+- **O usuário fica onde está**: quem navegava continua navegando; as teclas
+  não passam a ir para o CLI. `Enter` na aba continua retomando na hora e
+  entrando no terminal.
+- **Com uma janela aberta por cima**, a retomada espera ela fechar.
+- **Uma tentativa só.** Se a retomada falha (perfil removido, executável
+  ausente, conversa retomada em outro CLT), o motivo aparece no rodapé, a
+  aba continua guardada e o CLT não tenta de novo sozinho; `Enter` tenta.
+
+**Consequências.** Abrir o CLT com uma aba guardada à vista inicia um CLI
+sem um gesto do usuário; o CLI pode mostrar o diálogo de confiança dele,
+que o CLT continua sem responder. Nenhum prompt é enviado. As abas de chat
+do CLT ainda não são guardadas ao fechar (V2.5).
+
+---
+
+<a id="adr-119"></a>
+## ADR-119 — O chat do CLT é o padrão; o terminal, só por escolha
+
+> **Pedido do usuário em 2026-12-29:** "O padrão dos agentes deve ser chat,
+> terminal somente se eu ajustar na configuração". Muda a regra da
+> [ADR-115](#adr-115), em que os perfis que já existiam continuavam no
+> terminal.
+
+**Decisão.**
+
+- **Todo perfil nasce no chat**, inclusive os três perfis padrão.
+- **Os perfis que já existiam passam para o chat** (esquema 7 do banco, uma
+  vez). O banco não distingue quem tinha escolhido o terminal de quem só
+  tinha ficado nele: quem o quer escolhe de novo, no campo *Interface* do
+  perfil ou com `clt edit-agent <nome> --interface terminal`.
+- **Sem o que o chat precisa, a aba abre no terminal e diz por quê.** É o
+  caso do Claude Code sem o `claude-agent-acp` no `PATH`: o aviso nomeia o
+  que falta. Só essa falta leva ao terminal; outro erro ao abrir o chat é
+  mostrado como erro.
+- **Os planos de equipe continuam pelo terminal**, seja qual for a
+  interface do perfil — deixam de recusar um perfil de chat.
+- **Uma aba guardada de uma conversa de terminal é retomada no terminal**:
+  a conversa é a que o CLI guardou.
+
+**Limites.** As conversas do chat ainda não são guardadas ao fechar o CLT
+(V2.5): com o chat como padrão, reabrir o CLT não traz de volta as
+conversas feitas nele até essa fase.

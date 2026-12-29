@@ -9631,16 +9631,25 @@ fn a_turn_in_a_chat_tab_is_interrupted_by_the_user() {
 }
 
 #[test]
-fn a_chat_profile_without_its_agent_says_what_is_missing() {
+fn a_chat_profile_without_its_agent_opens_in_the_terminal_and_says_why() {
+    let claude = FakeCli::new("claude");
     let mut h = Harness::new();
-    h.create_profile_as(Provider::Claude, "chat do CLT", &[("Nome", "Revisor")]);
-    h.pick("Revisor");
-    h.app.apply(Action::OverlayAccept);
-    assert!(h.app.active_tab().is_none(), "nenhuma aba foi aberta");
-    let notice = h.notice_text();
+    h.create_profile_as(
+        Provider::Claude,
+        "chat do CLT",
+        &[("Nome", "Revisor"), ("Executável", &claude.path())],
+    );
+    h.app.apply(Action::OverlayCancel);
+    h.command("/add-agent Revisor");
+    h.wait_agent();
+    let id = h.agent_tab().terminal;
+    assert!(h.app.terminal(id).is_some(), "a aba é um terminal");
+    assert!(h.app.active_talk().is_none());
     assert!(
-        notice.contains("Revisor: claude-agent-acp não encontrado"),
-        "{notice}"
+        h.notices.iter().any(|notice| notice
+            .contains("Revisor: claude-agent-acp não encontrado — aberto no terminal do CLI")),
+        "{:?}",
+        h.notices
     );
 }
 
@@ -9700,17 +9709,25 @@ fn closing_a_chat_tab_asks_first_and_ends_the_conversation() {
 }
 
 #[test]
-fn a_team_plan_does_not_take_a_chat_profile() {
+fn a_team_plan_runs_a_chat_profile_in_the_terminal() {
+    let codex = FakeCli::new("codex");
     let mut h = Harness::with_chat_agents();
-    h.create_profile_as(Provider::Codex, "chat do CLT", &[("Nome", "Dev")]);
+    h.create_profile_as(
+        Provider::Codex,
+        "chat do CLT",
+        &[("Nome", "Dev"), ("Executável", &codex.path())],
+    );
     h.app.apply(Action::OverlayCancel);
     h.write_plan(
         "[[task]]\nid = \"escrita\"\nprofile = \"Dev\"\nprompt = \"Escreva o arquivo.\"\n",
     );
-    h.command("/team run");
-    let said = h.refusal();
-    assert!(said.contains("usa o chat do CLT"), "{said}");
-    assert!(h.chat().tabs().is_empty());
+    h.run_plan();
+    h.app.team_tick();
+    let tab = h.chat().tabs().first().expect("a aba da tarefa");
+    assert!(
+        h.app.terminal(tab.terminal).is_some(),
+        "a aba é um terminal"
+    );
 }
 
 #[test]
@@ -9919,4 +9936,61 @@ fn a_setting_waits_for_the_agent_to_finish_and_mode_is_only_for_chats() {
     h.command("/mode plan");
     let said = h.refusal();
     assert!(said.contains("só no chat do CLT"), "{said}");
+}
+
+#[test]
+fn a_saved_tab_in_view_is_resumed_by_itself_and_the_user_stays_where_they_were() {
+    let claude = FakeCli::new("claude");
+    let mut h = Harness::persistent();
+    h.open_fake(Provider::Claude, "Dev", &claude);
+    let mut h = h.restart();
+    assert!(h.app.active_is_saved());
+    let mode = h.app.mode();
+    // Antes da espera, nada: passar pela aba não inicia o CLI.
+    assert!(h.app.resume_due().is_some());
+    assert!(!h.app.resume_tick());
+    assert!(h.app.active_is_saved());
+    assert_eq!(claude.launches(), 1);
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    assert!(h.app.resume_tick());
+    h.wait_agent();
+    assert!(!h.app.active_is_saved());
+    assert_eq!(claude.launches(), 2);
+    assert_eq!(h.app.mode(), mode, "as teclas não passam a ir para o CLI");
+    assert!(h.app.resume_due().is_none());
+}
+
+#[test]
+fn a_saved_tab_that_cannot_be_resumed_is_tried_once_and_says_why() {
+    let claude = FakeCli::new("claude");
+    let mut h = Harness::persistent();
+    h.open_fake(Provider::Claude, "Dev", &claude);
+    let mut h = h.restart();
+    std::fs::remove_file(claude.path()).expect("tirar o executável");
+    assert!(h.app.resume_due().is_some());
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    assert!(h.app.resume_tick());
+    let said = h.notice_text();
+    assert!(said.starts_with("Dev: indisponível: "), "{said}");
+    assert!(h.app.active_is_saved(), "a aba continua guardada");
+    assert!(h.app.resume_due().is_none(), "não se tenta de novo sozinho");
+}
+
+#[test]
+fn a_saved_tab_waits_for_an_open_window_to_close_before_resuming() {
+    let claude = FakeCli::new("claude");
+    let mut h = Harness::persistent();
+    h.open_fake(Provider::Claude, "Dev", &claude);
+    let mut h = h.restart();
+    assert!(h.app.resume_due().is_some());
+    h.command("/clear");
+    assert!(h.app.resume_due().is_none());
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    assert!(!h.app.resume_tick());
+    assert!(h.app.active_is_saved());
+    h.app.apply(Action::OverlayCancel);
+    assert!(h.app.resume_due().is_some());
+    assert!(h.app.resume_tick());
+    h.wait_agent();
+    assert!(!h.app.active_is_saved());
 }

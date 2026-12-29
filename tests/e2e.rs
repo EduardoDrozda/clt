@@ -54,6 +54,20 @@ impl Host {
         // procurados dentro da pasta do teste, nunca na de quem o roda.
         // O tema vem escolhido: sem isso, a primeira abertura de cada
         // teste começaria pela janela de temas (que tem o seu teste).
+        // Estes testes conduzem os agentes pelo terminal do CLI: numa
+        // pasta de dados nova, os perfis padrão (que nascem no chat do
+        // CLT) passam para ele antes de a interface abrir.
+        if !home.join("clt.db").exists() {
+            for name in ["Codex", "Claude", "Antigravity"] {
+                let _ = Command::new(clt_bin())
+                    .args(["edit-agent", name, "--interface", "terminal"])
+                    .env("CLT_HOME", home)
+                    .env("PATH", PLAIN_PATH)
+                    .current_dir(cwd)
+                    .stdin(Stdio::null())
+                    .output();
+            }
+        }
         let chosen = args.iter().any(|arg| arg == "--first-run");
         let theme: &[&str] = if chosen { &[] } else { &["--theme", "clt"] };
         let mut spec = SpawnSpec::new(clt_bin())

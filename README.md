@@ -156,10 +156,11 @@ relatório gravado:
   argumento com formato de chave, é recusado
   ([ADR-039](docs/DECISIONS.md#adr-039)).
 - **Ao reabrir o CLT, as abas de agentes voltam guardadas** — paradas, sem
-  processo — e `Enter` retoma a conversa daquela aba no CLI, pelo
-  identificador dela quando o CLT o conhece (Codex e Claude Code). Nenhum
-  agente é iniciado sozinho ([ADR-074](docs/DECISIONS.md#adr-074),
-  [ADR-075](docs/DECISIONS.md#adr-075)).
+  processo. A que está à vista retoma a conversa sozinha, pelo
+  identificador dela quando o CLT o conhece (Codex e Claude Code); as
+  outras, quando você chega nelas ([ADR-074](docs/DECISIONS.md#adr-074),
+  [ADR-075](docs/DECISIONS.md#adr-075),
+  [ADR-118](docs/DECISIONS.md#adr-118)).
 - O histórico de prompts e o rascunho de cada chat ficam guardados; o que
   parece uma credencial não vai para o disco
   ([ADR-078](docs/DECISIONS.md#adr-078)).
@@ -291,11 +292,12 @@ clt remove-agent QA --yes
   escreve na área de entrada; `Esc` interrompe o agente; um pedido de
   aprovação é respondido com a tecla mostrada nele (`p` permitir, `s`
   sempre, `r` recusar), com a área de entrada vazia. Nada é aprovado
-  sozinho. Um perfil novo nasce assim. O Claude Code precisa do executável
-  `claude-agent-acp` no `PATH`; o Codex e o Antigravity, só do próprio CLI.
-- **terminal** — a aba mostra o terminal do CLI, como sempre foi. Os perfis
-  que você já tinha continuam assim, e é o modo que os planos de equipe
-  usam.
+  sozinho. É o padrão de todo perfil. O Claude Code precisa do executável
+  `claude-agent-acp` no `PATH` — sem ele, a aba abre no terminal e o aviso
+  diz o que falta; o Codex e o Antigravity, só do próprio CLI.
+- **terminal** — a aba mostra o terminal do CLI. Só para o perfil em que
+  você escolher, e é o modo que os planos de equipe usam, seja qual for a
+  interface do perfil ([ADR-119](docs/DECISIONS.md#adr-119)).
 
 No chat, cada ferramenta que o agente usa aparece em uma linha, com o
 estado; a saída do comando e o diff da alteração ficam recolhidos, e
@@ -458,6 +460,8 @@ trás. Ao reabrir:
 - cada **aba de agente** que estava aberta volta no mesmo chat, **guardada**:
   um cartão com o perfil, o modelo, os tokens e o identificador da conversa
   que o CLT viu, e com o que `Enter` vai fazer;
+- a aba guardada que está à vista é retomada sozinha, em instantes; as
+  outras esperam você chegar nelas;
 - **`Enter`** (ou `/resume-agent`) inicia o CLI de novo naquela aba, pedindo
   a conversa dela — `codex resume <id>`, `claude --resume=<id>`. Quando o
   CLT não conhece o identificador (Antigravity; um Codex fechado antes de

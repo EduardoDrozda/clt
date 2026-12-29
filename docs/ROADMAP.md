@@ -955,6 +955,14 @@ entregam tarefas pelo terminal.
 
 ## Pedidos fora das fases
 
+- **Chat como padrão** — pedido pelo usuário em 2026-12-29. **Feito no
+  mesmo dia** ([ADR-119](DECISIONS.md#adr-119)): todo perfil usa o chat do
+  CLT, os que existiam inclusive; o terminal fica para quem o escolher.
+
+- **Entrar na conversa sem o `Enter`** — pedido pelo usuário em 2026-12-29.
+  **Feito no mesmo dia** ([ADR-118](DECISIONS.md#adr-118)): a aba guardada
+  que está à vista é retomada sozinha.
+
 - **Script de instalação (`install.sh`)** — pedido pelo usuário em 2026-12-28,
   durante a Fase 4, para ser feito depois. **Feito em 2026-12-29**, depois
   da aprovação da última fase. O que ficou decidido não passou por portão;

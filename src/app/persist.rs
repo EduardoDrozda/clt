@@ -138,6 +138,9 @@ impl Tab {
     }
 }
 
+/// Quanto tempo uma aba guardada fica à vista antes de ser retomada sozinha.
+const RESUME_DWELL: Duration = Duration::from_millis(400);
+
 impl App {
     /// Este processo do CLT: o número e quando começou.
     pub(super) fn this_process() -> Option<Owner> {
@@ -408,6 +411,66 @@ impl App {
                         .get(tab.terminal)
                         .is_some_and(|terminal| !terminal.is_running()))
         })
+    }
+
+    /// Quando retomar sozinha a aba guardada que está à vista. `None`: não
+    /// há nenhuma à espera. A espera é curta e recomeça a cada troca de
+    /// aba: passar pelos chats na barra lateral não inicia um CLI em cada
+    /// um, só naquele em que o usuário parou ([ADR-118]).
+    ///
+    /// [ADR-118]: ../../docs/DECISIONS.md#adr-118
+    pub fn resume_due(&mut self) -> Option<Instant> {
+        let shown = self
+            .active_tab()
+            .filter(|tab| tab.saved.is_some())
+            .map(|tab| tab.terminal)
+            .filter(|id| !self.resume_failed.contains(id));
+        self.resume_watch = match (shown, self.resume_watch) {
+            (None, _) => None,
+            (Some(id), Some((watched, at))) if watched == id => Some((id, at)),
+            (Some(id), _) => Some((id, Instant::now() + RESUME_DWELL)),
+        };
+        // Com uma janela aberta por cima, a retomada espera ela fechar.
+        let free = matches!(self.overlay, Overlay::None);
+        self.resume_watch.filter(|_| free).map(|(_, at)| at)
+    }
+
+    /// A hora marcada chegou: retoma a aba guardada à vista, sem tirar o
+    /// usuário de onde ele está. Devolve se a tela mudou.
+    pub fn resume_tick(&mut self) -> bool {
+        self.resume_step(Instant::now())
+    }
+
+    pub(super) fn resume_step(&mut self, now: Instant) -> bool {
+        let Some((id, at)) = self.resume_watch else {
+            return false;
+        };
+        let shown = self
+            .active_tab()
+            .is_some_and(|tab| tab.saved.is_some() && tab.terminal == id);
+        if !shown {
+            self.resume_watch = None;
+            return false;
+        }
+        // Com uma janela aberta por cima, a retomada a fecharia: espera.
+        if now < at || !matches!(self.overlay, Overlay::None) {
+            return false;
+        }
+        self.resume_watch = None;
+        let mode = self.mode;
+        match self.resume_in_place() {
+            // Quem navegava continua navegando: as teclas não passam a ir
+            // para o CLI sem o usuário pedir.
+            Ok(()) if mode != Mode::Terminal => {
+                self.set_mode(mode);
+            }
+            Ok(()) => {}
+            Err(message) => {
+                self.resume_failed.push(id);
+                self.notify(message, NoticeLevel::Error);
+            }
+        }
+        true
     }
 
     /// Retoma a conversa da aba ativa — uma aba guardada, ou a de um agente

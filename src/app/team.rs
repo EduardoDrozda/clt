@@ -269,13 +269,6 @@ impl App {
     /// a configuração não aceita isso em um plano.
     fn team_profile_obstacle(&self, profile: &Profile) -> Option<String> {
         let settings = &profile.settings;
-        if settings.interface == crate::agents::Interface::Chat {
-            return Some(format!(
-                "o perfil {} usa o chat do CLT: os planos de equipe ainda conduzem os agentes \
-                 pelo terminal (mude a interface do perfil)",
-                settings.name
-            ));
-        }
         let (path, home) = (self.agent_search_path(), std::env::var_os("HOME"));
         if let Err(reason) = settings.resolve_executable(path.as_deref(), home.as_deref()) {
             return Some(format!(
@@ -1056,6 +1049,10 @@ impl App {
         if let Some(obstacle) = self.team_profile_obstacle(&profile) {
             return Err(obstacle);
         }
+        // Os planos de equipe conduzem os agentes pelo terminal, seja qual
+        // for a interface do perfil.
+        let mut profile = profile;
+        profile.settings.interface = crate::agents::Interface::Terminal;
         self.launch_profile(at, &profile, LaunchMode::New, false)
     }
 

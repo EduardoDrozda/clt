@@ -155,6 +155,17 @@ modo), `/model`, `/effort` e `/mode` na conversa em andamento, o que fica
 no perfil, a espera pelo fim do turno e `/mode` fora do chat. De tela: a
 barra de contexto.
 
+Com a retomada sozinha da aba guardada
+([ADR-118](DECISIONS.md#adr-118)): **889 ao todo**. De aplicação: a aba à
+vista retomada depois da espera, sem tirar o usuário de onde está; uma
+falha dita uma vez só; a espera por uma janela aberta.
+
+Com o chat como padrão ([ADR-119](DECISIONS.md#adr-119)): os mesmos 889.
+A migração leva os perfis para o chat; um perfil de chat sem o adaptador
+abre no terminal e diz por quê; um plano de equipe conduz um perfil de chat
+pelo terminal. Os testes de ponta a ponta passam os perfis padrão para o
+terminal antes de abrir a interface.
+
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como
   veio;

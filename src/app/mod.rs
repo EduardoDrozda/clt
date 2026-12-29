@@ -537,6 +537,10 @@ pub struct App {
     /// Prompts escritos na tela inicial, à espera de o agente abrir.
     first_prompts: Vec<home::FirstPrompt>,
     first_wake: Option<Instant>,
+    /// A aba guardada que está à vista, e quando retomá-la sozinha.
+    resume_watch: Option<(TerminalId, Instant)>,
+    /// Abas guardadas cuja retomada sozinha falhou: não se tenta de novo.
+    resume_failed: Vec<TerminalId>,
     /// O tema marcado na janela de temas, enquanto ela está aberta.
     theme_preview: Option<&'static str>,
     settings: Settings,
@@ -606,6 +610,8 @@ impl App {
             home_choice: None,
             first_prompts: Vec::new(),
             first_wake: None,
+            resume_watch: None,
+            resume_failed: Vec::new(),
             theme_preview: None,
             sidebar: setup.settings.sidebar(),
             settings: setup.settings,

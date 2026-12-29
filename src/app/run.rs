@@ -83,7 +83,9 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
         let team_at = app.team_due();
         // Um prompt escrito na tela inicial espera o agente dele abrir.
         let first_at = app.first_due();
-        let deadline = [frame_at, branch_at, usage_at, team_at, first_at]
+        // Uma aba guardada à vista é retomada sozinha, pouco depois.
+        let resume_at = app.resume_due();
+        let deadline = [frame_at, branch_at, usage_at, team_at, first_at, resume_at]
             .into_iter()
             .flatten()
             .min();
@@ -160,6 +162,9 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
                 }
                 if first_at.is_some_and(|at| now >= at) {
                     redraw |= app.first_tick();
+                }
+                if resume_at.is_some_and(|at| now >= at) {
+                    redraw |= app.resume_tick();
                 }
                 if frame_at.is_some_and(|at| now >= at) {
                     redraw = true;

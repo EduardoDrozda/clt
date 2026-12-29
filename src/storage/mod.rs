@@ -32,7 +32,7 @@ use crate::chats::{Chat, ChatId};
 use crate::sessions::{Session, SessionId, Timestamp};
 
 /// Versão do esquema que este código conhece (`PRAGMA user_version`).
-const SCHEMA_VERSION: i32 = 6;
+const SCHEMA_VERSION: i32 = 7;
 
 /// `AUTOINCREMENT` garante que um número nunca volta a ser usado, mesmo
 /// depois de a linha de maior número ser apagada. Os instantes são guardados
@@ -184,6 +184,13 @@ const PROFILE_COLUMNS: &str = "id, name, provider, icon, executable, model, effo
 /// chat do CLT. Os perfis que já existiam continuam no terminal.
 const SCHEMA_V6: &str = "
 ALTER TABLE profiles ADD COLUMN interface TEXT NOT NULL DEFAULT 'terminal';
+";
+
+/// Esquema 7: o chat do CLT passa a ser o padrão — os perfis que existiam
+/// passam para ele; o terminal fica para quem o escolher depois
+/// ([ADR-119](../../docs/DECISIONS.md#adr-119)).
+const SCHEMA_V7: &str = "
+UPDATE profiles SET interface = 'chat';
 ";
 
 /// Tempo de espera por outra instância do CLT que esteja gravando.
@@ -367,6 +374,9 @@ impl Store {
             }
             if found < 6 {
                 tx.execute_batch(SCHEMA_V6)?;
+            }
+            if found < 7 {
+                tx.execute_batch(SCHEMA_V7)?;
             }
             if found < SCHEMA_VERSION {
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -1888,13 +1898,13 @@ mod tests {
         assert_eq!(store.sessions().unwrap().len(), 1);
         assert_eq!(store.chats().unwrap()[0].name, "Login");
         assert_eq!(store.profiles().unwrap().len(), 3);
-        // Os perfis criados pela migração ficam no terminal do CLI.
+        // Os perfis criados pela migração usam o chat do CLT, o padrão.
         assert!(
             store
                 .profiles()
                 .unwrap()
                 .iter()
-                .all(|profile| profile.settings.interface == Interface::Terminal)
+                .all(|profile| profile.settings.interface == Interface::Chat)
         );
 
         // Os perfis padrão nascem uma vez só: removidos, não voltam.

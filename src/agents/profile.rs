@@ -160,7 +160,7 @@ impl ProfileSettings {
         Self {
             name: provider.adapter().short_name().to_string(),
             provider,
-            interface: Interface::Terminal,
+            interface: Interface::Chat,
             icon: String::new(),
             executable: String::new(),
             model: String::new(),
