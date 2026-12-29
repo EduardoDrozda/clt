@@ -297,9 +297,15 @@ clt remove-agent QA --yes
   que você já tinha continuam assim, e é o modo que os planos de equipe
   usam.
 
-No chat, por enquanto: as respostas aparecem como texto puro, de uma
-ferramenta aparecem o título e o estado, modelo/esforço/permissões do
-perfil não se aplicam, e a conversa não é guardada ao fechar o CLT.
+No chat, cada ferramenta que o agente usa aparece em uma linha, com o
+estado; a saída do comando e o diff da alteração ficam recolhidos, e
+`Ctrl+O` os abre e recolhe (`o`, em Navegação). O que você vai aprovar
+aparece aberto sozinho: o diff fica à vista antes da resposta. As respostas
+têm o markdown mais comum desenhado (títulos, listas, blocos de código,
+negrito).
+
+Por enquanto, no chat: modelo/esforço/permissões do perfil não se aplicam,
+e a conversa não é guardada ao fechar o CLT.
 
 `-p`/`--provider` é `codex`, `claude` ou `antigravity`. Os campos:
 `--model` (`-m`), `--effort`, `--role`, `--prompt` ou `--prompt-file`,

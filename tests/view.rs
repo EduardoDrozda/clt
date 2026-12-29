@@ -4003,3 +4003,37 @@ fn the_bars_around_a_chat_tab_follow_the_conversation() {
     let (context, _, _) = around(&app);
     assert!(context.contains("Contexto: 0% de 200 mil"), "{context}");
 }
+
+#[test]
+fn an_edit_is_drawn_closed_then_open_with_its_colours() {
+    let (mut app, mut events) = chat_app(100, 30);
+    send_prompt(&mut app, "editar");
+    talk_until(&mut app, &mut events, "o fim do turno", |app| {
+        active_state(app) == AgentState::Idle
+    });
+    let (buffer, state) = render(&app, 100, 30);
+    let panel = region_text(&buffer, state.regions.panel).join("\n");
+    assert!(panel.contains("▸ alterar nota.txt"), "{panel}");
+    assert!(panel.contains("nota.txt +1 −1 · Ctrl+O abre"), "{panel}");
+    assert!(!panel.contains("- dois"), "recolhido: {panel}");
+    let footer = region_text(&buffer, state.regions.footer).join("");
+    assert!(footer.contains("Ctrl+O Detalhes"), "{footer}");
+    let (green, red) = (
+        cells_in(&buffer, theme::GREEN),
+        cells_in(&buffer, theme::RED),
+    );
+
+    assert!(app.apply(Action::ToggleDetails));
+    let (buffer, state) = render(&app, 100, 30);
+    let panel = region_text(&buffer, state.regions.panel).join("\n");
+    for expected in ["▾ alterar nota.txt", "    um", "  - dois", "  + três"] {
+        assert!(panel.contains(expected), "faltou {expected:?}:\n{panel}");
+    }
+    // O que entrou em verde, o que saiu em vermelho.
+    assert_eq!(
+        cells_in(&buffer, theme::GREEN),
+        green + "+três".chars().count()
+    );
+    assert_eq!(cells_in(&buffer, theme::RED), red + "-dois".chars().count());
+    assert_no_white(&buffer, "diff aberto");
+}

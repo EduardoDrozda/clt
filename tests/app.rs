@@ -9587,6 +9587,7 @@ fn an_approval_in_a_chat_tab_is_answered_by_the_user() {
         id: "cmd-1".into(),
         title: "echo ok".into(),
         status: ToolStatus::Done,
+        detail: vec![clt::acp::chat::Detail::Output("ok".into())],
     }));
     assert!(entries.contains(&Entry::Approval {
         id: 1,

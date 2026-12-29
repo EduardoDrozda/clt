@@ -386,6 +386,7 @@ fn footer(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
                 ("Alt+Enter", "Nova linha"),
                 ("Esc", "Navegação"),
                 ("PgUp PgDn", "Rolar"),
+                ("Ctrl+O", "Detalhes"),
                 ("/", "Comandos"),
                 ("↑↓", "Histórico"),
             ],

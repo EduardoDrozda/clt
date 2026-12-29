@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use clt::acp::Launch;
-use clt::acp::chat::{Choice, Command, Conversation, Event, Open, Stop, ToolStatus};
+use clt::acp::chat::{Choice, Command, Conversation, Detail, Event, Open, Sign, Stop, ToolStatus};
 use clt::agents::Provider;
 
 /// Os dois caminhos: ACP (como o Claude Code e o Antigravity) e o servidor
@@ -177,7 +177,12 @@ fn an_approval_is_asked_and_the_answer_decides() {
                 [
                     Event::ToolUpdate {
                         id: id.clone(),
-                        status
+                        status: Some(status),
+                        title: None,
+                        // A saída do comando vem com o fim dele, sem a
+                        // cerca de código em volta.
+                        detail: (status == ToolStatus::Done)
+                            .then(|| vec![Detail::Output("ok".into())]),
                     },
                     Event::Message(said.into()),
                     Event::TurnEnded(Stop::Completed),
@@ -185,6 +190,70 @@ fn an_approval_is_asked_and_the_answer_decides() {
                 "{provider:?} {choice:?}"
             );
         }
+    }
+}
+
+#[test]
+fn an_edit_arrives_with_its_diff_whatever_the_protocol_calls_it() {
+    let diff = || {
+        vec![Detail::Diff {
+            // Relativo ao diretório de trabalho da conversa.
+            path: "nota.txt".into(),
+            lines: vec![
+                (Sign::Same, "um".into()),
+                (Sign::Removed, "dois".into()),
+                (Sign::Added, "três".into()),
+            ],
+        }]
+    };
+    let update = |id: &str, status, title: Option<&str>, detail| Event::ToolUpdate {
+        id: id.into(),
+        status,
+        title: title.map(str::to_string),
+        detail,
+    };
+    for (provider, _) in BOTH {
+        let mut talk = open(provider, None, &[]);
+        talk.ready();
+        talk.prompt("editar");
+        let mut turn = talk.turn_end();
+        let expected = if provider == Provider::Codex {
+            // O Codex manda o diff já pronto, com o item.
+            vec![
+                Event::Tool {
+                    id: "edit-1".into(),
+                    title: "alterar nota.txt".into(),
+                    kind: "fileChange".into(),
+                    status: ToolStatus::Running,
+                    detail: diff(),
+                },
+                update("edit-1", Some(ToolStatus::Done), None, Some(diff())),
+            ]
+        } else {
+            // No ACP o título e o diff chegam depois, em atualizações; o
+            // diff sai dos textos de antes e de depois.
+            vec![
+                Event::Tool {
+                    id: "ferramenta-2".into(),
+                    title: "Preparing file…".into(),
+                    kind: "edit".into(),
+                    status: ToolStatus::Pending,
+                    detail: Vec::new(),
+                },
+                update("ferramenta-2", None, Some("Write nota.txt"), None),
+                update("ferramenta-2", None, None, Some(diff())),
+                update("ferramenta-2", Some(ToolStatus::Done), None, None),
+            ]
+        };
+        let rest = turn.split_off(expected.len());
+        assert_eq!(turn, expected, "{provider:?}");
+        assert_eq!(
+            rest,
+            [
+                Event::Message("editado".into()),
+                Event::TurnEnded(Stop::Completed)
+            ]
+        );
     }
 }
 
@@ -305,6 +374,7 @@ fn a_conversation_is_restored_with_its_history() {
                 title: "ls".into(),
                 kind: "commandExecution".into(),
                 status: ToolStatus::Done,
+                detail: Vec::new(),
             });
         }
         expected.push(Event::Ready {

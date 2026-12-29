@@ -5728,3 +5728,59 @@ os agentes pelo terminal. O consumo de tokens por aba (`/usage`) não
 inclui as abas de chat. A tela foi conferida com o agente fictício, no
 CLT real dentro de um terminal; com agentes reais, só a camada de
 conversa ([ADR-114](#adr-114)).
+
+<a id="adr-116"></a>
+
+## ADR-116 — No chat: a saída dos comandos, os diffs e o markdown (V2.3, parte 2)
+
+**Contexto.** A parte 1 ([ADR-115](#adr-115)) mostrava de uma ferramenta
+só o título e o estado, e as respostas como texto puro: menos do que o
+terminal do CLI mostra.
+
+**O que cada agente envia** (conferido com os três, um prompt de edição e
+comando para cada, 2026-12-29):
+
+- **ACP (Claude Code, Antigravity):** o conteúdo da ferramenta vem em
+  `tool_call` ou em `tool_call_update`, e cada atualização traz só o que
+  mudou — o estado, o título ou o conteúdo. O Claude Code abre a
+  ferramenta com um título genérico ("Terminal", "Edit") e só depois diz o
+  comando ou o arquivo. Uma alteração vem como `diff`, com o texto de
+  antes e o de depois; a saída de um comando, como texto (no Claude Code,
+  dentro de uma cerca de código).
+- **Codex:** o item `fileChange` traz as alterações já em diff unificado
+  (de um arquivo novo, o conteúdo), e o `commandExecution` traz a saída
+  inteira ao terminar, além do comando com e sem o shell em volta. O
+  pedido de aprovação de uma alteração só cita o item.
+
+**Decisão.**
+
+- **`acp::chat` entrega o detalhe pronto**: `Detail::Output` (o fim da
+  saída, até 200 linhas, sem a cerca) e `Detail::Diff` (arquivo e linhas
+  marcadas como iguais, acrescentadas ou retiradas, até 400). No ACP o
+  diff é calculado dos dois textos; no Codex, lido do formato unificado.
+  O caminho aparece relativo ao diretório de trabalho. Caracteres de
+  controle não passam.
+- **Uma atualização muda só o que traz** (estado, título, detalhe); o
+  detalhe novo substitui o anterior.
+- **No Codex**, o título de uma alteração são os arquivos dela, o de um
+  comando é o comando sem o shell em volta, e o pedido de aprovação usa o
+  título do item que ele cita.
+- **Recolhido por padrão.** Abaixo da ferramenta, uma linha diz o que há
+  ("2 linhas de saída", "nota.txt +1 −1"). `Ctrl+O` (ou `o`, em
+  Navegação) abre e recolhe todos os detalhes da conversa; abertos,
+  mostram até 30 linhas cada — o fim da saída, o começo do diff — e
+  dizem quanto ficou de fora.
+- **O que se vai aprovar fica à vista**: a ferramenta logo antes de um
+  pedido de aprovação à espera aparece aberta, sem ninguém pedir. Ninguém
+  aprova uma alteração sem ver o diff dela.
+- **Markdown, só o comum**: títulos, listas com marcador e numeradas,
+  blocos de código, `**negrito**` e `` `código` `` na linha. O código não
+  é reescrito, só cortado na largura. Um marcador sem par fica como
+  texto, e um bloco ainda aberto (a resposta está chegando) já é código.
+
+**Limites.** Sem realce de sintaxe, tabelas, links ou itálico. Abrir e
+recolher vale para a conversa toda, não por ferramenta. A saída de um
+comando só aparece quando o agente a envia — no Codex, ao terminar; não
+há acompanhamento ao vivo. O diff mostrado é o que o agente informou, não
+uma leitura do disco. Conferido com os agentes reais pela camada de
+conversa (exemplo `conversa`); a tela, com o agente fictício.

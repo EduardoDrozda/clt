@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthChar;
 
 use super::{App, Meter, Mode, NoticeLevel, Overlay, Tab, TabKind};
-use crate::acp::chat::{Choice, Command, Conversation, Event, Open, Stop, ToolStatus};
+use crate::acp::chat::{
+    Choice, Command, Conversation, Detail, Event, Open, Sign, Stop, ToolStatus,
+};
 use crate::acp::launch;
 use crate::agents::usage::Tracking;
 use crate::agents::{AgentInstance, AgentState, LaunchMode, Profile};
@@ -55,6 +57,8 @@ pub enum Entry {
         id: String,
         title: String,
         status: ToolStatus,
+        /// A saída do comando e os diffs das alterações.
+        detail: Vec<Detail>,
     },
     Approval {
         id: u64,
@@ -107,6 +111,26 @@ pub enum Tone {
     Note,
     Error,
     Blank,
+    /// Um título do markdown.
+    Heading,
+    /// Uma linha de um bloco de código.
+    Code,
+    /// A saída de um comando.
+    Output,
+    /// O arquivo de um diff.
+    Path,
+    /// Linhas de um diff.
+    Added,
+    Removed,
+    Same,
+}
+
+/// Um trecho de uma linha com destaque próprio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Plain,
+    Bold,
+    Code,
 }
 
 /// Uma linha da conversa, pronta para a tela.
@@ -116,6 +140,8 @@ pub struct Row {
     pub text: String,
     /// Texto alinhado à direita (o estado de uma ferramenta).
     pub right: Option<String>,
+    /// Trechos destacados: o caractere em que começam, quantos são e como.
+    pub marks: Vec<(usize, usize, Mark)>,
 }
 
 impl Row {
@@ -124,6 +150,7 @@ impl Row {
             tone,
             text: text.into(),
             right: None,
+            marks: Vec::new(),
         }
     }
 }
@@ -142,6 +169,8 @@ pub struct Talk {
     pub commands: Vec<String>,
     /// Linhas roladas para cima, a partir do fim.
     pub scroll: usize,
+    /// As saídas e os diffs das ferramentas estão abertos.
+    pub expanded: bool,
     unseen: Option<Unseen>,
     /// O papel e as instruções do perfil: vão junto com o primeiro prompt.
     preface: Option<String>,
@@ -164,6 +193,7 @@ impl Talk {
             context: (None, None),
             commands: Vec::new(),
             scroll: 0,
+            expanded: false,
             unseen: None,
             preface: None,
             queued: None,
@@ -283,17 +313,42 @@ impl Talk {
                 Entry::Thought,
             ),
             Event::Tool {
-                id, title, status, ..
-            } => self.entries.push(Entry::Tool { id, title, status }),
-            Event::ToolUpdate { id, status } => {
-                let found = self.entries.iter_mut().rev().find_map(|entry| match entry {
-                    Entry::Tool {
-                        id: known, status, ..
-                    } if *known == id => Some(status),
-                    _ => None,
-                });
-                if let Some(known) = found {
-                    *known = status;
+                id,
+                title,
+                status,
+                detail,
+                ..
+            } => self.entries.push(Entry::Tool {
+                id,
+                title,
+                status,
+                detail,
+            }),
+            Event::ToolUpdate {
+                id,
+                status,
+                title,
+                detail,
+            } => {
+                let found =
+                    self.entries.iter_mut().rev().find(
+                        |entry| matches!(entry, Entry::Tool { id: known, .. } if *known == id),
+                    );
+                if let Some(Entry::Tool {
+                    status: known_status,
+                    title: known_title,
+                    detail: known_detail,
+                    ..
+                }) = found
+                {
+                    *known_status = status.unwrap_or(*known_status);
+                    if let Some(title) = title {
+                        *known_title = title;
+                    }
+                    // O conteúdo novo substitui o anterior.
+                    if let Some(detail) = detail {
+                        *known_detail = detail;
+                    }
                 }
             }
             Event::Approval { id, title, choices } => {
@@ -436,7 +491,7 @@ impl Talk {
         let width = width.max(8);
         let mut rows = Vec::new();
         let mut speaker = None;
-        for entry in &self.entries {
+        for (index, entry) in self.entries.iter().enumerate() {
             // Quem fala é anunciado quando muda.
             let who = match entry {
                 Entry::User(_) => Some(Tone::You),
@@ -456,13 +511,14 @@ impl Talk {
                 speaker = Some(who);
             }
             match entry {
-                Entry::User(text) | Entry::Agent(text) => {
+                Entry::User(text) => {
                     rows.extend(
                         wrap(text, width)
                             .into_iter()
                             .map(|line| Row::new(Tone::Text, line)),
                     );
                 }
+                Entry::Agent(text) => rows.extend(markdown(text, width)),
                 Entry::Thought(text) => {
                     rows.extend(
                         wrap(text, width)
@@ -470,7 +526,19 @@ impl Talk {
                             .map(|line| Row::new(Tone::Thought, line)),
                     );
                 }
-                Entry::Tool { title, status, .. } => {
+                Entry::Tool {
+                    title,
+                    status,
+                    detail,
+                    ..
+                } => {
+                    // O que se vai aprovar fica à vista: a ferramenta logo
+                    // antes de um pedido à espera mostra o que fará.
+                    let asked = matches!(
+                        self.entries.get(index + 1),
+                        Some(Entry::Approval { outcome: None, .. })
+                    );
+                    let open = !detail.is_empty() && (self.expanded || asked);
                     let state = match status {
                         ToolStatus::Pending => "pendente",
                         ToolStatus::Running => "em execução",
@@ -480,9 +548,17 @@ impl Talk {
                     let room = width.saturating_sub(state.chars().count() + 4);
                     rows.push(Row {
                         tone: Tone::Tool(*status),
-                        text: format!("▸ {}", clip(title, room)),
+                        text: format!("{} {}", if open { "▾" } else { "▸" }, clip(title, room)),
                         right: Some(state.to_string()),
+                        marks: Vec::new(),
                     });
+                    if open {
+                        rows.extend(detail.iter().flat_map(|detail| detail_rows(detail, width)));
+                    } else if !detail.is_empty() {
+                        let brief: Vec<String> = detail.iter().map(summary).collect();
+                        let text = format!("  {} · Ctrl+O abre", brief.join(" · "));
+                        rows.push(Row::new(Tone::Note, clip(&text, width)));
+                    }
                 }
                 Entry::Approval {
                     title,
@@ -550,6 +626,19 @@ impl Talk {
         rows
     }
 
+    /// Abre ou recolhe as saídas e os diffs das ferramentas. Devolve se há
+    /// algum para mostrar.
+    pub fn toggle_details(&mut self) -> bool {
+        let any = self
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Tool { detail, .. } if !detail.is_empty()));
+        if any {
+            self.expanded = !self.expanded;
+        }
+        any
+    }
+
     /// Rola a conversa. `total` é o número de linhas dela e `page`, o de
     /// linhas visíveis.
     pub fn scroll_to(&mut self, target: ScrollTarget, total: usize, page: usize) {
@@ -563,6 +652,248 @@ impl Talk {
             _ => self.scroll.min(most),
         };
     }
+}
+
+/// Linhas de uma saída ou de um diff mostradas quando abertos.
+const DETAIL_ROWS: usize = 30;
+
+/// O resumo de um detalhe recolhido.
+fn summary(detail: &Detail) -> String {
+    match detail {
+        Detail::Output(text) => match text.lines().count() {
+            1 => "1 linha de saída".to_string(),
+            count => format!("{count} linhas de saída"),
+        },
+        Detail::Diff { path, lines } => {
+            let count = |sign| lines.iter().filter(|(known, _)| *known == sign).count();
+            format!("{path} +{} −{}", count(Sign::Added), count(Sign::Removed))
+        }
+    }
+}
+
+/// Um detalhe aberto: a saída, ou o diff com o arquivo em cima.
+fn detail_rows(detail: &Detail, width: usize) -> Vec<Row> {
+    let room = width.saturating_sub(4);
+    let mut rows = Vec::new();
+    let total = match detail {
+        Detail::Output(text) => {
+            let lines: Vec<&str> = text.lines().collect();
+            // Da saída interessa o fim.
+            let from = lines.len().saturating_sub(DETAIL_ROWS);
+            rows.extend(
+                lines[from..]
+                    .iter()
+                    .map(|line| Row::new(Tone::Output, format!("  │ {}", clip(line, room)))),
+            );
+            lines.len()
+        }
+        Detail::Diff { path, lines } => {
+            rows.push(Row::new(
+                Tone::Path,
+                format!("  {}", clip(path, width.saturating_sub(2))),
+            ));
+            rows.extend(lines.iter().take(DETAIL_ROWS).map(|(sign, line)| {
+                let (tone, mark) = match sign {
+                    Sign::Added => (Tone::Added, '+'),
+                    Sign::Removed => (Tone::Removed, '-'),
+                    Sign::Same => (Tone::Same, ' '),
+                };
+                Row::new(tone, format!("  {mark} {}", clip(line, room)))
+            }));
+            lines.len()
+        }
+    };
+    if total > DETAIL_ROWS {
+        let hidden = total - DETAIL_ROWS;
+        rows.push(Row::new(Tone::Note, format!("  … mais {hidden} linhas")));
+    }
+    rows
+}
+
+/// Os destaques de uma linha de markdown: `**negrito**` e `` `código` ``.
+/// Um marcador sem par fica como texto.
+fn inline(text: &str) -> Vec<(char, Mark)> {
+    let chars: Vec<char> = text.chars().filter(|ch| !ch.is_control()).collect();
+    let find = |from: usize, pattern: &[char]| {
+        (from..chars.len().saturating_sub(pattern.len() - 1))
+            .find(|&at| chars[at..at + pattern.len()] == *pattern)
+    };
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        if chars[at] == '`'
+            && let Some(end) = find(at + 1, &['`'])
+            && end > at + 1
+        {
+            out.extend(chars[at + 1..end].iter().map(|ch| (*ch, Mark::Code)));
+            at = end + 1;
+        } else if chars[at..].starts_with(&['*', '*'])
+            && let Some(end) = find(at + 2, &['*', '*'])
+            && end > at + 2
+        {
+            out.extend(chars[at + 2..end].iter().map(|ch| (*ch, Mark::Bold)));
+            at = end + 2;
+        } else {
+            out.push((chars[at], Mark::Plain));
+            at += 1;
+        }
+    }
+    out
+}
+
+/// Quebra um texto com destaques em linhas de até `width` colunas, a
+/// primeira depois de `first` e as demais depois de `rest`.
+fn wrap_marked(
+    chars: &[(char, Mark)],
+    width: usize,
+    first: &str,
+    rest: &str,
+    tone: Tone,
+) -> Vec<Row> {
+    let mut lines: Vec<Vec<(char, Mark)>> = vec![Vec::new()];
+    let room = |lines: &Vec<Vec<(char, Mark)>>| {
+        let prefix = if lines.len() == 1 { first } else { rest };
+        width.saturating_sub(prefix.chars().count()).max(4)
+    };
+    let size = |line: &[(char, Mark)]| line.iter().map(|(ch, _)| cols(*ch)).sum::<usize>();
+    for word in chars.split(|(ch, _)| *ch == ' ') {
+        let line = lines.last().map_or(0, |line| size(line));
+        if line > 0 && line + 1 + size(word) > room(&lines) {
+            lines.push(Vec::new());
+        } else if line > 0 {
+            // O espaço entre duas palavras do mesmo destaque continua nele.
+            let mark = match (lines.last().and_then(|line| line.last()), word.first()) {
+                (Some((_, before)), Some((_, after))) if before == after => *before,
+                _ => Mark::Plain,
+            };
+            if let Some(line) = lines.last_mut() {
+                line.push((' ', mark));
+            }
+        }
+        for (ch, mark) in word {
+            if lines.last().map_or(0, |line| size(line)) + cols(*ch) > room(&lines) {
+                lines.push(Vec::new());
+            }
+            if let Some(line) = lines.last_mut() {
+                line.push((*ch, *mark));
+            }
+        }
+    }
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let prefix = if index == 0 { first } else { rest };
+            let mut row = Row::new(tone, prefix);
+            let mut at = prefix.chars().count();
+            for run in line.chunk_by(|(_, a), (_, b)| a == b) {
+                if run[0].1 != Mark::Plain {
+                    row.marks.push((at, run.len(), run[0].1));
+                }
+                row.text.extend(run.iter().map(|(ch, _)| *ch));
+                at += run.len();
+            }
+            row
+        })
+        .collect()
+}
+
+/// A resposta de um agente, com o markdown mais comum interpretado:
+/// títulos, listas, blocos de código, negrito e código na linha. O resto
+/// aparece como veio.
+fn markdown(text: &str, width: usize) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new();
+    let mut in_code = false;
+    for line in text.trim_end().split('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        if in_code {
+            // O código não é reescrito: só cortado em linhas que caibam.
+            let plain: Vec<(char, Mark)> = line
+                .chars()
+                .map(|ch| if ch == '\t' { ' ' } else { ch })
+                .filter(|ch| !ch.is_control())
+                .map(|ch| (ch, Mark::Plain))
+                .collect();
+            let mut at = 0;
+            loop {
+                let mut used = 0;
+                let mut end = at;
+                while end < plain.len() && used + cols(plain[end].0) <= width.saturating_sub(2) {
+                    used += cols(plain[end].0);
+                    end += 1;
+                }
+                let piece: String = plain[at..end].iter().map(|(ch, _)| *ch).collect();
+                rows.push(Row::new(Tone::Code, format!("  {piece}")));
+                at = end;
+                if at >= plain.len() {
+                    break;
+                }
+            }
+            continue;
+        }
+        if trimmed.is_empty() {
+            // Uma linha em branco só, por mais que venham.
+            if rows.last().is_some_and(|row| row.tone != Tone::Blank) {
+                rows.push(Row::new(Tone::Blank, ""));
+            }
+            continue;
+        }
+        let indent = &line[..line.len() - trimmed.len()];
+        let indent: String = indent.chars().map(|_| ' ').take(8).collect();
+        let level = trimmed.chars().take_while(|ch| *ch == '#').count();
+        let numbered = trimmed
+            .find(['.', ')'])
+            .filter(|&at| at > 0 && at <= 3 && trimmed[..at].chars().all(|ch| ch.is_ascii_digit()))
+            .filter(|&at| trimmed[at + 1..].starts_with(' '));
+        if (1..=6).contains(&level) && trimmed[level..].starts_with(' ') {
+            rows.extend(wrap_marked(
+                &inline(trimmed[level..].trim()),
+                width,
+                "",
+                "",
+                Tone::Heading,
+            ));
+        } else if let Some(item) = ["- ", "* ", "+ "]
+            .iter()
+            .find_map(|mark| trimmed.strip_prefix(mark))
+        {
+            let first = format!("{indent}• ");
+            let rest = format!("{indent}  ");
+            rows.extend(wrap_marked(
+                &inline(item.trim()),
+                width,
+                &first,
+                &rest,
+                Tone::Text,
+            ));
+        } else if let Some(at) = numbered {
+            let first = format!("{indent}{} ", &trimmed[..=at]);
+            let rest: String = first.chars().map(|_| ' ').collect();
+            rows.extend(wrap_marked(
+                &inline(trimmed[at + 1..].trim()),
+                width,
+                &first,
+                &rest,
+                Tone::Text,
+            ));
+        } else {
+            rows.extend(wrap_marked(
+                &inline(trimmed),
+                width,
+                &indent,
+                &indent,
+                Tone::Text,
+            ));
+        }
+    }
+    while rows.last().is_some_and(|row| row.tone == Tone::Blank) {
+        rows.pop();
+    }
+    rows
 }
 
 /// A tecla que escolhe cada resposta.
@@ -937,6 +1268,20 @@ impl App {
             .is_some_and(|(_, talk)| talk.cancel())
     }
 
+    /// Abre ou recolhe as saídas e os diffs da aba de chat ativa.
+    pub(super) fn toggle_details(&mut self) -> bool {
+        let Some((_, talk)) = self.active_talk_mut() else {
+            return false;
+        };
+        if !talk.toggle_details() {
+            self.notify(
+                "nenhuma ferramenta com saída ou diff nesta conversa",
+                NoticeLevel::Info,
+            );
+        }
+        true
+    }
+
     /// Rola a conversa da aba ativa. `None`: a aba não é de chat.
     pub(super) fn scroll_talk(&mut self, target: ScrollTarget) -> Option<bool> {
         let (width, page) = self.talk_page();
@@ -1059,20 +1404,190 @@ mod tests {
                 title: "cargo test".into(),
                 kind: "execute".into(),
                 status: ToolStatus::Running,
+                detail: Vec::new(),
             },
             true,
             now(),
         );
         assert_eq!(texts(&talk, 40)[4], "▸ cargo test | em execução");
+        assert!(!talk.toggle_details(), "nada a abrir ainda");
+        // Uma atualização traz só o que mudou: aqui, o título.
+        let update = |status, title: Option<&str>, detail| Event::ToolUpdate {
+            id: "t1".into(),
+            status,
+            title: title.map(str::to_string),
+            detail,
+        };
+        talk.apply(update(None, Some("cargo test --lib"), None), true, now());
+        assert_eq!(texts(&talk, 40)[4], "▸ cargo test --lib | em execução");
+        let output = Detail::Output("running 2 tests\ntest result: ok".into());
         talk.apply(
-            Event::ToolUpdate {
-                id: "t1".into(),
-                status: ToolStatus::Done,
+            update(Some(ToolStatus::Done), None, Some(vec![output])),
+            true,
+            now(),
+        );
+        // Recolhida, a ferramenta diz o que tem; aberta, mostra.
+        assert_eq!(
+            texts(&talk, 60)[4..],
+            [
+                "▸ cargo test --lib | concluído",
+                "  2 linhas de saída · Ctrl+O abre"
+            ]
+        );
+        assert!(talk.toggle_details());
+        assert_eq!(
+            texts(&talk, 60)[4..],
+            [
+                "▾ cargo test --lib | concluído",
+                "  │ running 2 tests",
+                "  │ test result: ok"
+            ]
+        );
+        assert!(talk.toggle_details());
+        assert!(!talk.expanded);
+    }
+
+    fn edit(lines: usize) -> Event {
+        let mut changed = vec![
+            (Sign::Same, "um".to_string()),
+            (Sign::Removed, "dois".to_string()),
+        ];
+        changed.extend((0..lines).map(|n| (Sign::Added, format!("linha {n}"))));
+        Event::Tool {
+            id: "e1".into(),
+            title: "alterar nota.txt".into(),
+            kind: "edit".into(),
+            status: ToolStatus::Running,
+            detail: vec![Detail::Diff {
+                path: "nota.txt".into(),
+                lines: changed,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_diff_is_summed_up_when_closed_and_shown_line_by_line_when_open() {
+        let mut talk = talking();
+        talk.prompt("edite").expect("enviar");
+        talk.apply(edit(1), true, now());
+        assert_eq!(
+            texts(&talk, 60)[4..],
+            [
+                "▸ alterar nota.txt | em execução",
+                "  nota.txt +1 −1 · Ctrl+O abre"
+            ]
+        );
+        talk.toggle_details();
+        let rows = talk.rows(60, "Tech Lead", false);
+        let shown: Vec<(Tone, &str)> = rows[5..]
+            .iter()
+            .map(|row| (row.tone, row.text.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (Tone::Path, "  nota.txt"),
+                (Tone::Same, "    um"),
+                (Tone::Removed, "  - dois"),
+                (Tone::Added, "  + linha 0"),
+            ]
+        );
+
+        // Um diff longo mostra o começo e diz quanto ficou de fora.
+        let mut long = talking();
+        long.prompt("edite").expect("enviar");
+        long.apply(edit(40), true, now());
+        long.toggle_details();
+        let shown = texts(&long, 60);
+        assert_eq!(shown.len(), 5 + 1 + DETAIL_ROWS + 1);
+        assert_eq!(shown.last().map(String::as_str), Some("  … mais 12 linhas"));
+    }
+
+    #[test]
+    fn what_is_about_to_be_approved_is_shown_without_asking() {
+        let mut talk = talking();
+        talk.prompt("edite").expect("enviar");
+        talk.apply(edit(1), true, now());
+        talk.apply(
+            Event::Approval {
+                id: 1,
+                title: "alterar nota.txt".into(),
+                choices: vec![Choice::AllowOnce, Choice::Deny],
             },
             true,
             now(),
         );
-        assert_eq!(texts(&talk, 40)[4], "▸ cargo test | concluído");
+        // Recolhido como está, o diff do que se vai aprovar aparece.
+        assert!(!talk.expanded);
+        let shown = texts(&talk, 60);
+        assert!(shown.contains(&"  - dois".to_string()), "{shown:#?}");
+        assert!(shown.contains(&"  + linha 0".to_string()), "{shown:#?}");
+        // Respondido, volta a ficar recolhido.
+        assert!(talk.answer(Choice::Deny));
+        let shown = texts(&talk, 60);
+        assert!(!shown.contains(&"  - dois".to_string()), "{shown:#?}");
+        assert!(
+            shown.contains(&"  nota.txt +1 −1 · Ctrl+O abre".to_string()),
+            "{shown:#?}"
+        );
+    }
+
+    fn said(text: &str, width: usize) -> Vec<Row> {
+        let mut talk = talking();
+        talk.apply(Event::Message(text.into()), true, now());
+        // Sem a linha de quem fala.
+        talk.rows(width, "Tech Lead", false).split_off(1)
+    }
+
+    #[test]
+    fn the_common_markdown_of_an_answer_is_drawn_and_the_rest_stays_as_it_came() {
+        let rows = said(
+            "## Plano\n\nUse **dois passos** e rode `cargo test`.\n\n\n- primeiro item\n- segundo\n1. um\n\n```rust\nfn main() {}\n```\nfim * solto ` e **",
+            40,
+        );
+        let shown: Vec<(Tone, &str)> = rows
+            .iter()
+            .map(|row| (row.tone, row.text.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (Tone::Heading, "Plano"),
+                (Tone::Blank, ""),
+                (Tone::Text, "Use dois passos e rode cargo test."),
+                (Tone::Blank, ""),
+                (Tone::Text, "• primeiro item"),
+                (Tone::Text, "• segundo"),
+                (Tone::Text, "1. um"),
+                (Tone::Blank, ""),
+                (Tone::Code, "  fn main() {}"),
+                // Marcadores sem par ficam como texto.
+                (Tone::Text, "fim * solto ` e **"),
+            ]
+        );
+        // Os destaques dizem onde começam e quantos caracteres têm.
+        assert_eq!(rows[2].marks, [(4, 11, Mark::Bold), (23, 10, Mark::Code)]);
+    }
+
+    #[test]
+    fn marked_text_wraps_with_its_marks_and_lists_keep_their_indent() {
+        let rows = said("- um item **bem comprido** que não cabe", 16);
+        let shown: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+        assert_eq!(shown, ["• um item bem", "  comprido que", "  não cabe"]);
+        assert_eq!(rows[0].marks, [(10, 3, Mark::Bold)]);
+        assert_eq!(rows[1].marks, [(2, 8, Mark::Bold)]);
+        assert!(rows[2].marks.is_empty());
+
+        // Código não é reescrito: só cortado na largura.
+        let code = said("```\nabcdefghijkl\n\n  x\n```", 8);
+        let shown: Vec<&str> = code.iter().map(|row| row.text.as_str()).collect();
+        assert_eq!(shown, ["  abcdef", "  ghijkl", "  ", "    x"]);
+        // Um bloco ainda aberto (a resposta está chegando) já é código.
+        let open = said("veja:\n```sh\nls", 20);
+        assert_eq!(
+            open.last().map(|row| (row.tone, row.text.as_str())),
+            Some((Tone::Code, "  ls"))
+        );
     }
 
     #[test]

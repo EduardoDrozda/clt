@@ -101,6 +101,7 @@ fn navigation_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('r') => Action::Rename,
         KeyCode::Char('d') => Action::Remove,
         KeyCode::Char('b') => Action::ToggleSidebar,
+        KeyCode::Char('o') => Action::ToggleDetails,
         KeyCode::Char('x') => Action::CloseTab,
         KeyCode::Char('q') => Action::Quit,
         KeyCode::Char('?') => Action::ToggleHelp,
@@ -141,6 +142,9 @@ fn talk_key(key: KeyEvent, app: &App) -> Option<Option<Action>> {
         }
         // Como nos CLIs: Esc interrompe o agente que está respondendo.
         KeyCode::Esc if app.turn_running() => Some(Some(Action::CancelTurn)),
+        KeyCode::Char('o') if ctrl && !alt && app.active_talk().is_some() => {
+            Some(Some(Action::ToggleDetails))
+        }
         _ => None,
     }
 }

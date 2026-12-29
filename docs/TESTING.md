@@ -46,7 +46,7 @@
 ```sh
 cargo fmt --check
 cargo clippy --all-targets      # sem avisos
-cargo test                      # 867 testes, ~15 s depois de compilado
+cargo test                      # 876 testes, ~15 s depois de compilado
 cargo test --test engine        # só uma suíte
 ```
 
@@ -129,6 +129,17 @@ que falta e a recusa de perfis de chat nos planos de equipe. Em
 a rolagem e as barras em cada estado, sem branco. Em `tests/e2e.rs`, o CLT
 real num terminal: criar o perfil, conversar, aprovar com `p` e
 interromper com `Esc`.
+
+Com os detalhes e o markdown ([ADR-116](DECISIONS.md#adr-116)): **876 ao
+todo**. O agente fictício passou a enviar a saída e uma edição com diff,
+no formato de cada protocolo (o título e o diff em atualizações separadas,
+como o Claude Code; o diff unificado no item, como o Codex). De unidade: a
+saída sem a cerca e só com o fim, o diff a partir de dois textos e do
+formato unificado, o título e a aprovação de uma alteração no Codex, a
+ferramenta recolhida e aberta, o diff longo, o que se vai aprovar à vista,
+e o markdown (títulos, listas, código, destaques, quebra com recuo,
+marcadores sem par). De tela: o diff recolhido e aberto, em verde e
+vermelho.
 
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como

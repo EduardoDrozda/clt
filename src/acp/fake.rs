@@ -89,7 +89,15 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
             json!({"threadId": "conversa-ficticia", "turn": turn}),
         )
     };
-    let command = |status: &str| json!({"type": "commandExecution", "id": "cmd-1", "command": "echo ok", "status": status});
+    // Como o Codex: o comando vem com o shell em volta, e a saída no fim.
+    let command = |status: &str| {
+        let output = (status == "completed").then_some("ok\n");
+        json!({"type": "commandExecution", "id": "cmd-1", "command": "/bin/sh -lc 'echo ok'",
+               "commandActions": [{"type": "unknown", "command": "echo ok"}],
+               "status": status, "aggregatedOutput": output})
+    };
+    // O diretório de trabalho pedido na abertura da conversa.
+    let mut cwd = String::new();
     for line in stdin.lock().lines() {
         let Ok(message) = serde_json::from_str::<Value>(&line?) else {
             continue;
@@ -133,7 +141,12 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 ("failed", "recusado")
             };
             send(update(
-                json!({"sessionUpdate": "tool_call_update", "toolCallId": "ferramenta-1", "status": status}),
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "ferramenta-1", "status": status,
+                "content": if allowed {
+                    json!([{"type": "content", "content": {"type": "text", "text": "```console\nok\n```"}}])
+                } else {
+                    Value::Null
+                }}),
             ))?;
             send(chunk("agent_message_chunk", said))?;
             send(json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}}))?;
@@ -150,6 +163,9 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
             }
             continue;
         };
+        if let Some(asked) = message["params"]["cwd"].as_str() {
+            cwd = asked.to_string();
+        }
         let said = message["params"]["prompt"][0]["text"]
             .as_str()
             .or(message["params"]["input"][0]["text"].as_str())
@@ -205,6 +221,17 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 } else if said.contains("demorar") {
                     send(note("item/agentMessage/delta", json!({"delta": "1\n"})))?;
                     waiting = Some(id.clone());
+                } else if said.contains("editar") {
+                    let change = |status: &str| {
+                        json!({"item": {"type": "fileChange", "id": "edit-1",
+                        "status": status, "changes": [{"path": format!("{cwd}/nota.txt"),
+                            "kind": {"type": "update", "move_path": null},
+                            "diff": "@@ -1,2 +1,2 @@\n um\n-dois\n+três\n"}]}})
+                    };
+                    send(note("item/started", change("inProgress")))?;
+                    send(note("item/completed", change("completed")))?;
+                    send(note("item/agentMessage/delta", json!({"delta": "editado"})))?;
+                    send(ended("completed"))?;
                 } else if said.contains("falhar") {
                     send(ended("failed"))?;
                 } else {
@@ -311,6 +338,31 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 send(chunk("agent_message_chunk", "1\n"))?;
                 waiting = Some(id.clone());
                 continue;
+            }
+            "session/prompt" if said.contains("editar") => {
+                // Como o Claude Code: o título e o diff chegam depois, em
+                // atualizações que não dizem o estado.
+                let tool = |fields: Value| {
+                    let mut tool =
+                        json!({"sessionUpdate": "tool_call_update", "toolCallId": "ferramenta-2"});
+                    if let (Some(tool), Some(fields)) = (tool.as_object_mut(), fields.as_object()) {
+                        tool.extend(fields.clone());
+                    }
+                    update(tool)
+                };
+                send(update(
+                    json!({"sessionUpdate": "tool_call", "toolCallId": "ferramenta-2",
+                    "title": "Preparing file…", "kind": "edit", "status": "pending", "content": []}),
+                ))?;
+                send(tool(json!({"title": "Write nota.txt"})))?;
+                send(tool(
+                    json!({"content": [{"type": "diff", "path": format!("{cwd}/nota.txt"),
+                    "oldText": "um\ndois", "newText": "um\ntrês"}]}),
+                ))?;
+                send(tool(json!({})))?;
+                send(tool(json!({"status": "completed", "rawOutput": "ok"})))?;
+                send(chunk("agent_message_chunk", "editado"))?;
+                Ok(json!({"stopReason": "end_turn"}))
             }
             "session/prompt" if said.contains("falhar") => {
                 Err(json!({"code": -32003, "message": "limite esgotado"}))

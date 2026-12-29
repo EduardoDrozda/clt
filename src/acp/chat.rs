@@ -41,6 +41,124 @@ pub enum ToolStatus {
     Failed,
 }
 
+/// Uma linha de um diff: igual dos dois lados, acrescentada ou retirada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sign {
+    Same,
+    Added,
+    Removed,
+}
+
+/// O que uma ferramenta produziu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Detail {
+    /// A saída de um comando (o fim dela, se for longa).
+    Output(String),
+    /// A alteração de um arquivo, linha a linha.
+    Diff {
+        path: String,
+        lines: Vec<(Sign, String)>,
+    },
+}
+
+/// Linhas guardadas da saída de um comando: as últimas.
+const MAX_OUTPUT_LINES: usize = 200;
+/// Linhas guardadas de um diff: as primeiras.
+const MAX_DIFF_LINES: usize = 400;
+/// Colunas guardadas de cada linha.
+const MAX_LINE_CHARS: usize = 400;
+
+fn line_of(text: &str) -> String {
+    text.chars()
+        .take(MAX_LINE_CHARS)
+        .map(|ch| match ch {
+            '\t' => ' ',
+            ch if ch.is_control() => ' ',
+            ch => ch,
+        })
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
+/// A saída de um comando, sem a cerca de código em que alguns agentes a
+/// embrulham. `None`: vazia.
+fn output(text: &str) -> Option<Detail> {
+    let mut lines: Vec<&str> = text.trim_end().lines().collect();
+    if lines.first().is_some_and(|line| line.starts_with("```"))
+        && lines.len() >= 2
+        && lines.last().is_some_and(|line| line.trim() == "```")
+    {
+        lines = lines[1..lines.len() - 1].to_vec();
+    }
+    let from = lines.len().saturating_sub(MAX_OUTPUT_LINES);
+    let kept: Vec<String> = lines[from..].iter().map(|line| line_of(line)).collect();
+    let text = kept.join("\n");
+    (!text.trim().is_empty()).then_some(Detail::Output(text))
+}
+
+/// `path` como se mostra: relativo ao diretório de trabalho, quando está
+/// dentro dele.
+fn shown_path(path: &str, cwd: &std::path::Path) -> String {
+    let relative = std::path::Path::new(path)
+        .strip_prefix(cwd)
+        .ok()
+        .and_then(|rest| rest.to_str())
+        .filter(|rest| !rest.is_empty());
+    clean(relative.unwrap_or(path), 200)
+}
+
+/// O diff entre dois textos, linha a linha.
+fn diff_texts(path: String, old: &str, new: &str) -> Detail {
+    let old: Vec<&str> = old.lines().take(MAX_DIFF_LINES).collect();
+    let new: Vec<&str> = new.lines().take(MAX_DIFF_LINES).collect();
+    // A maior subsequência comum, pela tabela clássica: os dois lados já
+    // estão limitados, e a tabela cabe com folga.
+    let mut table = vec![vec![0u16; new.len() + 1]; old.len() + 1];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            table[i][j] = if old[i] == new[j] {
+                table[i + 1][j + 1] + 1
+            } else {
+                table[i + 1][j].max(table[i][j + 1])
+            };
+        }
+    }
+    let mut lines = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() || j < new.len() {
+        if i < old.len() && j < new.len() && old[i] == new[j] {
+            lines.push((Sign::Same, line_of(old[i])));
+            i += 1;
+            j += 1;
+        } else if i < old.len() && (j == new.len() || table[i + 1][j] >= table[i][j + 1]) {
+            lines.push((Sign::Removed, line_of(old[i])));
+            i += 1;
+        } else {
+            lines.push((Sign::Added, line_of(new[j])));
+            j += 1;
+        }
+    }
+    lines.truncate(MAX_DIFF_LINES);
+    Detail::Diff { path, lines }
+}
+
+/// Um diff no formato unificado (`@@`, ` `, `-`, `+`), linha a linha.
+fn diff_unified(path: String, text: &str) -> Detail {
+    let lines = text
+        .lines()
+        .filter(|line| !line.starts_with("@@") && !line.starts_with("\\"))
+        .take(MAX_DIFF_LINES)
+        .map(|line| match line.split_at_checked(1) {
+            Some(("+", rest)) => (Sign::Added, line_of(rest)),
+            Some(("-", rest)) => (Sign::Removed, line_of(rest)),
+            Some((" ", rest)) => (Sign::Same, line_of(rest)),
+            _ => (Sign::Same, line_of(line)),
+        })
+        .collect();
+    Detail::Diff { path, lines }
+}
+
 /// O que se pode responder a um pedido de aprovação.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -84,11 +202,14 @@ pub enum Event {
         title: String,
         kind: String,
         status: ToolStatus,
+        detail: Vec<Detail>,
     },
-    /// Uma ferramenta mudou de estado.
+    /// Uma ferramenta mudou: `None` é "como estava".
     ToolUpdate {
         id: String,
-        status: ToolStatus,
+        status: Option<ToolStatus>,
+        title: Option<String>,
+        detail: Option<Vec<Detail>>,
     },
     /// O agente pede aprovação. Responde-se com [`Command::Answer`].
     Approval {
@@ -341,6 +462,27 @@ impl AcpDialect {
         }
     }
 
+    /// O conteúdo de uma ferramenta: texto (a saída) e diffs. `None`: a
+    /// mensagem não trouxe conteúdo.
+    fn details(&self, content: &Value) -> Option<Vec<Detail>> {
+        let parts = content.as_array()?;
+        let cwd = &self.core.open.cwd;
+        Some(
+            parts
+                .iter()
+                .filter_map(|part| match part["type"].as_str() {
+                    Some("content") => output(part["content"]["text"].as_str()?),
+                    Some("diff") => Some(diff_texts(
+                        shown_path(part["path"].as_str().unwrap_or(""), cwd),
+                        part["oldText"].as_str().unwrap_or(""),
+                        part["newText"].as_str().unwrap_or(""),
+                    )),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
     fn update(&mut self, update: &Value, out: &mut Out) {
         let status = |value: &Value| match value.as_str() {
             Some("in_progress") => ToolStatus::Running,
@@ -364,13 +506,26 @@ impl AcpDialect {
                 title: clean(update["title"].as_str().unwrap_or(""), 200),
                 kind: clean(update["kind"].as_str().unwrap_or("other"), 30),
                 status: status(&update["status"]),
+                detail: self.details(&update["content"]).unwrap_or_default(),
             }),
-            // Uma atualização sem estado só muda o conteúdo da ferramenta.
-            Some("tool_call_update") if update["status"].is_string() => {
-                out.event(Event::ToolUpdate {
-                    id: id(),
-                    status: status(&update["status"]),
-                })
+            // Uma atualização traz só o que mudou: o estado, o título (o
+            // Claude Code só diz o comando aqui) ou o conteúdo.
+            Some("tool_call_update") => {
+                let new_status = update["status"]
+                    .is_string()
+                    .then(|| status(&update["status"]));
+                let title = update["title"].as_str().map(|title| clean(title, 200));
+                let detail = self
+                    .details(&update["content"])
+                    .filter(|detail| !detail.is_empty());
+                if new_status.is_some() || title.is_some() || detail.is_some() {
+                    out.event(Event::ToolUpdate {
+                        id: id(),
+                        status: new_status,
+                        title,
+                        detail,
+                    });
+                }
             }
             Some("usage_update") => out.event(Event::Usage {
                 used: update["used"].as_u64(),
@@ -530,18 +685,42 @@ impl Dialect for AcpDialect {
 /// O protocolo de `codex app-server`.
 pub struct CodexDialect {
     core: Core,
+    /// O título das ferramentas em andamento, pelo identificador do item.
+    titles: HashMap<String, String>,
+}
+
+/// Uma ferramenta como o Codex a descreve num item.
+struct Tool {
+    id: String,
+    title: String,
+    kind: String,
+    status: ToolStatus,
+    detail: Vec<Detail>,
+}
+
+impl Tool {
+    fn started(self) -> Event {
+        Event::Tool {
+            id: self.id,
+            title: self.title,
+            kind: self.kind,
+            status: self.status,
+            detail: self.detail,
+        }
+    }
 }
 
 impl CodexDialect {
     pub fn new(open: Open) -> Self {
         Self {
             core: Core::new(open),
+            titles: HashMap::new(),
         }
     }
 
     /// Um item da conversa que não é texto: comando, alteração de arquivo,
     /// chamada de ferramenta.
-    fn tool(item: &Value) -> Option<(String, String, String, ToolStatus)> {
+    fn tool(&self, item: &Value) -> Option<Tool> {
         let kind = item["type"].as_str()?;
         if matches!(kind, "agentMessage" | "userMessage" | "reasoning") {
             return None;
@@ -551,20 +730,61 @@ impl CodexDialect {
             Some("failed" | "declined") => ToolStatus::Failed,
             _ => ToolStatus::Running,
         };
-        let title = [&item["command"], &item["tool"], &item["query"]]
+        let cwd = &self.core.open.cwd;
+        let changes = item["changes"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let paths: Vec<String> = changes
+            .iter()
+            .map(|change| shown_path(change["path"].as_str().unwrap_or(""), cwd))
+            .collect();
+        // O comando como o agente o pensou, sem o shell em volta.
+        let actions = item["commandActions"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let plain = match actions {
+            [only] => only["command"].as_str(),
+            _ => None,
+        };
+        let title = match kind {
+            "fileChange" if !paths.is_empty() => format!("alterar {}", paths.join(", ")),
+            _ => [
+                plain,
+                item["command"].as_str(),
+                item["tool"].as_str(),
+                item["query"].as_str(),
+            ]
             .into_iter()
-            .find_map(Value::as_str)
-            .unwrap_or(kind);
-        Some((
-            clean(item["id"].as_str().unwrap_or(""), 80),
-            clean(title, 200),
-            clean(kind, 30),
+            .flatten()
+            .next()
+            .unwrap_or(kind)
+            .to_string(),
+        };
+        let mut detail = Vec::new();
+        for (change, path) in changes.iter().zip(paths) {
+            let text = change["diff"].as_str().unwrap_or("");
+            detail.push(match change["kind"]["type"].as_str() {
+                // De um arquivo novo vem o conteúdo; de um apagado, o que
+                // havia.
+                Some("add") => diff_texts(path, "", text),
+                Some("delete") => diff_texts(path, text, ""),
+                _ => diff_unified(path, text),
+            });
+        }
+        detail.extend(item["aggregatedOutput"].as_str().and_then(output));
+        Some(Tool {
+            id: clean(item["id"].as_str().unwrap_or(""), 80),
+            title: clean(&title, 200),
+            kind: clean(kind, 30),
             status,
-        ))
+            detail,
+        })
     }
 
     /// O histórico de uma conversa retomada, como eventos.
-    fn history(thread: &Value, out: &mut Out) {
+    fn history(&self, thread: &Value, out: &mut Out) {
         let turns = thread["turns"].as_array().into_iter().flatten();
         for item in turns.flat_map(|turn| turn["items"].as_array().into_iter().flatten()) {
             match item["type"].as_str() {
@@ -577,16 +797,7 @@ impl CodexDialect {
                 Some("agentMessage") => out
                     .events
                     .extend(text_of(&item["text"]).map(Event::Message)),
-                _ => {
-                    if let Some((id, title, kind, status)) = Self::tool(item) {
-                        out.event(Event::Tool {
-                            id,
-                            title,
-                            kind,
-                            status,
-                        });
-                    }
-                }
+                _ => out.events.extend(self.tool(item).map(Tool::started)),
             }
         }
     }
@@ -635,7 +846,7 @@ impl Dialect for CodexDialect {
                     self.core.session = thread.to_string();
                     let restored = self.core.open.resume.is_some();
                     if restored {
-                        Self::history(&result["thread"], out);
+                        self.history(&result["thread"], out);
                     }
                     self.core.phase = Phase::Idle;
                     out.event(Event::Ready {
@@ -672,18 +883,19 @@ impl Dialect for CodexDialect {
             };
             let answers = offered(["accept", "acceptForSession", "decline"]);
             match method {
-                "item/commandExecution/requestApproval" => {
-                    let title = params["command"].as_str().or(params["reason"].as_str());
-                    self.core.approval(
-                        request,
-                        title.unwrap_or("executar um comando"),
-                        answers,
-                        out,
-                    );
-                }
-                "item/fileChange/requestApproval" => {
-                    let title = params["reason"].as_str().unwrap_or("alterar arquivos");
-                    self.core.approval(request, title, answers, out);
+                "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
+                    let known = params["itemId"].as_str().and_then(|id| self.titles.get(id));
+                    let title = known
+                        .map(String::as_str)
+                        .or(params["command"].as_str())
+                        .or(params["reason"].as_str())
+                        .unwrap_or(if method.starts_with("item/fileChange") {
+                            "alterar arquivos"
+                        } else {
+                            "executar um comando"
+                        })
+                        .to_string();
+                    self.core.approval(request, &title, answers, out);
                 }
                 _ => out.refuse(request),
             }
@@ -705,18 +917,21 @@ impl Dialect for CodexDialect {
                     .extend(text_of(&params["delta"]).map(Event::Thought));
             }
             "item/started" => {
-                if let Some((id, title, kind, status)) = Self::tool(&params["item"]) {
-                    out.event(Event::Tool {
-                        id,
-                        title,
-                        kind,
-                        status,
-                    });
+                if let Some(tool) = self.tool(&params["item"]) {
+                    // O pedido de aprovação cita o item pelo identificador.
+                    self.titles.insert(tool.id.clone(), tool.title.clone());
+                    out.event(tool.started());
                 }
             }
             "item/completed" => {
-                if let Some((id, _, _, status)) = Self::tool(&params["item"]) {
-                    out.event(Event::ToolUpdate { id, status });
+                if let Some(tool) = self.tool(&params["item"]) {
+                    self.titles.remove(&tool.id);
+                    out.event(Event::ToolUpdate {
+                        id: tool.id,
+                        status: Some(tool.status),
+                        title: None,
+                        detail: Some(tool.detail).filter(|detail| !detail.is_empty()),
+                    });
                 }
             }
             "thread/tokenUsage/updated" => out.event(Event::Usage {
@@ -1010,6 +1225,117 @@ mod tests {
             out.send,
             [json!({"jsonrpc": "2.0", "id": 77,
                     "result": {"outcome": {"outcome": "selected", "optionId": "c"}}})]
+        );
+    }
+
+    #[test]
+    fn output_loses_its_fence_and_keeps_its_end() {
+        assert_eq!(
+            output("```console\num\ntrês\n```"),
+            Some(Detail::Output("um\ntrês".into()))
+        );
+        assert_eq!(
+            output("sem cerca\n"),
+            Some(Detail::Output("sem cerca".into()))
+        );
+        assert_eq!(output("  \n"), None);
+        // Caracteres de controle não passam; de uma saída longa fica o fim.
+        assert_eq!(
+            output("a\u{1b}[31mb\tc"),
+            Some(Detail::Output("a [31mb c".into()))
+        );
+        let long: String = (0..500).map(|n| format!("linha {n}\n")).collect();
+        let Some(Detail::Output(kept)) = output(&long) else {
+            panic!("saída");
+        };
+        assert_eq!(kept.lines().count(), MAX_OUTPUT_LINES);
+        assert_eq!(kept.lines().last(), Some("linha 499"));
+    }
+
+    #[test]
+    fn a_diff_comes_from_two_texts_or_from_the_unified_format() {
+        let lines = |detail: Detail| match detail {
+            Detail::Diff { lines, .. } => lines
+                .into_iter()
+                .map(|(sign, text)| {
+                    let mark = match sign {
+                        Sign::Same => ' ',
+                        Sign::Added => '+',
+                        Sign::Removed => '-',
+                    };
+                    format!("{mark}{text}")
+                })
+                .collect::<Vec<_>>(),
+            Detail::Output(_) => panic!("diff"),
+        };
+        assert_eq!(
+            lines(diff_texts(
+                "a".into(),
+                "um\ndois\nquatro",
+                "um\ntrês\nquatro\ncinco"
+            )),
+            [" um", "-dois", "+três", " quatro", "+cinco"]
+        );
+        // Um arquivo novo é todo acrescentado; um apagado, todo retirado.
+        assert_eq!(
+            lines(diff_texts("a".into(), "", "um\ndois\n")),
+            ["+um", "+dois"]
+        );
+        assert_eq!(lines(diff_texts("a".into(), "um\n", "")), ["-um"]);
+        assert_eq!(
+            lines(diff_unified(
+                "a".into(),
+                "@@ -1,2 +1,2 @@\n um\n-dois\n+três\n"
+            )),
+            [" um", "-dois", "+três"]
+        );
+        // Fora do diretório de trabalho, o caminho fica inteiro.
+        let cwd = std::path::Path::new("/projeto");
+        assert_eq!(shown_path("/projeto/src/a.rs", cwd), "src/a.rs");
+        assert_eq!(shown_path("/outro/a.rs", cwd), "/outro/a.rs");
+    }
+
+    #[test]
+    fn codex_names_a_change_by_its_files_and_asks_approval_for_that() {
+        let mut dialect = CodexDialect::new(open());
+        opened(&mut dialect, json!({"thread": {"id": "t1"}}));
+        let mut out = Out::default();
+        dialect.on_command(Command::Prompt("crie".into()), &mut out);
+        let item = json!({"type": "fileChange", "id": "f1", "status": "inProgress", "changes": [
+            {"path": "/projeto/nota.txt", "kind": {"type": "add"}, "diff": "um\ndois\n"},
+            {"path": "/projeto/velho.txt", "kind": {"type": "delete"}, "diff": "x\n"}]});
+        let mut out = Out::default();
+        dialect.on_agent(
+            &json!({"method": "item/started", "params": {"item": item}}),
+            &mut out,
+        );
+        // O pedido de aprovação só cita o item: o título vem do que se sabe dele.
+        dialect.on_agent(
+            &json!({"id": 9, "method": "item/fileChange/requestApproval",
+                    "params": {"itemId": "f1", "reason": null}}),
+            &mut out,
+        );
+        let [
+            Event::Tool { title, detail, .. },
+            Event::Approval { title: asked, .. },
+        ] = out.events.as_slice()
+        else {
+            panic!("{:?}", out.events);
+        };
+        assert_eq!(title, "alterar nota.txt, velho.txt");
+        assert_eq!(asked, title);
+        assert_eq!(
+            detail,
+            &[
+                Detail::Diff {
+                    path: "nota.txt".into(),
+                    lines: vec![(Sign::Added, "um".into()), (Sign::Added, "dois".into())],
+                },
+                Detail::Diff {
+                    path: "velho.txt".into(),
+                    lines: vec![(Sign::Removed, "x".into())],
+                },
+            ]
         );
     }
 

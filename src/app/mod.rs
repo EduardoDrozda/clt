@@ -407,6 +407,8 @@ pub enum Action {
     Approve(crate::acp::chat::Choice),
     /// Interrompe o turno da aba de chat ativa.
     CancelTurn,
+    /// Abre ou recolhe as saídas e os diffs da aba de chat ativa.
+    ToggleDetails,
     /// Envia o rascunho ao terminal da aba ativa.
     SubmitPrompt,
     ToggleSidebar,
@@ -997,6 +999,7 @@ impl App {
             }
             Action::Approve(choice) => self.approve(choice),
             Action::CancelTurn => self.cancel_turn(),
+            Action::ToggleDetails => self.toggle_details(),
             Action::FocusNavigation => self.set_mode(Mode::Navigation),
             Action::FocusInput => self.set_mode(Mode::Input),
             Action::FocusNext => {
