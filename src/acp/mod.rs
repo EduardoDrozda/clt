@@ -9,6 +9,7 @@
 //! Não depende da TUI.
 
 pub mod appserver;
+pub mod chat;
 pub mod fake;
 pub mod launch;
 pub mod usage;
@@ -152,25 +153,23 @@ impl Initialized {
     }
 }
 
-/// Uma conexão com um agente. O processo é encerrado quando ela é solta.
-pub struct Client {
+/// O processo de um agente e o caminho para escrever nele. O que o agente
+/// escreve é entregue, mensagem por mensagem, a quem abriu. O processo é
+/// encerrado quando isto é solto.
+pub struct Wire {
     child: Child,
     stdin: Option<ChildStdin>,
-    incoming: Receiver<Value>,
-    next_id: u64,
-    notifications: Vec<Notification>,
 }
 
-impl Client {
-    /// Abre o agente com o ambiente limpo.
-    pub fn start(launch: &Launch) -> Result<Self, AcpError> {
-        Self::start_with(launch, |name| std::env::var_os(name))
-    }
-
-    /// Como [`Client::start`], lendo o ambiente por `inherited`.
-    pub fn start_with(
+impl Wire {
+    /// Abre o agente com o ambiente limpo. `on_message` recebe cada
+    /// mensagem JSON do agente, em outra linha de execução; `on_end` é
+    /// chamado uma vez, quando a saída dele fecha.
+    pub fn open(
         launch: &Launch,
         inherited: impl Fn(&str) -> Option<OsString>,
+        mut on_message: impl FnMut(Value) -> bool + Send + 'static,
+        on_end: impl FnOnce() + Send + 'static,
     ) -> Result<Self, AcpError> {
         let blocked = paid_vars(launch.env.iter().map(|(name, _)| name.as_str()));
         if !blocked.is_empty() {
@@ -201,27 +200,25 @@ impl Client {
             let _ = child.wait();
             return Err(AcpError::Closed);
         };
-        let (sender, incoming) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 // O que não é JSON (um aviso solto na saída) é ignorado.
                 if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && sender.send(value).is_err()
+                    && !on_message(value)
                 {
                     break;
                 }
             }
+            on_end();
         });
         Ok(Self {
             child,
             stdin: Some(stdin),
-            incoming,
-            next_id: 0,
-            notifications: Vec::new(),
         })
     }
 
-    fn send(&mut self, message: &Value) -> Result<(), AcpError> {
+    /// Escreve uma mensagem para o agente.
+    pub fn send(&mut self, message: &Value) -> Result<(), AcpError> {
         let stdin = self.stdin.as_mut().ok_or(AcpError::Closed)?;
         let mut line = message.to_string();
         line.push('\n');
@@ -229,6 +226,54 @@ impl Client {
             .write_all(line.as_bytes())
             .and_then(|()| stdin.flush())
             .map_err(|_| AcpError::Closed)
+    }
+}
+
+impl Drop for Wire {
+    fn drop(&mut self) {
+        // Fechar a entrada é o pedido educado; o encerramento garante.
+        self.stdin = None;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Uma conexão com um agente, para perguntas com resposta.
+pub struct Client {
+    wire: Wire,
+    incoming: Receiver<Value>,
+    next_id: u64,
+    notifications: Vec<Notification>,
+}
+
+impl Client {
+    /// Abre o agente com o ambiente limpo.
+    pub fn start(launch: &Launch) -> Result<Self, AcpError> {
+        Self::start_with(launch, |name| std::env::var_os(name))
+    }
+
+    /// Como [`Client::start`], lendo o ambiente por `inherited`.
+    pub fn start_with(
+        launch: &Launch,
+        inherited: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<Self, AcpError> {
+        let (sender, incoming) = mpsc::channel();
+        let wire = Wire::open(
+            launch,
+            inherited,
+            move |value| sender.send(value).is_ok(),
+            || {},
+        )?;
+        Ok(Self {
+            wire,
+            incoming,
+            next_id: 0,
+            notifications: Vec::new(),
+        })
+    }
+
+    fn send(&mut self, message: &Value) -> Result<(), AcpError> {
+        self.wire.send(message)
     }
 
     /// Envia uma notificação (sem resposta), como `session/cancel`.
@@ -334,15 +379,6 @@ impl Client {
                 .filter_map(|method| text(&method["id"]))
                 .collect(),
         })
-    }
-}
-
-impl Drop for Client {
-    fn drop(&mut self) {
-        // Fechar a entrada é o pedido educado; o encerramento garante.
-        self.stdin = None;
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

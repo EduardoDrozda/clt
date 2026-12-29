@@ -46,7 +46,7 @@
 ```sh
 cargo fmt --check
 cargo clippy --all-targets      # sem avisos
-cargo test                      # 824 testes, ~15 s depois de compilado
+cargo test                      # 841 testes, ~15 s depois de compilado
 cargo test --test engine        # só uma suíte
 ```
 
@@ -102,6 +102,18 @@ da conta, o arquivo gravado e a seção "Assinaturas" da janela `/usage`,
 com a barra na cor de atenção, e o Codex lido pelo servidor dele (o
 fictício fala os dois protocolos), inclusive o login por chave de API, que
 não é mostrado como assinatura. Nenhum deles abre um agente real.
+
+Com a conversa ([ADR-114](DECISIONS.md#adr-114)): **841 ao todo** — 481 de
+unidade e 11 de integração novos em `tests/chat.rs`. Cada cenário de
+`tests/chat.rs` roda duas vezes, pelo ACP e pelo servidor do Codex, contra
+o mesmo agente fictício, e espera os mesmos acontecimentos: resposta em
+pedaços, aprovação (permitir, permitir sempre, recusar), resposta que o
+agente não ofereceu, cancelamento no meio da resposta e com aprovação à
+espera, turno que falha, recusa, retomada com histórico, conversa que não
+abre, agente que sai e a recusa de variáveis de cobrança. Os de unidade
+conferem as mensagens escritas por cada dialeto — entre elas, que o Codex
+é aberto só com o diretório. O exemplo `conversa` é o único que fala com
+um agente real, e só roda à mão.
 
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como

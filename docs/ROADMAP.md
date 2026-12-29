@@ -921,9 +921,11 @@ alternativa.
   ([ADR-112](DECISIONS.md#adr-112)), também na janela `/usage`. O comando
   foi conferido com os três agentes reais, sem prompts; a janela, só com o
   agente fictício.
-- **V2.2 — Conversa por ACP no domínio.** Sessão, prompt, respostas em
-  pedaços, chamadas de ferramenta e cancelamento como eventos do CLT, sem
-  interface.
+- **V2.2 — Conversa no domínio · feita, aguardando aceite.** `acp::chat`
+  ([ADR-114](DECISIONS.md#adr-114)): abrir, enviar, receber em pedaços,
+  ferramentas, aprovação, cancelamento e retomada como acontecimentos do
+  CLT, iguais nos dois protocolos, sem interface. Conferida com os três
+  agentes reais (um prompt curto cada).
 - **V2.3 — Chat próprio na interface.** O chat de um agente ACP desenhado
   pelo CLT, no lugar do terminal do CLI.
 - **V2.4 — Aprovações, modos, modelos e esforço** pelas opções da sessão.

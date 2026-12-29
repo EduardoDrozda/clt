@@ -1,5 +1,9 @@
-//! Agente ACP fictício, para os testes: responde ao `initialize`, à conta, à
-//! cota e à abertura de sessão com dados fixos, sem rede e sem conta.
+//! Agente fictício, para os testes: fala ACP ou, com `app_server`, o
+//! protocolo do servidor do Codex. Responde à conta, à cota e à abertura de
+//! conversa com dados fixos, sem rede e sem conta, e conduz turnos conforme
+//! o texto do prompt: `aprovar` (pede aprovação para um comando), `demorar`
+//! (responde até ser interrompido), `falhar` e `recusar`; qualquer outro
+//! texto recebe "pong" em dois pedaços.
 //!
 //! É acionado por `clt sim acp`.
 
@@ -59,18 +63,98 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
     // Um aviso solto, que o cliente deve ignorar.
     send(Value::String("aviso que não é uma mensagem".into()))?;
     let mut session_open = false;
+    // O turno que ficou à espera: de uma aprovação ou de uma interrupção.
+    let mut waiting: Option<Value> = None;
     let limits = |name: &str| {
         json!({"poolId": name, "label": "Plano", "state": "available", "meters": [
             {"meterId": "seven_day", "label": "Limite semanal", "usedPercent": options.used,
              "window": "P7D", "resetsAt": "2030-01-01T00:00:00Z"}]})
     };
+    let update = |update: Value| {
+        json!({"jsonrpc": "2.0", "method": "session/update",
+               "params": {"sessionId": "sessao-ficticia", "update": update}})
+    };
+    let chunk = |kind: &str, text: &str| {
+        update(json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}}))
+    };
+    let note =
+        |method: &str, params: Value| json!({"jsonrpc": "2.0", "method": method, "params": params});
+    let ended = |status: &str| {
+        let mut turn = json!({"id": "turno-1", "status": status});
+        if status == "failed" {
+            turn["error"] = json!({"message": "limite esgotado"});
+        }
+        note(
+            "turn/completed",
+            json!({"threadId": "conversa-ficticia", "turn": turn}),
+        )
+    };
+    let command = |status: &str| json!({"type": "commandExecution", "id": "cmd-1", "command": "echo ok", "status": status});
     for line in stdin.lock().lines() {
         let Ok(message) = serde_json::from_str::<Value>(&line?) else {
             continue;
         };
-        let (Some(method), Some(id)) = (message["method"].as_str(), message.get("id")) else {
+        let Some(method) = message["method"].as_str() else {
+            // A resposta de quem conversa ao pedido de aprovação.
+            if message["id"] != "aprovacao-1" {
+                continue;
+            }
+            let Some(prompt) = waiting.take() else {
+                continue;
+            };
+            if options.app_server {
+                match message["result"]["decision"].as_str() {
+                    Some("cancel") => send(ended("interrupted"))?,
+                    decision => {
+                        let allowed = matches!(decision, Some("accept" | "acceptForSession"));
+                        let (status, said) = if allowed {
+                            ("completed", "feito")
+                        } else {
+                            ("declined", "recusado")
+                        };
+                        send(note("item/completed", json!({"item": command(status)})))?;
+                        send(note("item/agentMessage/delta", json!({"delta": said})))?;
+                        send(ended("completed"))?;
+                    }
+                }
+                continue;
+            }
+            let outcome = &message["result"]["outcome"];
+            if outcome["outcome"] == "cancelled" {
+                send(
+                    json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "cancelled"}}),
+                )?;
+                continue;
+            }
+            let allowed = matches!(outcome["optionId"].as_str(), Some("sim" | "sempre"));
+            let (status, said) = if allowed {
+                ("completed", "feito")
+            } else {
+                ("failed", "recusado")
+            };
+            send(update(
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "ferramenta-1", "status": status}),
+            ))?;
+            send(chunk("agent_message_chunk", said))?;
+            send(json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}}))?;
             continue;
         };
+        let Some(id) = message.get("id") else {
+            // Notificações: só o cancelamento do ACP pede alguma coisa.
+            if method == "session/cancel"
+                && let Some(prompt) = waiting.take()
+            {
+                send(
+                    json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "cancelled"}}),
+                )?;
+            }
+            continue;
+        };
+        let said = message["params"]["prompt"][0]["text"]
+            .as_str()
+            .or(message["params"]["input"][0]["text"].as_str())
+            .unwrap_or("")
+            .to_string();
         let result = match method {
             "initialize" if options.app_server => Ok(json!({"userAgent": "codex-ficticio"})),
             "account/read" if options.logged_out => Ok(json!({"account": null})),
@@ -91,6 +175,65 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                     json!({"rateLimits": limit, "rateLimitsByLimitId": {"codex": limit},
                           "accountId": "conta-ficticia"}),
                 )
+            }
+            "thread/start" => Ok(
+                json!({"thread": {"id": "conversa-ficticia", "turns": []}, "model": "modelo-ficticio"}),
+            ),
+            "thread/resume" if message["params"]["threadId"] != "conversa-ficticia" => {
+                Err(json!({"code": -32600, "message": "conversa não encontrada"}))
+            }
+            "thread/resume" => Ok(
+                json!({"thread": {"id": "conversa-ficticia", "turns": [{"id": "turno-0", "items": [
+                    {"type": "userMessage", "id": "u1", "content": [{"type": "text", "text": "olá"}]},
+                    {"type": "reasoning", "id": "r1", "summary": [], "content": []},
+                    {"type": "agentMessage", "id": "a1", "text": "oi"},
+                    {"type": "commandExecution", "id": "c1", "command": "ls", "status": "completed"},
+                ]}]}}),
+            ),
+            "turn/start" => {
+                send(
+                    json!({"jsonrpc": "2.0", "id": id, "result": {"turn": {"id": "turno-1", "status": "inProgress"}}}),
+                )?;
+                send(note("turn/started", json!({"turn": {"id": "turno-1"}})))?;
+                if said.contains("aprovar") {
+                    send(note("item/started", json!({"item": command("inProgress")})))?;
+                    send(json!({"jsonrpc": "2.0", "id": "aprovacao-1",
+                        "method": "item/commandExecution/requestApproval",
+                        "params": {"threadId": "conversa-ficticia", "turnId": "turno-1", "itemId": "cmd-1",
+                                   "command": "echo ok", "startedAtMs": 0}}))?;
+                    waiting = Some(id.clone());
+                } else if said.contains("demorar") {
+                    send(note("item/agentMessage/delta", json!({"delta": "1\n"})))?;
+                    waiting = Some(id.clone());
+                } else if said.contains("falhar") {
+                    send(ended("failed"))?;
+                } else {
+                    send(note(
+                        "item/reasoning/summaryTextDelta",
+                        json!({"delta": "pensando"}),
+                    ))?;
+                    send(note(
+                        "item/started",
+                        json!({"item": {"type": "agentMessage", "id": "a2", "text": ""}}),
+                    ))?;
+                    send(note("item/agentMessage/delta", json!({"delta": "po"})))?;
+                    send(note("item/agentMessage/delta", json!({"delta": "ng"})))?;
+                    send(note(
+                        "thread/tokenUsage/updated",
+                        json!({"tokenUsage": {
+                        "last": {"totalTokens": 1200}, "total": {"totalTokens": 1200},
+                        "modelContextWindow": 200_000}}),
+                    ))?;
+                    send(ended("completed"))?;
+                }
+                continue;
+            }
+            "turn/interrupt" => {
+                send(json!({"jsonrpc": "2.0", "id": id, "result": {}}))?;
+                if waiting.take().is_some() {
+                    send(ended("interrupted"))?;
+                }
+                continue;
             }
             "initialize" => {
                 let mut capabilities = json!({
@@ -127,13 +270,8 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 _ => json!({"pools": []}),
             }),
             "session/new" => {
-                send(
-                    json!({"jsonrpc": "2.0", "method": "session/update", "params": {
-                        "sessionId": "sessao-ficticia",
-                        "update": {"sessionUpdate": "available_commands_update",
-                                   "availableCommands": [{"name": "status", "description": "Estado"}]},
-                    }}),
-                )?;
+                send(update(json!({"sessionUpdate": "available_commands_update",
+                    "availableCommands": [{"name": "status", "description": "Estado"}]})))?;
                 if options.asks {
                     send(
                         json!({"jsonrpc": "2.0", "id": "pedido-1", "method": "fs/read_text_file",
@@ -142,6 +280,50 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 }
                 session_open = true;
                 Ok(json!({"sessionId": "sessao-ficticia"}))
+            }
+            "session/load" if message["params"]["sessionId"] != "sessao-ficticia" => {
+                Err(json!({"code": -32002, "message": "sessão não encontrada"}))
+            }
+            "session/load" => {
+                send(chunk("user_message_chunk", "olá"))?;
+                send(chunk("agent_message_chunk", "oi"))?;
+                session_open = true;
+                Ok(json!({}))
+            }
+            "session/prompt" if said.contains("aprovar") => {
+                send(update(
+                    json!({"sessionUpdate": "tool_call", "toolCallId": "ferramenta-1",
+                    "title": "echo ok", "kind": "execute", "status": "pending"}),
+                ))?;
+                send(
+                    json!({"jsonrpc": "2.0", "id": "aprovacao-1", "method": "session/request_permission",
+                    "params": {"sessionId": "sessao-ficticia",
+                        "toolCall": {"toolCallId": "ferramenta-1", "title": "echo ok"},
+                        "options": [
+                            {"optionId": "sim", "name": "Permitir", "kind": "allow_once"},
+                            {"optionId": "sempre", "name": "Sempre", "kind": "allow_always"},
+                            {"optionId": "nao", "name": "Recusar", "kind": "reject_once"}]}}),
+                )?;
+                waiting = Some(id.clone());
+                continue;
+            }
+            "session/prompt" if said.contains("demorar") => {
+                send(chunk("agent_message_chunk", "1\n"))?;
+                waiting = Some(id.clone());
+                continue;
+            }
+            "session/prompt" if said.contains("falhar") => {
+                Err(json!({"code": -32003, "message": "limite esgotado"}))
+            }
+            "session/prompt" if said.contains("recusar") => Ok(json!({"stopReason": "refusal"})),
+            "session/prompt" => {
+                send(chunk("agent_thought_chunk", "pensando"))?;
+                send(chunk("agent_message_chunk", "po"))?;
+                send(chunk("agent_message_chunk", "ng"))?;
+                send(update(
+                    json!({"sessionUpdate": "usage_update", "used": 1200, "size": 200_000}),
+                ))?;
+                Ok(json!({"stopReason": "end_turn"}))
             }
             "session/close" => {
                 session_open = false;

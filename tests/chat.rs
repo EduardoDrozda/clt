@@ -1,0 +1,381 @@
+//! A conversa com um agente, nos dois protocolos, contra o agente fictício
+//! do simulador (`clt sim acp`). Cada cenário roda igual pelo ACP e pelo
+//! servidor do Codex: quem conversa não vê a diferença. Nenhum agente real
+//! é aberto e nenhum prompt sai da máquina.
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use clt::acp::Launch;
+use clt::acp::chat::{Choice, Command, Conversation, Event, Open, Stop, ToolStatus};
+use clt::agents::Provider;
+
+/// Os dois caminhos: ACP (como o Claude Code e o Antigravity) e o servidor
+/// do Codex, com a conversa que o fictício de cada um sabe retomar.
+const BOTH: [(Provider, &str); 2] = [
+    (Provider::Claude, "sessao-ficticia"),
+    (Provider::Codex, "conversa-ficticia"),
+];
+
+struct Talk {
+    conversation: Conversation,
+    events: Receiver<Event>,
+    seen: Vec<Event>,
+}
+
+fn launch(provider: Provider, extra: &[&str]) -> Launch {
+    let mut launch = Launch::new(common::clt_bin());
+    launch.args = vec!["sim".to_string(), "acp".to_string()];
+    if provider == Provider::Codex {
+        launch.args.push("--app-server".to_string());
+    }
+    launch.args.extend(extra.iter().map(|arg| arg.to_string()));
+    launch
+}
+
+fn open(provider: Provider, resume: Option<&str>, extra: &[&str]) -> Talk {
+    let (sender, events) = mpsc::channel();
+    let how = Open {
+        cwd: PathBuf::from("/tmp"),
+        resume: resume.map(str::to_string),
+    };
+    let conversation = Conversation::open(provider, &launch(provider, extra), how, move |event| {
+        let _ = sender.send(event);
+    })
+    .expect("abrir a conversa");
+    Talk {
+        conversation,
+        events,
+        seen: Vec::new(),
+    }
+}
+
+impl Talk {
+    /// Espera até `wanted` chegar e devolve tudo o que veio desde a última
+    /// espera, com ele no fim.
+    fn until(&mut self, wanted: impl Fn(&Event) -> bool) -> Vec<Event> {
+        let deadline = Instant::now() + common::TIMEOUT;
+        let from = self.seen.len();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.events.recv_timeout(left) {
+                Ok(event) => {
+                    let found = wanted(&event);
+                    self.seen.push(event);
+                    if found {
+                        return self.seen[from..].to_vec();
+                    }
+                }
+                Err(_) => panic!(
+                    "o evento esperado não chegou; vieram: {:?}",
+                    &self.seen[from..]
+                ),
+            }
+        }
+    }
+
+    fn ready(&mut self) -> Vec<Event> {
+        self.until(|event| matches!(event, Event::Ready { .. }))
+    }
+
+    fn turn_end(&mut self) -> Vec<Event> {
+        self.until(|event| matches!(event, Event::TurnEnded(_)))
+    }
+
+    fn prompt(&self, text: &str) {
+        self.conversation.send(Command::Prompt(text.to_string()));
+    }
+
+    /// Nada mais chega por um instante.
+    fn quiet(&self) {
+        let extra = self.events.recv_timeout(Duration::from_millis(150));
+        assert!(extra.is_err(), "não se esperava mais nada: {extra:?}");
+    }
+}
+
+#[test]
+fn a_prompt_is_answered_in_pieces_and_the_turn_ends() {
+    for (provider, session) in BOTH {
+        let mut talk = open(provider, None, &[]);
+        let opening = talk.ready();
+        let ready = Event::Ready {
+            session: session.to_string(),
+            restored: false,
+        };
+        assert_eq!(opening.last(), Some(&ready), "{provider:?}");
+        // Só o ACP anuncia comandos internos.
+        let commands = opening.contains(&Event::Commands(vec!["status".to_string()]));
+        assert_eq!(commands, provider != Provider::Codex);
+
+        talk.prompt("oi");
+        let turn = talk.turn_end();
+        assert_eq!(
+            turn,
+            [
+                Event::Thought("pensando".into()),
+                Event::Message("po".into()),
+                Event::Message("ng".into()),
+                Event::Usage {
+                    used: Some(1200),
+                    window: Some(200_000)
+                },
+                Event::TurnEnded(Stop::Completed),
+            ],
+            "{provider:?}"
+        );
+
+        // A conversa segue: outro prompt, outro turno.
+        talk.prompt("de novo");
+        assert_eq!(
+            talk.turn_end().last(),
+            Some(&Event::TurnEnded(Stop::Completed))
+        );
+    }
+}
+
+#[test]
+fn an_approval_is_asked_and_the_answer_decides() {
+    for (provider, _) in BOTH {
+        for (choice, status, said) in [
+            (Choice::AllowOnce, ToolStatus::Done, "feito"),
+            (Choice::AllowAlways, ToolStatus::Done, "feito"),
+            (Choice::Deny, ToolStatus::Failed, "recusado"),
+        ] {
+            let mut talk = open(provider, None, &[]);
+            talk.ready();
+            talk.prompt("aprovar");
+            let asked = talk.until(|event| matches!(event, Event::Approval { .. }));
+            let [
+                Event::Tool { id, title, .. },
+                Event::Approval {
+                    id: approval,
+                    title: what,
+                    choices,
+                },
+            ] = asked.as_slice()
+            else {
+                panic!("{provider:?}: {asked:?}");
+            };
+            assert_eq!((title.as_str(), what.as_str()), ("echo ok", "echo ok"));
+            assert_eq!(
+                choices,
+                &[Choice::AllowOnce, Choice::AllowAlways, Choice::Deny]
+            );
+            // Enquanto ninguém responde, o agente espera.
+            talk.quiet();
+
+            talk.conversation.send(Command::Answer {
+                id: *approval,
+                choice,
+            });
+            let rest = talk.turn_end();
+            assert_eq!(
+                rest,
+                [
+                    Event::ToolUpdate {
+                        id: id.clone(),
+                        status
+                    },
+                    Event::Message(said.into()),
+                    Event::TurnEnded(Stop::Completed),
+                ],
+                "{provider:?} {choice:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_turn_is_cancelled_while_the_agent_answers() {
+    for (provider, _) in BOTH {
+        let mut talk = open(provider, None, &[]);
+        talk.ready();
+        talk.prompt("demorar");
+        talk.until(|event| event == &Event::Message("1\n".into()));
+        // Um prompt no meio do turno não é enviado.
+        talk.prompt("outro");
+        talk.until(|event| event == &Event::Rejected("o agente ainda está respondendo".into()));
+
+        talk.conversation.send(Command::Cancel);
+        assert_eq!(
+            talk.turn_end(),
+            [Event::TurnEnded(Stop::Cancelled)],
+            "{provider:?}"
+        );
+
+        // Depois do cancelamento a conversa continua valendo.
+        talk.prompt("oi");
+        assert_eq!(
+            talk.turn_end().last(),
+            Some(&Event::TurnEnded(Stop::Completed))
+        );
+    }
+}
+
+#[test]
+fn cancelling_withdraws_a_pending_approval() {
+    for (provider, _) in BOTH {
+        let mut talk = open(provider, None, &[]);
+        talk.ready();
+        talk.prompt("aprovar");
+        talk.until(|event| matches!(event, Event::Approval { .. }));
+        talk.conversation.send(Command::Cancel);
+        assert_eq!(
+            talk.turn_end(),
+            [
+                Event::ApprovalWithdrawn { id: 1 },
+                Event::TurnEnded(Stop::Cancelled)
+            ],
+            "{provider:?}"
+        );
+        // A resposta atrasada já não vale nada.
+        talk.conversation.send(Command::Answer {
+            id: 1,
+            choice: Choice::AllowOnce,
+        });
+        talk.until(|event| {
+            event == &Event::Rejected("esse pedido de aprovação já não vale".into())
+        });
+    }
+}
+
+#[test]
+fn an_answer_the_agent_did_not_offer_is_not_sent() {
+    for (provider, _) in BOTH {
+        let mut talk = open(provider, None, &[]);
+        talk.ready();
+        talk.prompt("aprovar");
+        talk.until(|event| matches!(event, Event::Approval { .. }));
+        talk.conversation.send(Command::Answer {
+            id: 1,
+            choice: Choice::DenyAlways,
+        });
+        talk.until(|event| event == &Event::Rejected("o agente não ofereceu essa resposta".into()));
+        // O pedido continua à espera de uma resposta que valha.
+        talk.conversation.send(Command::Answer {
+            id: 1,
+            choice: Choice::Deny,
+        });
+        assert_eq!(
+            talk.turn_end().last(),
+            Some(&Event::TurnEnded(Stop::Completed))
+        );
+    }
+}
+
+#[test]
+fn a_failed_turn_says_why_and_the_conversation_goes_on() {
+    for (provider, _) in BOTH {
+        let mut talk = open(provider, None, &[]);
+        talk.ready();
+        talk.prompt("falhar");
+        assert_eq!(
+            talk.turn_end(),
+            [Event::TurnEnded(Stop::Failed("limite esgotado".into()))],
+            "{provider:?}"
+        );
+        talk.prompt("oi");
+        assert_eq!(
+            talk.turn_end().last(),
+            Some(&Event::TurnEnded(Stop::Completed))
+        );
+    }
+}
+
+#[test]
+fn a_refusal_is_told_apart_from_a_finished_turn() {
+    let mut talk = open(Provider::Claude, None, &[]);
+    talk.ready();
+    talk.prompt("recusar");
+    assert_eq!(talk.turn_end(), [Event::TurnEnded(Stop::Refused)]);
+}
+
+#[test]
+fn a_conversation_is_restored_with_its_history() {
+    for (provider, session) in BOTH {
+        let mut talk = open(provider, Some(session), &[]);
+        let history = talk.ready();
+        let mut expected = vec![Event::User("olá".into()), Event::Message("oi".into())];
+        if provider == Provider::Codex {
+            expected.push(Event::Tool {
+                id: "c1".into(),
+                title: "ls".into(),
+                kind: "commandExecution".into(),
+                status: ToolStatus::Done,
+            });
+        }
+        expected.push(Event::Ready {
+            session: session.to_string(),
+            restored: true,
+        });
+        assert_eq!(history, expected, "{provider:?}");
+
+        // E segue de onde parou.
+        talk.prompt("oi");
+        assert_eq!(
+            talk.turn_end().last(),
+            Some(&Event::TurnEnded(Stop::Completed))
+        );
+    }
+}
+
+#[test]
+fn a_conversation_that_cannot_be_opened_closes_with_the_reason() {
+    for (provider, _) in BOTH {
+        let mut talk = open(provider, Some("nao-existe"), &[]);
+        let closed = talk.until(|event| matches!(event, Event::Closed(_)));
+        let [Event::Closed(why)] = closed.as_slice() else {
+            panic!("{provider:?}: {closed:?}");
+        };
+        assert!(why.starts_with("abrir a conversa: "), "{why}");
+        // Depois de fechada, nada mais é aceito nem sai.
+        talk.prompt("oi");
+        talk.quiet();
+    }
+
+    let mut other = open(Provider::Claude, None, &["--protocol", "7"]);
+    let closed = other.until(|event| matches!(event, Event::Closed(_)));
+    assert_eq!(
+        closed,
+        [Event::Closed(
+            "o agente fala outra versão do protocolo (7)".into()
+        )]
+    );
+}
+
+#[test]
+fn an_agent_that_exits_closes_the_conversation() {
+    for (provider, _) in BOTH {
+        let (sender, events) = mpsc::channel();
+        let how = Open {
+            cwd: PathBuf::from("/tmp"),
+            resume: None,
+        };
+        let mut gone = Launch::new("/bin/sh");
+        gone.args = vec!["-c".to_string(), "exit 0".to_string()];
+        let conversation = Conversation::open(provider, &gone, how, move |event| {
+            let _ = sender.send(event);
+        })
+        .expect("abrir");
+        let event = events.recv_timeout(common::TIMEOUT).expect("um evento");
+        assert!(matches!(event, Event::Closed(_)), "{event:?}");
+        drop(conversation);
+    }
+}
+
+#[test]
+fn a_launch_with_a_billing_variable_never_starts() {
+    let mut launch = launch(Provider::Claude, &[]);
+    launch.env.push(("ANTHROPIC_API_KEY".into(), "x".into()));
+    let how = Open {
+        cwd: PathBuf::from("/tmp"),
+        resume: None,
+    };
+    let refused = Conversation::open(Provider::Claude, &launch, how, |_| {});
+    assert!(
+        matches!(refused, Err(clt::acp::AcpError::Blocked(names)) if names == ["ANTHROPIC_API_KEY"])
+    );
+}

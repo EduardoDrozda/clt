@@ -5624,3 +5624,52 @@ pacotes npm.
 - Não testados no servidor do Codex: mudanças de arquivo com aprovação,
   servidores MCP, imagens, troca de modelo no meio da conversa e o
   comportamento com o limite esgotado.
+
+<a id="adr-114"></a>
+
+## ADR-114 — A conversa com um agente: uma interface, dois protocolos
+
+**Contexto.** Depois do [ADR-113](#adr-113), o Codex conversa pelo servidor
+dele e o Claude Code e o Antigravity por ACP. Quem usa a conversa — a
+interface, na próxima fase — não deve saber qual é qual.
+
+**Decisão.**
+
+- **`acp::chat`** define a conversa em termos do CLT: os pedidos
+  (`Command`: enviar um prompt, cancelar, responder a uma aprovação) e os
+  acontecimentos (`Event`: conversa pronta, pedaços da resposta e do
+  raciocínio, ferramenta e mudança de estado dela, pedido de aprovação, uso
+  do contexto, comandos internos, fim de turno, pedido rejeitado, conversa
+  encerrada).
+- **Cada protocolo é um dialeto**: uma máquina de estados que recebe as
+  mensagens do agente e os pedidos, e devolve o que escrever e os
+  acontecimentos. Não abre processo nem espera; por isso é testada
+  mensagem a mensagem. `Conversation` liga um dialeto a um processo, numa
+  linha de execução própria, e entrega os acontecimentos a quem abriu.
+- **O CLT não mexe nas aprovações do agente.** O Codex é aberto só com o
+  diretório: política de aprovação e sandbox ficam como o usuário os tem.
+  Ao ACP, o CLT não oferece arquivos nem terminais. Cada pedido de
+  aprovação é entregue a quem conversa, com as respostas que o agente
+  ofereceu; uma resposta que ele não ofereceu não é enviada. Nada é
+  aprovado por conta própria.
+- **Um pedido do agente que o CLT não atende é recusado, não ignorado**:
+  sem resposta, o agente ficaria esperando.
+- **Cancelar** interrompe o turno (`session/cancel` no ACP, `turn/interrupt`
+  no Codex) e retira as aprovações à espera, respondidas como canceladas.
+- **Retomar** uma conversa entrega o histórico como acontecimentos antes do
+  "pronta" (`session/load` no ACP; `thread/resume` no Codex).
+- **Um prompt por vez**: no meio de um turno, outro prompt é rejeitado com
+  o motivo. Enfileirar fica para a interface decidir.
+
+**Conferido com agentes reais** (2026-12-29, exemplo `conversa`, um prompt
+curto para cada): Codex 0.180.0 pelo servidor dele, Claude Code 2.1.358 e
+Antigravity 1.6.5 por ACP — conversa pronta, resposta, uso e fim de turno.
+
+**Limites.** Só texto: sem imagens, arquivos anexos ou servidores MCP.
+Modelo, esforço e modo ainda não são escolhidos pela conversa (V2.4). O
+conteúdo das ferramentas (a saída de um comando, o diff de uma alteração)
+não é repassado, só o título e o estado. Aprovação, cancelamento e
+retomada foram conferidos com os agentes reais na prova de conceito, por
+scripts avulsos; por esta camada, só com o agente fictício. Não há prazo
+para a abertura: um agente que nunca responda deixa a conversa "abrindo"
+até ser fechada.
