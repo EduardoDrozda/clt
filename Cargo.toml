@@ -5,7 +5,6 @@ edition = "2024"
 rust-version = "1.89"
 description = "CLT — Command Line Team: orquestrador local de agentes de IA, inteiramente no terminal."
 readme = "README.md"
-license = "MIT"
 publish = false
 
 [lib]
