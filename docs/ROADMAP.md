@@ -955,6 +955,10 @@ entregam tarefas pelo terminal.
 
 ## Pedidos fora das fases
 
+- **Chat do Claude Code sem adaptador** — pedido pelo usuário em
+  2026-12-29. **Feito no mesmo dia** ([ADR-120](DECISIONS.md#adr-120)), conferido
+  com o `claude` real em três prompts curtos.
+
 - **Chat como padrão** — pedido pelo usuário em 2026-12-29. **Feito no
   mesmo dia** ([ADR-119](DECISIONS.md#adr-119)): todo perfil usa o chat do
   CLT, os que existiam inclusive; o terminal fica para quem o escolher.

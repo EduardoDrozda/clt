@@ -292,9 +292,9 @@ clt remove-agent QA --yes
   escreve na área de entrada; `Esc` interrompe o agente; um pedido de
   aprovação é respondido com a tecla mostrada nele (`p` permitir, `s`
   sempre, `r` recusar), com a área de entrada vazia. Nada é aprovado
-  sozinho. É o padrão de todo perfil. O Claude Code precisa do executável
-  `claude-agent-acp` no `PATH` — sem ele, a aba abre no terminal e o aviso
-  diz o que falta; o Codex e o Antigravity, só do próprio CLI.
+  sozinho. É o padrão de todo perfil. Os três agentes só precisam do
+  próprio CLI: nenhum adaptador, nenhum Node
+  ([ADR-120](docs/DECISIONS.md#adr-120)).
 - **terminal** — a aba mostra o terminal do CLI. Só para o perfil em que
   você escolher, e é o modo que os planos de equipe usam, seja qual for a
   interface do perfil ([ADR-119](docs/DECISIONS.md#adr-119)).

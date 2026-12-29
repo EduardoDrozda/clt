@@ -5,7 +5,8 @@
 //!
 //! Uso: cargo run --example conversa -- <codex|claude|antigravity> <diretório> <prompt> [ajuste=valor ...]
 //!
-//! Um pedido de aprovação é sempre recusado. Com o prompt vazio (`""`), só
+//! Um pedido de aprovação é recusado, a menos que `CLT_CONVERSA_PERMITIR`
+//! esteja definida (para pastas de teste). Com o prompt vazio (`""`), só
 //! abre a conversa e mostra o que ela oferece, sem enviar nada. Cada
 //! `ajuste=valor` (por exemplo `model=...`) é pedido antes do prompt.
 
@@ -29,8 +30,8 @@ fn main() {
         eprintln!("agente desconhecido: {provider}");
         std::process::exit(2);
     };
-    let Some(found) = launch::detect(provider, std::env::var_os("PATH").as_deref()) else {
-        eprintln!("não encontrado: {}", launch::install_hint(provider));
+    let Some(found) = launch::chat(provider, std::env::var_os("PATH").as_deref()) else {
+        eprintln!("não encontrado: {}", launch::chat_hint(provider));
         std::process::exit(1);
     };
     let (sender, events) = mpsc::channel();
@@ -83,7 +84,12 @@ fn main() {
             }
             Event::Approval { id, .. } => conversation.send(Command::Answer {
                 id,
-                choice: Choice::Deny,
+                // Só numa pasta de teste: `CLT_CONVERSA_PERMITIR=1` permite uma vez.
+                choice: if std::env::var_os("CLT_CONVERSA_PERMITIR").is_some() {
+                    Choice::AllowOnce
+                } else {
+                    Choice::Deny
+                },
             }),
             Event::TurnEnded(_) | Event::Closed(_) => return,
             _ => {}

@@ -1134,33 +1134,24 @@ impl App {
         }
         let cwd = self.chats[index].work_dir().to_path_buf();
         let path = self.agent_search_path();
-        let mut found = launch::detect(settings.provider, path.as_deref()).ok_or_else(|| {
-            format!(
-                "{}: {} não encontrado — {}",
-                settings.name,
-                launch::adapter_name(settings.provider),
-                launch::install_hint(settings.provider)
-            )
-        })?;
-        // O executável escolhido no perfil é o que roda: no Codex e no
-        // Antigravity, o próprio CLI é o servidor; no Claude Code, o
-        // adaptador é apontado para ele.
-        if !settings.executable.trim().is_empty() {
+        // O executável escolhido no perfil é o que roda; sem escolha, o
+        // CLI do `PATH`. Nos três agentes o servidor é o próprio CLI.
+        let mut found = if settings.executable.trim().is_empty() {
+            launch::chat(settings.provider, path.as_deref()).ok_or_else(|| {
+                format!(
+                    "{}: indisponível: {} não encontrado — {}",
+                    settings.name,
+                    launch::chat_name(settings.provider),
+                    launch::chat_hint(settings.provider)
+                )
+            })?
+        } else {
             let home = std::env::var_os("HOME");
             let chosen = settings
                 .resolve_executable(path.as_deref(), home.as_deref())
                 .map_err(|reason| format!("{}: indisponível: {reason}", settings.name))?;
-            match settings.provider {
-                crate::agents::Provider::Claude => {
-                    found
-                        .env
-                        .retain(|(name, _)| name != "CLAUDE_CODE_EXECUTABLE");
-                    let chosen = chosen.display().to_string();
-                    found.env.push(("CLAUDE_CODE_EXECUTABLE".into(), chosen));
-                }
-                _ => found.program = chosen,
-            }
-        }
+            launch::chat_at(settings.provider, chosen)
+        };
         // As variáveis do perfil vão junto; as de cobrança são recusadas
         // por quem abre o processo.
         found.env.extend(settings.env_vars().unwrap_or_default());

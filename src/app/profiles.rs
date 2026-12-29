@@ -135,25 +135,8 @@ impl App {
             ));
         }
         if profile.settings.interface == crate::agents::Interface::Chat {
-            // Sem o que o chat precisa para falar com o agente (no Claude
-            // Code, o adaptador), a aba abre no terminal do CLI, e o aviso
-            // diz por quê.
-            let path = self.agent_search_path();
-            let provider = profile.settings.provider;
-            if crate::acp::launch::detect(provider, path.as_deref()).is_some() {
-                return self.open_talk(index, profile, mode, focus);
-            }
-            self.notify(
-                format!(
-                    "{}: {} não encontrado — aberto no terminal do CLI ({})",
-                    profile.settings.name,
-                    crate::acp::launch::adapter_name(provider),
-                    crate::acp::launch::install_hint(provider)
-                ),
-                NoticeLevel::Info,
-            );
+            return self.open_talk(index, profile, mode, focus);
         }
-        let chat = &self.chats[index];
         let project = self
             .session(chat.session())
             .map(|session| session.project_dir.clone());

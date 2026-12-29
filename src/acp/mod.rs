@@ -10,6 +10,7 @@
 
 pub mod appserver;
 pub mod chat;
+pub mod claude;
 pub mod fake;
 pub mod launch;
 pub mod usage;
@@ -115,6 +116,8 @@ pub struct Launch {
     pub args: Vec<String>,
     /// Variáveis a mais, além das herdadas.
     pub env: Vec<(String, String)>,
+    /// O diretório em que o processo nasce. `None`: o do CLT.
+    pub cwd: Option<PathBuf>,
 }
 
 impl Launch {
@@ -123,6 +126,7 @@ impl Launch {
             program: program.into(),
             args: Vec::new(),
             env: Vec::new(),
+            cwd: None,
         }
     }
 }
@@ -190,6 +194,9 @@ impl Wire {
             }
         }
         command.envs(launch.env.iter().map(|(name, value)| (name, value)));
+        if let Some(cwd) = &launch.cwd {
+            command.current_dir(cwd);
+        }
         let spawn_error = |source| AcpError::Spawn {
             program: launch.program.display().to_string(),
             source,

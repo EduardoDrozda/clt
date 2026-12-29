@@ -98,6 +98,9 @@ pub enum Scenario {
         /// No modo do Codex: login por chave de API.
         #[arg(long)]
         api_key: bool,
+        /// Fala como o `claude` no modo de conversa por JSON, não como ACP.
+        #[arg(long)]
+        claude: bool,
         /// O que o CLI de verdade receberia a mais; é ignorado.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         rest: Vec<String>,
@@ -129,6 +132,7 @@ pub fn run(args: SimArgs) -> io::Result<i32> {
             env_out,
             app_server,
             api_key,
+            claude,
             rest: _,
         } => crate::acp::fake::run(&crate::acp::fake::FakeOptions {
             plan,
@@ -140,6 +144,7 @@ pub fn run(args: SimArgs) -> io::Result<i32> {
             env_out,
             app_server,
             api_key,
+            claude,
         }),
         Scenario::Silent => loop {
             thread::sleep(Duration::from_secs(3600));

@@ -340,7 +340,11 @@ pub fn fake_codex_path(name: &str, args: &str) -> PathBuf {
 pub fn fake_chat_path(name: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let dir = temp_dir(name);
-    for (program, mode) in [("codex", "--app-server"), ("agy", "")] {
+    for (program, mode) in [
+        ("codex", "--app-server"),
+        ("agy", ""),
+        ("claude", "--claude"),
+    ] {
         let script = dir.join(program);
         let run = format!("#!/bin/sh\nexec '{}' sim acp {mode}\n", clt_bin());
         std::fs::write(&script, run).unwrap();

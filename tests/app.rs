@@ -9631,25 +9631,27 @@ fn a_turn_in_a_chat_tab_is_interrupted_by_the_user() {
 }
 
 #[test]
-fn a_chat_profile_without_its_agent_opens_in_the_terminal_and_says_why() {
-    let claude = FakeCli::new("claude");
+fn a_chat_profile_without_its_agent_says_what_is_missing() {
     let mut h = Harness::new();
-    h.create_profile_as(
-        Provider::Claude,
-        "chat do CLT",
-        &[("Nome", "Revisor"), ("Executável", &claude.path())],
-    );
-    h.app.apply(Action::OverlayCancel);
-    h.command("/add-agent Revisor");
-    h.wait_agent();
-    let id = h.agent_tab().terminal;
-    assert!(h.app.terminal(id).is_some(), "a aba é um terminal");
-    assert!(h.app.active_talk().is_none());
+    h.create_profile_as(Provider::Claude, "chat do CLT", &[("Nome", "Revisor")]);
+    h.pick("Revisor");
+    h.app.apply(Action::OverlayAccept);
+    assert!(h.app.active_tab().is_none(), "nenhuma aba foi aberta");
+    let notice = h.notice_text();
     assert!(
-        h.notices.iter().any(|notice| notice
-            .contains("Revisor: claude-agent-acp não encontrado — aberto no terminal do CLI")),
-        "{:?}",
-        h.notices
+        notice.contains("Revisor: indisponível: claude não encontrado"),
+        "{notice}"
+    );
+}
+
+#[test]
+fn a_claude_profile_opens_in_the_chat_with_the_cli_alone() {
+    let mut h = Harness::with_chat_agents();
+    h.open_chat_agent(Provider::Claude, "Revisor");
+    let talk = h.app.active_talk().expect("a aba é um chat");
+    assert_eq!(
+        talk.current(clt::acp::chat::SettingKind::Mode),
+        Some("Perguntar antes")
     );
 }
 

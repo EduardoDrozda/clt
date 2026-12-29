@@ -5901,10 +5901,10 @@ do CLT ainda não são guardadas ao fechar (V2.5).
   vez). O banco não distingue quem tinha escolhido o terminal de quem só
   tinha ficado nele: quem o quer escolhe de novo, no campo *Interface* do
   perfil ou com `clt edit-agent <nome> --interface terminal`.
-- **Sem o que o chat precisa, a aba abre no terminal e diz por quê.** É o
-  caso do Claude Code sem o `claude-agent-acp` no `PATH`: o aviso nomeia o
-  que falta. Só essa falta leva ao terminal; outro erro ao abrir o chat é
-  mostrado como erro.
+- ~~Sem o que o chat precisa, a aba abre no terminal e diz por quê.~~
+  Valeu por algumas horas, enquanto o chat do Claude Code dependia do
+  `claude-agent-acp`; com a [ADR-120](#adr-120) o chat só precisa do
+  próprio CLI, e um CLI ausente é dito como erro, como no terminal.
 - **Os planos de equipe continuam pelo terminal**, seja qual for a
   interface do perfil — deixam de recusar um perfil de chat.
 - **Uma aba guardada de uma conversa de terminal é retomada no terminal**:
@@ -5913,3 +5913,53 @@ do CLT ainda não são guardadas ao fechar (V2.5).
 **Limites.** As conversas do chat ainda não são guardadas ao fechar o CLT
 (V2.5): com o chat como padrão, reabrir o CLT não traz de volta as
 conversas feitas nele até essa fase.
+
+---
+
+<a id="adr-120"></a>
+## ADR-120 — O chat do Claude Code fala com o próprio `claude`, sem adaptador
+
+> **Pedido do usuário em 2026-12-29**, ao ver que o chat do Claude Code
+> dependia do `claude-agent-acp` (npm): seguir sem Node
+> ([ADR-113](#adr-113)), com modelo, esforço e modo trocáveis.
+
+**Contexto.** O adaptador ACP do Claude Code é um programa à parte, em
+TypeScript. Por baixo, ele abre o `claude` no modo de impressão com entrada
+e saída em JSON — o mesmo modo que o SDK oficial usa. O CLT pode falar esse
+modo diretamente.
+
+**Decisão.** `acp::claude`: um terceiro dialeto da camada de conversa
+([ADR-114](#adr-114)), que abre `claude -p --input-format stream-json
+--output-format stream-json --verbose --include-partial-messages
+--permission-prompts host --permission-prompt-tool stdio` no diretório do
+chat. A última opção é a que o SDK oficial passa: sem ela, o que pediria
+permissão é recusado sem perguntar (visto com o `claude` real).
+
+- **Abertura:** `initialize` (modelos, comandos, modo, conta) e
+  `get_settings` (o modelo e o esforço que valem). A conversa a retomar é
+  dita na linha de comando (`--resume <id>`).
+- **Só pela assinatura.** Se a conta não informa um plano, ou o provedor
+  não é o da Anthropic, a conversa fecha antes de aceitar qualquer prompt.
+  O processo nasce no ambiente limpo de sempre, sem variável de cobrança.
+- **Permissões:** cada `can_use_tool` vira um pedido de aprovação para quem
+  conversa. "Sempre" só é oferecido quando o agente diz a regra que criaria.
+  O CLT não passa opção que reduza confirmações.
+- **Ajustes:** modelo (`set_model`), esforço (`apply_flag_settings`, só
+  naquele processo) e modo (`set_permission_mode`). Os modos que dispensam
+  todas as confirmações (`bypassPermissions`, `dontAsk`) não são oferecidos.
+  Depois de cada troca o CLT pergunta de novo o que vale.
+- **Turno:** o texto e o raciocínio chegam em pedaços; a mensagem inteira
+  não os repete. Ferramentas: comando, leitura, busca e edição (com o diff
+  montado do pedido de edição). O que um subagente diz não aparece.
+
+**Conferido com o `claude` real, sem enviar prompt:** a abertura, a lista de
+modelos e de esforços, a troca de modelo, de modo e de esforço (e a recusa
+de valores que não existem). **Conferido com três prompts curtos, numa
+pasta de teste, com o aceite do usuário:** uma resposta simples; um comando
+recusado; e uma edição de arquivo — leitura, diff, pedido de permissão
+entregue a quem conversa, permitido uma vez, arquivo alterado. **Não
+conferido com o `claude` real:** a interrupção de um turno, "sempre", o
+raciocínio em pedaços e a retomada de uma conversa — só pelo fictício.
+
+**Limites.** Uma conversa retomada não traz o histórico para a tela. O
+monitor de uso (`clt usage`) ainda lê o Claude Code pelo adaptador ACP.

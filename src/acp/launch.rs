@@ -1,8 +1,8 @@
-//! Onde está o adaptador ACP de cada provedor e como abri-lo.
+//! Onde está o servidor de cada provedor e como abri-lo.
 //!
-//! Codex e Claude Code falam ACP por um adaptador à parte (pacotes npm da
-//! organização do protocolo); o Antigravity traz o servidor no próprio
-//! `agy`. O CLT não instala nada: usa o que encontrar no `PATH`.
+//! Para conversar ([`chat`]), os três são o próprio CLI. Para o monitor de
+//! uso ([`detect`]), o Claude Code ainda é lido pelo adaptador ACP dele. O
+//! CLT não instala nada: usa o que encontrar no `PATH`.
 
 use std::ffi::OsStr;
 
@@ -16,6 +16,42 @@ pub fn adapter_name(provider: Provider) -> &'static str {
         Provider::Codex => "codex",
         Provider::Claude => "claude-agent-acp",
         Provider::Antigravity => "agy",
+    }
+}
+
+/// Nome do executável com que o chat do CLT conversa com `provider`: o
+/// próprio CLI nos três.
+pub fn chat_name(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "claude",
+        other => adapter_name(other),
+    }
+}
+
+/// Como abrir a conversa do chat com `provider`. O Claude Code é o próprio
+/// `claude`, no modo de conversa por JSON ([`super::claude`]): nenhum
+/// adaptador. Os outros, como em [`detect`].
+pub fn chat(provider: Provider, path: Option<&OsStr>) -> Option<Launch> {
+    find_executable(&[chat_name(provider)], path).map(|program| chat_at(provider, program))
+}
+
+/// Como [`chat`], com o executável já escolhido (o do perfil).
+pub fn chat_at(provider: Provider, program: std::path::PathBuf) -> Launch {
+    let mut launch = Launch::new(program);
+    let args: &[&str] = match provider {
+        Provider::Codex => &super::appserver::ARGS,
+        Provider::Claude => &super::claude::ARGS,
+        Provider::Antigravity => &["acp"],
+    };
+    launch.args = args.iter().map(|arg| arg.to_string()).collect();
+    launch
+}
+
+/// Como instalar o que falta para o chat.
+pub fn chat_hint(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "instale o Claude Code",
+        other => install_hint(other),
     }
 }
 

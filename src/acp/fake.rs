@@ -44,6 +44,8 @@ pub struct FakeOptions {
     pub app_server: bool,
     /// No modo do Codex: o login é por chave de API.
     pub api_key: bool,
+    /// Fala como o `claude` no modo de conversa por JSON.
+    pub claude: bool,
 }
 
 /// Atende pedidos até a entrada fechar.
@@ -54,6 +56,9 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
             .collect();
         names.sort();
         std::fs::write(path, names.join("\n"))?;
+    }
+    if options.claude {
+        return claude(options);
     }
     let (stdin, mut stdout) = (io::stdin(), io::stdout());
     let mut send = |message: Value| -> io::Result<()> {
@@ -516,4 +521,181 @@ fn config_options(chosen: &[String; 3]) -> Value {
         })
         .collect();
     json!(options)
+}
+
+/// O `claude` fictício, no modo de conversa por JSON: pedidos de controle
+/// (`initialize`, `get_settings`, as trocas, `interrupt`) e turnos conforme
+/// o texto do prompt, como no ACP fictício.
+fn claude(options: &FakeOptions) -> io::Result<i32> {
+    const SESSION: &str = "sessao-claude";
+    let (stdin, mut stdout) = (io::stdin(), io::stdout());
+    let mut send = |mut message: Value| -> io::Result<()> {
+        message["session_id"] = json!(SESSION);
+        writeln!(stdout, "{message}")?;
+        stdout.flush()
+    };
+    let cwd = std::env::current_dir()
+        .map(|dir| dir.display().to_string())
+        .unwrap_or_default();
+    // Modelo, esforço e modo em uso.
+    let mut chosen = [
+        "default".to_string(),
+        "medium".to_string(),
+        "default".to_string(),
+    ];
+    let efforts = |model: &str| -> &[&str] {
+        if model == "modelo-b" {
+            &["low", "medium"]
+        } else {
+            &["low", "medium", "high"]
+        }
+    };
+    let delta = |kind: &str, field: &str, text: &str| {
+        json!({"type": "stream_event", "parent_tool_use_id": null,
+               "event": {"type": "content_block_delta", "index": 0,
+                         "delta": {"type": kind, field: text}}})
+    };
+    let text = |text: &str| delta("text_delta", "text", text);
+    let assistant = |content: Value| {
+        json!({"type": "assistant", "parent_tool_use_id": null, "message": {"role": "assistant",
+            "content": content, "usage": {"input_tokens": 1000, "output_tokens": 200}}})
+    };
+    let tool_result = |id: &str, said: &str, failed: bool| {
+        json!({"type": "user", "parent_tool_use_id": null, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": id, "content": said, "is_error": failed}]}})
+    };
+    let result = |subtype: &str, failed: bool, said: &str| {
+        json!({"type": "result", "subtype": subtype, "is_error": failed, "result": said,
+               "modelUsage": {"modelo-a": {"contextWindow": 200_000}}})
+    };
+    let mut waiting = false;
+    send(json!({"type": "system", "subtype": "hook_started"}))?;
+    for line in stdin.lock().lines() {
+        let Ok(message) = serde_json::from_str::<Value>(&line?) else {
+            continue;
+        };
+        match message["type"].as_str() {
+            Some("control_request") => {
+                let id = &message["request_id"];
+                let request = &message["request"];
+                let answer = match request["subtype"].as_str() {
+                    Some("initialize") => {
+                        let mut account = json!({"email": "pessoa@example.com",
+                            "apiProvider": "firstParty"});
+                        if !options.api_key {
+                            account["subscriptionType"] = json!(options.plan);
+                        }
+                        let model = |value: &str, name: &str, resolved: &str| {
+                            json!({"value": value, "displayName": name, "resolvedModel": resolved,
+                                   "supportedEffortLevels": efforts(value)})
+                        };
+                        Ok(
+                            json!({"account": account, "current_permission_mode": chosen[2],
+                            "commands": [{"name": "status", "description": "Estado"}],
+                            "models": [model("default", "Padrão", "modelo-a"),
+                                       model("modelo-b", "Modelo B", "modelo-b")]}),
+                        )
+                    }
+                    Some("get_settings") => {
+                        let mut effective = json!({});
+                        if chosen[0] != "default" {
+                            effective["model"] = json!(chosen[0]);
+                        }
+                        Ok(json!({"effective": effective,
+                                  "applied": {"model": "modelo-a", "effort": chosen[1]}}))
+                    }
+                    Some("set_model") => match request["model"].as_str() {
+                        Some(model @ ("default" | "modelo-b")) => {
+                            chosen[0] = model.to_string();
+                            if !efforts(model).contains(&chosen[1].as_str()) {
+                                chosen[1] = "low".to_string();
+                            }
+                            Ok(json!({"model": model}))
+                        }
+                        other => Err(format!("Model '{}' not found", other.unwrap_or(""))),
+                    },
+                    Some("set_permission_mode") => {
+                        chosen[2] = request["mode"].as_str().unwrap_or("default").to_string();
+                        Ok(json!({"mode": chosen[2]}))
+                    }
+                    Some("apply_flag_settings") => {
+                        if let Some(level) = request["settings"]["effortLevel"].as_str() {
+                            chosen[1] = level.to_string();
+                        }
+                        Ok(json!({}))
+                    }
+                    Some("interrupt") => Ok(json!({})),
+                    other => Err(format!(
+                        "Unsupported control request subtype: {}",
+                        other.unwrap_or("")
+                    )),
+                };
+                let interrupted = request["subtype"] == "interrupt";
+                send(match answer {
+                    Ok(response) => json!({"type": "control_response", "response": {
+                        "subtype": "success", "request_id": id, "response": response}}),
+                    Err(error) => json!({"type": "control_response", "response": {
+                        "subtype": "error", "request_id": id, "error": error}}),
+                })?;
+                if interrupted && std::mem::take(&mut waiting) {
+                    send(result("error_during_execution", true, "interrompido"))?;
+                }
+            }
+            // A resposta ao pedido de permissão.
+            Some("control_response") if std::mem::take(&mut waiting) => {
+                let allowed = message["response"]["response"]["behavior"] == "allow";
+                let said = if allowed { "feito" } else { "recusado" };
+                send(tool_result(
+                    "ferramenta-1",
+                    if allowed { "ok" } else { said },
+                    !allowed,
+                ))?;
+                send(text(said))?;
+                send(result("success", false, said))?;
+            }
+            Some("user") => {
+                let said = message["message"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or("");
+                if said.contains("aprovar") {
+                    let input = json!({"command": "echo ok"});
+                    send(assistant(json!([{"type": "tool_use", "id": "ferramenta-1",
+                        "name": "Bash", "input": input}])))?;
+                    send(
+                        json!({"type": "control_request", "request_id": "aprovacao-1",
+                        "request": {"subtype": "can_use_tool", "tool_name": "Bash",
+                            "input": input, "tool_use_id": "ferramenta-1",
+                            "permission_suggestions": [{"type": "addRules"}]}}),
+                    )?;
+                    waiting = true;
+                } else if said.contains("demorar") {
+                    send(text("1\n"))?;
+                    waiting = true;
+                } else if said.contains("editar") {
+                    send(assistant(
+                        json!([{"type": "tool_use", "id": "edit-1", "name": "Edit",
+                        "input": {"file_path": format!("{cwd}/nota.txt"),
+                                  "old_string": "um\ndois", "new_string": "um\ntrês"}}]),
+                    ))?;
+                    send(tool_result("edit-1", "arquivo atualizado", false))?;
+                    send(text("editado"))?;
+                    send(result("success", false, "editado"))?;
+                } else if said.contains("ajustes") {
+                    send(text(&chosen.join(" · ")))?;
+                    send(result("success", false, ""))?;
+                } else if said.contains("falhar") {
+                    send(result("success", true, "limite esgotado"))?;
+                } else {
+                    send(delta("thinking_delta", "thinking", "pensando"))?;
+                    send(text("po"))?;
+                    send(text("ng"))?;
+                    // A mensagem inteira repete o que já veio em pedaços.
+                    send(assistant(json!([{"type": "text", "text": "pong"}])))?;
+                    send(result("success", false, "pong"))?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(0)
 }

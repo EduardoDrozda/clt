@@ -1,6 +1,6 @@
 //! Uma conversa com um agente, igual para quem a usa seja qual for o
-//! protocolo por baixo: ACP (Claude Code, Antigravity) ou o servidor do
-//! próprio Codex.
+//! protocolo por baixo: ACP (Antigravity), o servidor do próprio Codex ou o
+//! modo de conversa do próprio `claude` ([`super::claude`]).
 //!
 //! Cada protocolo é um [`Dialect`]: uma máquina de estados que recebe as
 //! mensagens do agente e os pedidos de quem conversa, e devolve o que
@@ -83,7 +83,7 @@ fn line_of(text: &str) -> String {
 
 /// A saída de um comando, sem a cerca de código em que alguns agentes a
 /// embrulham. `None`: vazia.
-fn output(text: &str) -> Option<Detail> {
+pub(super) fn output(text: &str) -> Option<Detail> {
     let mut lines: Vec<&str> = text.trim_end().lines().collect();
     if lines.first().is_some_and(|line| line.starts_with("```"))
         && lines.len() >= 2
@@ -99,7 +99,7 @@ fn output(text: &str) -> Option<Detail> {
 
 /// `path` como se mostra: relativo ao diretório de trabalho, quando está
 /// dentro dele.
-fn shown_path(path: &str, cwd: &std::path::Path) -> String {
+pub(super) fn shown_path(path: &str, cwd: &std::path::Path) -> String {
     let relative = std::path::Path::new(path)
         .strip_prefix(cwd)
         .ok()
@@ -109,7 +109,7 @@ fn shown_path(path: &str, cwd: &std::path::Path) -> String {
 }
 
 /// O diff entre dois textos, linha a linha.
-fn diff_texts(path: String, old: &str, new: &str) -> Detail {
+pub(super) fn diff_texts(path: String, old: &str, new: &str) -> Detail {
     let old: Vec<&str> = old.lines().take(MAX_DIFF_LINES).collect();
     let new: Vec<&str> = new.lines().take(MAX_DIFF_LINES).collect();
     // A maior subsequência comum, pela tabela clássica: os dois lados já
@@ -305,7 +305,7 @@ impl Out {
             "error": {"code": -32601, "message": "método não atendido pelo CLT"}}));
     }
 
-    fn event(&mut self, event: Event) {
+    pub(super) fn event(&mut self, event: Event) {
         self.events.push(event);
     }
 }
@@ -324,7 +324,8 @@ pub trait Dialect: Send {
 pub fn dialect(provider: Provider, open: Open) -> Box<dyn Dialect> {
     match provider {
         Provider::Codex => Box::new(CodexDialect::new(open)),
-        Provider::Claude | Provider::Antigravity => Box::new(AcpDialect::new(open)),
+        Provider::Claude => Box::new(super::claude::ClaudeDialect::new(open)),
+        Provider::Antigravity => Box::new(AcpDialect::new(open)),
     }
 }
 
@@ -343,7 +344,7 @@ enum Asked {
 
 /// Em que fase a conversa está.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Phase {
+pub(super) enum Phase {
     Opening,
     Idle,
     /// Um turno em andamento; no Codex, com o identificador dele quando já
@@ -353,20 +354,20 @@ enum Phase {
 }
 
 /// O que é comum aos dois dialetos: os pedidos em aberto e as aprovações.
-struct Core {
-    open: Open,
-    phase: Phase,
-    session: String,
+pub(super) struct Core {
+    pub(super) open: Open,
+    pub(super) phase: Phase,
+    pub(super) session: String,
     next_id: u64,
     asked: HashMap<u64, Asked>,
     next_approval: u64,
     /// Aprovações à espera: o identificador do pedido do agente e, para
     /// cada escolha oferecida, o que responder.
-    approvals: HashMap<u64, (Value, Vec<(Choice, Value)>)>,
+    pub(super) approvals: HashMap<u64, (Value, Vec<(Choice, Value)>)>,
 }
 
 impl Core {
-    fn new(open: Open) -> Self {
+    pub(super) fn new(open: Open) -> Self {
         Self {
             open,
             phase: Phase::Opening,
@@ -392,12 +393,12 @@ impl Core {
         self.asked.remove(&message.get("id")?.as_u64()?)
     }
 
-    fn fail(&mut self, why: String, out: &mut Out) {
+    pub(super) fn fail(&mut self, why: String, out: &mut Out) {
         self.phase = Phase::Closed;
         out.event(Event::Closed(why));
     }
 
-    fn approval(
+    pub(super) fn approval(
         &mut self,
         request: &Value,
         title: &str,
@@ -416,7 +417,12 @@ impl Core {
     }
 
     /// A resposta guardada para a escolha `choice` do pedido `id`.
-    fn answer(&mut self, id: u64, choice: Choice, out: &mut Out) -> Option<(Value, Value)> {
+    pub(super) fn answer(
+        &mut self,
+        id: u64,
+        choice: Choice,
+        out: &mut Out,
+    ) -> Option<(Value, Value)> {
         let Some((request, answers)) = self.approvals.remove(&id) else {
             out.event(Event::Rejected(
                 "esse pedido de aprovação já não vale".to_string(),
@@ -448,7 +454,7 @@ impl Core {
     }
 
     /// Um ajuste pode ser trocado agora? Entre um turno e outro.
-    fn may_set(&self, out: &mut Out) -> bool {
+    pub(super) fn may_set(&self, out: &mut Out) -> bool {
         let why = match self.phase {
             Phase::Idle => return true,
             Phase::Opening => "a conversa ainda está abrindo",
@@ -460,7 +466,7 @@ impl Core {
     }
 
     /// O prompt pode ser enviado agora?
-    fn may_prompt(&self, out: &mut Out) -> bool {
+    pub(super) fn may_prompt(&self, out: &mut Out) -> bool {
         let why = match self.phase {
             Phase::Idle => return true,
             Phase::Opening => "a conversa ainda está abrindo",
@@ -471,7 +477,7 @@ impl Core {
         false
     }
 
-    fn end_turn(&mut self, stop: Stop, out: &mut Out) {
+    pub(super) fn end_turn(&mut self, stop: Stop, out: &mut Out) {
         if matches!(self.phase, Phase::Turn(_)) {
             self.phase = Phase::Idle;
             // Uma aprovação que ficou sem resposta não vale mais.
@@ -1344,7 +1350,18 @@ impl Conversation {
         open: Open,
         sink: impl FnMut(Event) + Send + 'static,
     ) -> Result<Self, AcpError> {
-        Self::open_with(dialect(provider, open), launch, sink)
+        // O `claude` trabalha no diretório em que é aberto, e a conversa a
+        // retomar é dita na linha de comando.
+        let mut launch = launch.clone();
+        if provider == Provider::Claude {
+            launch.cwd = Some(open.cwd.clone());
+            if let Some(session) = &open.resume {
+                launch
+                    .args
+                    .extend(["--resume".to_string(), session.clone()]);
+            }
+        }
+        Self::open_with(dialect(provider, open), &launch, sink)
     }
 
     /// Como [`Conversation::open`], com o dialeto dado.

@@ -166,6 +166,15 @@ abre no terminal e diz por quê; um plano de equipe conduz um perfil de chat
 pelo terminal. Os testes de ponta a ponta passam os perfis padrão para o
 terminal antes de abrir a interface.
 
+Com o chat do Claude Code pelo próprio `claude`
+([ADR-120](DECISIONS.md#adr-120)): **897 ao todo**. O simulador ganhou um
+`claude` fictício (`clt sim acp --claude`). De integração: a abertura e a
+resposta em pedaços sem repetição, o pedido de permissão (uma vez, sempre,
+recusar), a edição com o diff, as trocas de modelo, esforço e modo (e o
+que não é oferecido), a interrupção, a falha, a recusa de uma conta sem
+assinatura e a retomada. De aplicação: um perfil do Claude Code abre no
+chat só com o CLI. O caminho ACP dos testes passou a ser o do Antigravity.
+
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como
   veio;

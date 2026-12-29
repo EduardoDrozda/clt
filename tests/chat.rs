@@ -14,10 +14,10 @@ use clt::acp::chat::SettingKind;
 use clt::acp::chat::{Choice, Command, Conversation, Detail, Event, Open, Sign, Stop, ToolStatus};
 use clt::agents::Provider;
 
-/// Os dois caminhos: ACP (como o Claude Code e o Antigravity) e o servidor
+/// Os dois caminhos: ACP (como o Antigravity) e o servidor
 /// do Codex, com a conversa que o fictício de cada um sabe retomar.
 const BOTH: [(Provider, &str); 2] = [
-    (Provider::Claude, "sessao-ficticia"),
+    (Provider::Antigravity, "sessao-ficticia"),
     (Provider::Codex, "conversa-ficticia"),
 ];
 
@@ -30,8 +30,10 @@ struct Talk {
 fn launch(provider: Provider, extra: &[&str]) -> Launch {
     let mut launch = Launch::new(common::clt_bin());
     launch.args = vec!["sim".to_string(), "acp".to_string()];
-    if provider == Provider::Codex {
-        launch.args.push("--app-server".to_string());
+    match provider {
+        Provider::Codex => launch.args.push("--app-server".to_string()),
+        Provider::Claude => launch.args.push("--claude".to_string()),
+        Provider::Antigravity => {}
     }
     launch.args.extend(extra.iter().map(|arg| arg.to_string()));
     launch
@@ -444,7 +446,7 @@ fn a_failed_turn_says_why_and_the_conversation_goes_on() {
 
 #[test]
 fn a_refusal_is_told_apart_from_a_finished_turn() {
-    let mut talk = open(Provider::Claude, None, &[]);
+    let mut talk = open(Provider::Antigravity, None, &[]);
     talk.ready();
     talk.prompt("recusar");
     assert_eq!(talk.turn_end(), [Event::TurnEnded(Stop::Refused)]);
@@ -498,7 +500,7 @@ fn a_conversation_that_cannot_be_opened_closes_with_the_reason() {
         talk.quiet();
     }
 
-    let mut other = open(Provider::Claude, None, &["--protocol", "7"]);
+    let mut other = open(Provider::Antigravity, None, &["--protocol", "7"]);
     let closed = other.until(|event| matches!(event, Event::Closed(_)));
     assert_eq!(
         closed,
@@ -530,14 +532,260 @@ fn an_agent_that_exits_closes_the_conversation() {
 
 #[test]
 fn a_launch_with_a_billing_variable_never_starts() {
-    let mut launch = launch(Provider::Claude, &[]);
+    let mut launch = launch(Provider::Antigravity, &[]);
     launch.env.push(("ANTHROPIC_API_KEY".into(), "x".into()));
     let how = Open {
         cwd: PathBuf::from("/tmp"),
         resume: None,
     };
-    let refused = Conversation::open(Provider::Claude, &launch, how, |_| {});
+    let refused = Conversation::open(Provider::Antigravity, &launch, how, |_| {});
     assert!(
         matches!(refused, Err(clt::acp::AcpError::Blocked(names)) if names == ["ANTHROPIC_API_KEY"])
+    );
+}
+
+// -- o Claude Code pelo próprio `claude`, sem adaptador ---------------------------
+
+fn setting_of(events: &[Event], kind: SettingKind) -> (String, Vec<String>) {
+    let settings = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            Event::Settings(settings) => Some(settings),
+            _ => None,
+        })
+        .expect("os ajustes");
+    let setting = settings
+        .iter()
+        .find(|setting| setting.kind == kind)
+        .unwrap_or_else(|| panic!("sem {kind:?}: {settings:?}"));
+    let choices = setting.choices.iter().map(|(value, _)| value.clone());
+    (setting.current.clone(), choices.collect())
+}
+
+#[test]
+fn claude_opens_without_an_adapter_and_answers_in_pieces() {
+    let mut talk = open(Provider::Claude, None, &[]);
+    let opening = talk.ready();
+    assert_eq!(
+        opening.last(),
+        Some(&Event::Ready {
+            session: "sessao-claude".to_string(),
+            restored: false
+        })
+    );
+    assert!(opening.contains(&Event::Commands(vec!["status".to_string()])));
+    assert_eq!(
+        setting_of(&opening, SettingKind::Model),
+        (
+            "default".to_string(),
+            vec!["default".into(), "modelo-b".into()]
+        )
+    );
+    assert_eq!(setting_of(&opening, SettingKind::Effort).0, "medium");
+    // Os modos que dispensam as confirmações não são oferecidos.
+    assert_eq!(
+        setting_of(&opening, SettingKind::Mode),
+        (
+            "default".to_string(),
+            vec![
+                "default".into(),
+                "acceptEdits".into(),
+                "plan".into(),
+                "auto".into()
+            ]
+        )
+    );
+
+    talk.prompt("ping");
+    let turn = talk.turn_end();
+    assert_eq!(
+        turn,
+        [
+            Event::Thought("pensando".into()),
+            Event::Message("po".into()),
+            Event::Message("ng".into()),
+            // A mensagem inteira não repete o que veio em pedaços.
+            Event::Usage {
+                used: Some(1200),
+                window: None
+            },
+            // A janela do modelo só chega com o fim do turno.
+            Event::Usage {
+                used: Some(1200),
+                window: Some(200_000)
+            },
+            Event::TurnEnded(Stop::Completed),
+        ]
+    );
+    talk.quiet();
+}
+
+#[test]
+fn claude_asks_approval_and_the_answer_decides() {
+    for (choice, said, status) in [
+        (Choice::AllowOnce, "feito", ToolStatus::Done),
+        (Choice::AllowAlways, "feito", ToolStatus::Done),
+        (Choice::Deny, "recusado", ToolStatus::Failed),
+    ] {
+        let mut talk = open(Provider::Claude, None, &[]);
+        talk.ready();
+        talk.prompt("aprovar");
+        let asked = talk.until(|event| matches!(event, Event::Approval { .. }));
+        assert!(
+            matches!(&asked[0], Event::Tool { title, kind, status: ToolStatus::Running, .. }
+                if title == "echo ok" && kind == "execute"),
+            "{asked:?}"
+        );
+        let Some(Event::Approval { id, title, choices }) = asked.last() else {
+            panic!("{asked:?}");
+        };
+        assert_eq!(title, "echo ok");
+        assert_eq!(
+            choices,
+            &[Choice::AllowOnce, Choice::AllowAlways, Choice::Deny]
+        );
+        talk.conversation.send(Command::Answer { id: *id, choice });
+        let rest = talk.turn_end();
+        assert!(
+            matches!(&rest[0], Event::ToolUpdate { status: Some(found), .. } if *found == status),
+            "{choice:?}: {rest:?}"
+        );
+        assert!(rest.contains(&Event::Message(said.into())), "{rest:?}");
+        assert_eq!(rest.last(), Some(&Event::TurnEnded(Stop::Completed)));
+    }
+}
+
+#[test]
+fn claude_shows_an_edit_as_a_diff_and_keeps_it_when_the_tool_ends() {
+    let mut talk = open(Provider::Claude, None, &[]);
+    talk.ready();
+    talk.prompt("editar");
+    let turn = talk.turn_end();
+    let Some(Event::Tool {
+        title,
+        kind,
+        detail,
+        ..
+    }) = turn.first()
+    else {
+        panic!("{turn:?}");
+    };
+    assert_eq!((title.as_str(), kind.as_str()), ("Editar nota.txt", "edit"));
+    assert_eq!(
+        detail,
+        &[Detail::Diff {
+            path: "nota.txt".into(),
+            lines: vec![
+                (Sign::Same, "um".into()),
+                (Sign::Removed, "dois".into()),
+                (Sign::Added, "três".into()),
+            ]
+        }]
+    );
+    assert!(
+        matches!(
+            &turn[2],
+            Event::ToolUpdate {
+                status: Some(ToolStatus::Done),
+                detail: None,
+                ..
+            }
+        ),
+        "{turn:?}"
+    );
+}
+
+#[test]
+fn claude_changes_model_effort_and_mode_by_request() {
+    let mut talk = open(Provider::Claude, None, &[]);
+    talk.ready();
+    let set = |talk: &mut Talk, id: &str, value: &str| {
+        talk.conversation.send(Command::Set {
+            id: id.to_string(),
+            value: value.to_string(),
+        });
+        talk.until(|event| matches!(event, Event::Settings(_) | Event::Rejected(_)))
+    };
+    // O modelo novo não tem o esforço que valia: o agente diz o que passou
+    // a valer, e as escolhas de esforço são as dele.
+    let after = set(&mut talk, "effort", "high");
+    assert_eq!(setting_of(&after, SettingKind::Effort).0, "high");
+    let after = set(&mut talk, "model", "modelo-b");
+    assert_eq!(setting_of(&after, SettingKind::Model).0, "modelo-b");
+    assert_eq!(
+        setting_of(&after, SettingKind::Effort),
+        ("low".to_string(), vec!["low".into(), "medium".into()])
+    );
+    let after = set(&mut talk, "mode", "plan");
+    assert_eq!(setting_of(&after, SettingKind::Mode).0, "plan");
+    // O que não é oferecido não chega ao agente.
+    for (id, value) in [
+        ("mode", "bypassPermissions"),
+        ("effort", "high"),
+        ("model", "outro"),
+    ] {
+        let refused = set(&mut talk, id, value);
+        assert_eq!(
+            refused.last(),
+            Some(&Event::Rejected(format!(
+                "o Claude Code não oferece {value} aqui"
+            )))
+        );
+    }
+    talk.prompt("ajustes");
+    let turn = talk.turn_end();
+    assert_eq!(turn[0], Event::Message("modelo-b · low · plan".into()));
+}
+
+#[test]
+fn claude_is_interrupted_and_a_failed_turn_says_why() {
+    let mut talk = open(Provider::Claude, None, &[]);
+    talk.ready();
+    talk.prompt("demorar");
+    talk.until(|event| matches!(event, Event::Message(_)));
+    talk.conversation.send(Command::Cancel);
+    assert_eq!(
+        talk.turn_end().last(),
+        Some(&Event::TurnEnded(Stop::Cancelled))
+    );
+    talk.prompt("falhar");
+    assert_eq!(
+        talk.turn_end().last(),
+        Some(&Event::TurnEnded(Stop::Failed("limite esgotado".into())))
+    );
+    // A conversa continua.
+    talk.prompt("ping");
+    assert_eq!(
+        talk.turn_end().last(),
+        Some(&Event::TurnEnded(Stop::Completed))
+    );
+}
+
+#[test]
+fn claude_without_a_subscription_login_never_gets_a_prompt() {
+    let mut talk = open(Provider::Claude, None, &["--api-key"]);
+    let events = talk.until(|event| matches!(event, Event::Closed(_)));
+    let Some(Event::Closed(why)) = events.last() else {
+        panic!("{events:?}");
+    };
+    assert!(why.contains("não está usando uma assinatura"), "{why}");
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Ready { .. }))
+    );
+}
+
+#[test]
+fn claude_resumes_a_conversation_by_the_command_line() {
+    let mut talk = open(Provider::Claude, Some("sessao-claude"), &[]);
+    let opening = talk.ready();
+    assert_eq!(
+        opening.last(),
+        Some(&Event::Ready {
+            session: "sessao-claude".to_string(),
+            restored: true
+        })
     );
 }
