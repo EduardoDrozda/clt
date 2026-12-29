@@ -1,0 +1,51 @@
+categoria	consulta	arquivo	titulo
+direta	qual a antecedência mínima para o paciente marcar uma consulta	PROJECT.md	Regras de agendamento
+direta	o que acontece com o paciente depois de três faltas em 90 dias	PROJECT.md	Faltas e restrição de marcação
+direta	qual o timeout da chamada ao provedor de SMS	ARCHITECTURE.md	Integração com o provedor de SMS
+direta	como é validada a assinatura do webhook de pagamento	ARCHITECTURE.md	Webhook de pagamento
+direta	por que escolhemos Celery com Redis e não RabbitMQ	DECISIONS.md	2025-05-20 — Celery com Redis em vez de RabbitMQ
+direta	por que os identificadores públicos são ULID	DECISIONS.md	2026-04-07 — Identificadores públicos em ULID
+direta	qual prefixo usar em uma variável de ambiente nova	CONVENTIONS.md	Variáveis de ambiente
+direta	qual a cobertura mínima de testes exigida no CI	CONVENTIONS.md	Testes
+direta	em que horário é enviado o lembrete de 24 horas	SUMMARY.md	Lembrete de 24 horas
+direta	erro OOM command not allowed no Redis de homologação	KNOWLEDGE.md	Redis cheio em homologação
+parafrase	até quando dá para desmarcar sem perder o dinheiro da reserva	PROJECT.md	Cancelamento pelo paciente
+parafrase	a ficha médica do paciente fica guardada neste sistema?	PROJECT.md	Escopo atual
+parafrase	como evitamos avisar o paciente de uma marcação que acabou não sendo salva no banco	ARCHITECTURE.md	Outbox de eventos
+parafrase	por que a trava feita no código não bastou para impedir marcação em dobro	DECISIONS.md	2025-04-02 — Conflito de horário resolvido por restrição no banco
+parafrase	qual foi a justificativa para não exigir pagamento antecipado de pacientes antigos	DECISIONS.md	2025-08-05 — Sinal obrigatório só na primeira consulta
+parafrase	dados pessoais do paciente podem aparecer nos registros da aplicação?	CONVENTIONS.md	Logs
+parafrase	como desfazer uma alteração de tabela que já subiu para produção	CONVENTIONS.md	Reverter uma migração
+parafrase	o paciente precisa criar uma conta para agendar pela internet?	SUMMARY.md	Marcação pelo site
+parafrase	o que acontece quando o reembolso ao paciente não é aceito pela operadora de pagamento	SUMMARY.md	Estorno automático do sinal
+parafrase	paciente reclamou que recebeu a mesma mensagem várias vezes	KNOWLEDGE.md	Lembretes duplicados depois de reiniciar o worker
+flexao	clinica cancelou a consulta em quantos dias uteis devolvem o sinal	PROJECT.md	Cancelamento pela clínica
+flexao	fusos horarios das unidades de manaus	ARCHITECTURE.md	Fuso horário
+flexao	por quantos segundos as grades livres ficam em cache	ARCHITECTURE.md	Cache de disponibilidade
+flexao	limite maximo de itens nas listagens paginadas	DECISIONS.md	2026-01-13 — Paginação por cursor nas listagens
+flexao	webhooks chegando antes das cobrancas serem criadas	KNOWLEDGE.md	Webhook chega antes de a cobrança existir
+flexao	tamanho maximo da primeira linha das mensagens de commits	CONVENTIONS.md	Branches e commits
+flexao	funcao para obter o horario atual em utc	CONVENTIONS.md	Datas e horas no código
+flexao	quantas vezes da pra remarcar uma consulta pelo link	SUMMARY.md	Remarcação pelo link
+flexao	busca de horarios livres lenta qual indice faltava	KNOWLEDGE.md	Tela de disponibilidade lenta
+flexao	como restaurar os backups de homologacao	KNOWLEDGE.md	Backup e restauração em homologação
+ingles	what counts as a no-show	PROJECT.md	Glossário
+ingles	how long until the Pix charge expires	PROJECT.md	Sinal de reserva
+ingles	which error does the API return on a double booking	ARCHITECTURE.md	Consultas sobrepostas
+ingles	refresh token lifetime	ARCHITECTURE.md	Autenticação
+ingles	why SMS reminders instead of email	DECISIONS.md	2025-06-17 — Lembrete por SMS, não por e-mail
+ingles	when do we remove an old feature flag	DECISIONS.md	2026-02-24 — Feature flags em tabela própria
+ingles	is approval required to deploy to staging	CONVENTIONS.md	Deploy em homologação
+ingles	how do I add a new database migration	CONVENTIONS.md	Criar uma migração
+ingles	how long is a waitlist offer valid	SUMMARY.md	Lista de espera
+ingles	point-in-time recovery window for the production database	KNOWLEDGE.md	Backup e restauração em produção
+curta	url homologação	PROJECT.md	Ambientes
+curta	versão Python	ARCHITECTURE.md	Arquitetura
+curta	Idempotency-Key	ARCHITECTURE.md	Integração com o gateway de pagamento
+curta	LGPD	DECISIONS.md	2025-10-14 — Paciente não é apagado, é anonimizado
+curta	rollback	CONVENTIONS.md	Deploy em produção
+curta	formato erro	CONVENTIONS.md	Erros da API
+curta	AG-503	SUMMARY.md	Em andamento
+curta	lembrete 2h	SUMMARY.md	Lembrete de 2 horas
+curta	nono dígito	KNOWLEDGE.md	SMS não chega em Manaus
+curta	docker compose	KNOWLEDGE.md	Subir o ambiente local

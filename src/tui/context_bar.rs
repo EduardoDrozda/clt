@@ -1,0 +1,180 @@
+//! Barra de contexto: o que se sabe sobre o agente ou terminal selecionado.
+
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::indicator;
+use super::theme::{self, Theme};
+use super::view::{SEPARATOR, UNAVAILABLE, ViewState};
+use crate::agents::{AgentState, Source};
+use crate::app::{self, App, TabKind};
+
+pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &ViewState) {
+    let bar = theme.bar();
+    frame.buffer_mut().set_style(area, bar);
+    let (Some(tab), Some(terminal)) = (app.active_tab(), app.active_terminal()) else {
+        // Sem terminal: só o que se sabe da sessão ou do chat selecionado.
+        let separator = || Span::styled(SEPARATOR, theme.style(theme::BORDER, theme::BG_ALT));
+        let mut spans = match (app.selected_chat(), app.selected_session()) {
+            (Some(chat), _) => {
+                let mut spans = vec![Span::styled(
+                    format!(" Chat {:02} · {}", chat.id(), chat.name()),
+                    bar,
+                )];
+                if chat.record().worktree {
+                    spans.push(separator());
+                    spans.push(Span::styled("worktree", bar));
+                }
+                spans
+            }
+            (None, Some(session)) => vec![Span::styled(format!(" Sessão {}", session.name), bar)],
+            (None, None) => {
+                let line = Line::from(Span::styled(" nenhuma sessão", bar));
+                frame.render_widget(Paragraph::new(line), area);
+                return;
+            }
+        };
+        spans.push(separator());
+        spans.push(Span::styled("Branch: ", bar));
+        spans.push(Span::styled(
+            app.branch().unwrap_or(UNAVAILABLE).to_string(),
+            bar,
+        ));
+        frame.render_widget(Paragraph::new(Line::from(spans)), area);
+        return;
+    };
+
+    let value = theme.style(theme::TEXT, theme::BG_ALT);
+    let value_style = value;
+    // Cada campo tem uma prioridade (menor = mais importante). Quando a
+    // largura não basta, saem primeiro os menos importantes; a ordem de
+    // exibição não muda.
+    let mut fields: Vec<(u8, Vec<Span>)> = vec![(
+        0,
+        vec![Span::styled(
+            format!("{} {}", tab.icon(), tab.label),
+            theme
+                .style(theme::PURPLE, theme::BG_ALT)
+                .add_modifier(Modifier::BOLD),
+        )],
+    )];
+    let mut field = |priority: u8, name: &str, text: String, style: Style| {
+        fields.push((
+            priority,
+            vec![
+                Span::styled(format!("{name}: "), bar),
+                Span::styled(text, style),
+            ],
+        ));
+    };
+
+    // Para shells, nada disto se aplica.
+    if matches!(tab.kind, TabKind::Agent(_)) {
+        let agent = tab.agent.as_ref();
+        // O perfil reduz as confirmações do agente: fica sempre à vista.
+        if agent.is_some_and(|agent| !agent.unattended.is_empty()) {
+            field(
+                1,
+                "Confirmações",
+                "reduzidas".to_string(),
+                theme.style(theme::RED, theme::BG_ALT),
+            );
+        }
+        // Modelo e esforço: o que o próprio CLI informa (no título ou no
+        // arquivo de sessão). Na falta disso, o que o perfil pediu — e a
+        // marca "(perfil)" avisa que o CLI pode estar usando outro. Sem
+        // nenhum dos dois, não se sabe: N/D, nunca uma estimativa.
+        let known = |shown: Option<(String, Source)>| match shown {
+            Some((value, Source::Profile)) => (format!("{value} (perfil)"), value_style),
+            Some((value, _)) => (app::plain_effort(&value).to_string(), value_style),
+            None => (UNAVAILABLE.to_string(), bar),
+        };
+        let (model, model_style) = known(agent.and_then(|agent| agent.model_shown()));
+        field(5, "Modelo", model, model_style);
+        let (effort, effort_style) = known(agent.and_then(|agent| agent.effort_shown()));
+        field(6, "Esforço", effort, effort_style);
+        // Contexto e tokens só existem quando o CLI os informa.
+        let measured = |text: Option<String>| match text {
+            Some(text) => (text, value_style),
+            None => (UNAVAILABLE.to_string(), bar),
+        };
+        let tracking = agent.map(|agent| &agent.tracking);
+        let (context, context_style) = measured(tracking.and_then(|t| t.context_brief()));
+        field(7, "Contexto", context, context_style);
+        let (tokens, tokens_style) = measured(tracking.and_then(|t| t.tokens_brief()));
+        field(8, "Tokens", tokens, tokens_style);
+        if let Some(role) = agent.and_then(|agent| agent.role.as_ref()) {
+            field(9, "Papel", role.clone(), bar);
+        }
+    }
+    field(
+        4,
+        "Branch",
+        app.branch().unwrap_or(UNAVAILABLE).to_string(),
+        if app.branch().is_some() { value } else { bar },
+    );
+    // O estado é o que o programa informa, ou o fim do processo. Sem
+    // informação, um agente fica com N/D — e, ao lado, o que se sabe: o
+    // processo está em execução, o que não quer dizer que esteja
+    // trabalhando. Um shell sem informação não tem estado a mostrar.
+    let agent_state = app.tab_state(tab);
+    if agent_state == AgentState::Unknown {
+        if matches!(tab.kind, TabKind::Agent(_)) {
+            field(2, "Estado", UNAVAILABLE.to_string(), bar);
+        }
+        field(3, "Processo", app::status_text(terminal), value);
+    } else {
+        field(
+            2,
+            "Estado",
+            app.state_text(tab),
+            theme.style(indicator::text_color(agent_state), theme::BG_ALT),
+        );
+    }
+    if let (true, Some(pid)) = (terminal.is_running(), terminal.pid()) {
+        field(10, "PID", pid.to_string(), bar);
+    }
+    fields.push((
+        11,
+        vec![Span::styled(
+            format!("{}×{}", state.snapshot.cols, state.snapshot.rows),
+            bar,
+        )],
+    ));
+    // O título que o programa se deu. Quando o CLT pediu um título com os
+    // números do consumo, eles já estão nos campos acima: aqui fica só o
+    // nome que o CLI deu à conversa.
+    if let Some(title) = app.tab_title(tab).filter(|t| !t.trim().is_empty()) {
+        fields.push((12, vec![Span::styled(title, bar)]));
+    }
+
+    let total = |fields: &[(u8, Vec<Span>)]| -> usize {
+        let content: usize = fields
+            .iter()
+            .flat_map(|(_, spans)| spans.iter().map(Span::width))
+            .sum();
+        1 + content + SEPARATOR.chars().count() * fields.len().saturating_sub(1)
+    };
+    while fields.len() > 1 && total(&fields) > usize::from(area.width) {
+        let least = fields
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, (priority, _))| *priority)
+            .map(|(index, _)| index)
+            .unwrap_or(0);
+        fields.remove(least);
+    }
+
+    let separator = Span::styled(SEPARATOR, theme.style(theme::BORDER, theme::BG_ALT));
+    let mut spans = vec![Span::styled(" ", bar)];
+    for (index, (_, field)) in fields.into_iter().enumerate() {
+        if index > 0 {
+            spans.push(separator.clone());
+        }
+        spans.extend(field);
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}

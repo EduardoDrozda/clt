@@ -1,0 +1,51 @@
+categoria	consulta	arquivo	titulo
+direta	quando foi a última publicação do portable-pty	docs/LIBRARIES.md	portable-pty 0.9.0
+direta	abaixo de quantas colunas a barra lateral some sozinha	docs/DECISIONS.md	ADR-023 — Barra lateral: largura, ocultação e o que cada linha afirma
+direta	qual a ordem de urgência dos estados que define o estado do chat	docs/DECISIONS.md	ADR-056 — O estado do chat considera todas as abas, e o mais urgente vence
+direta	quais nomes de variável de ambiente o perfil recusa por indicarem um segredo	docs/DECISIONS.md	ADR-039 — Credenciais não são guardadas: recusa pelo nome e pelo formato
+direta	quais eventos existem em TerminalEvent	docs/ARCHITECTURE.md	A fronteira com o resto do sistema
+direta	como rodar só uma suíte de testes com cargo test	docs/TESTING.md	Como executar
+direta	em qual CPU e kernel as medições do benchmark foram feitas	docs/BENCHMARKS.md	Ambiente
+direta	o script de instalação install.sh já existe?	docs/ROADMAP.md	Pedidos fora das fases
+direta	o que significa a marca P na matriz de capacidades	docs/AGENT_CAPABILITIES.md	Como ler este documento
+direta	como reproduzir no emulador a saída bruta gravada de um PTY	README.md	Desenvolvimento
+parafrase	por que não embutir uma biblioteca para falar com o controle de versão	docs/DECISIONS.md	ADR-030 — Git pelo programa `git`, em segundo plano; branch lida do disco
+parafrase	depois de excluir um chat, o próximo criado herda a numeração dele?	docs/DECISIONS.md	ADR-026 — Números de chat: um contador para todo o CLT, nunca reutilizado
+parafrase	o que impede que eu aceite sem querer uma janela de confirmação enquanto digito rápido	docs/DECISIONS.md	ADR-034 — Confirmar exige um `s` deliberado; teclas "atrasadas" são descartadas
+parafrase	qual o tamanho máximo que a caixa de digitação atinge com um texto comprido	docs/DECISIONS.md	ADR-021 — A área de entrada cresce sobre o painel; os PTYs não mudam de tamanho
+parafrase	por que o agente não percebe que o CLT está rodando dentro do tmux	docs/DECISIONS.md	ADR-010 — Ambiente do processo filho descreve o terminal do CLT
+parafrase	o CLT precisa de algum servidor em segundo plano ou de internet para funcionar?	docs/ARCHITECTURE.md	Visão geral
+parafrase	instalei o gcc; o que apago para voltar à compilação normal	docs/LIBRARIES.md	Ambiente de compilação desta máquina
+parafrase	um teste que chama o git pode estragar o repositório do próprio projeto?	docs/TESTING.md	Princípios
+parafrase	quais atalhos de teclado já são ocupados pelo Claude Code	docs/AGENT_CAPABILITIES.md	8. Teclas reservadas pelos agentes
+parafrase	como copio um trecho da tela usando o mouse	README.md	Teclas
+flexao	os argumentos dos perfis sao expandidos pelo shell	README.md	Perfis
+flexao	nomes das pastas dos worktrees quando as branches tem barra	docs/DECISIONS.md	ADR-029 — Onde um chat trabalha: quatro opções; worktrees fora do projeto
+flexao	notificacoes OSC 9 mudam o estado do agente	docs/DECISIONS.md	ADR-060 — OSC 9: a notificação vira aviso; o progresso só vale sem OSC 7501
+flexao	quantas execucoes anteriores aparecem no usage	docs/DECISIONS.md	ADR-081 — Histórico de utilização: as execuções anteriores do chat, uma a uma, sem somas
+flexao	nos formularios de novas sessoes qual campo vem primeiro	docs/DECISIONS.md	ADR-050 — Nova sessão: o nome vem primeiro
+flexao	dependencia duplicada apontada pelo cargo tree	docs/LIBRARIES.md	Dependências duplicadas
+flexao	pacotes adicionados pelo serde_json ao grafo de dependencias	docs/LIBRARIES.md	serde_json 1.0.157
+flexao	referencias fracas da thread escritora para o emulador	docs/ARCHITECTURE.md	Concorrência
+flexao	testes exigidos para novas migracoes do esquema do banco	docs/TESTING.md	Para as próximas fases
+flexao	como sao medidas as latencias de teclas no benchmark	docs/BENCHMARKS.md	Método
+ingles	why three threads per terminal instead of async I/O	docs/DECISIONS.md	ADR-005 — Três threads por terminal; laço da interface em uma thread
+ingles	how do I list the installed agent CLIs	README.md	Uso
+ingles	why isn't an unknown slash command forwarded to the agent	docs/DECISIONS.md	ADR-045 — `/` no prompt do CLT é comando do CLT; `//` vai ao agente
+ingles	when does the done state get cleared	docs/DECISIONS.md	ADR-057 — "Concluído" e "erro informado" ficam até o usuário ver
+ingles	does the prompt editor support undo or text selection	docs/DECISIONS.md	ADR-018 — Editor de prompts próprio, na camada da aplicação
+ingles	does the terminal engine depend on the tokio runtime	docs/LIBRARIES.md	tokio 1.55.1
+ingles	what happens if the codex --config option goes away	docs/LIBRARIES.md	Riscos a acompanhar
+ingles	what happens to a terminal notice when the event queue is full	docs/ARCHITECTURE.md	Fluxo de saída (programa → tela)
+ingles	how to run the benchmark with a custom number of terminals	docs/BENCHMARKS.md	Benchmark
+ingles	what is the Antigravity CLI executable called	docs/AGENT_CAPABILITIES.md	Matriz de capacidades dos agentes
+curta	termwiz	docs/LIBRARIES.md	Alternativas avaliadas
+curta	SGR 5	docs/DECISIONS.md	ADR-058 — Indicadores: um símbolo e uma cor por estado; só dois piscam
+curta	paleta	docs/DECISIONS.md	ADR-009 — Paleta própria, sem branco; cores do programa preservadas
+curta	capture-pane	docs/TESTING.md	Validação manual com agentes reais
+curta	licença copyleft	docs/LIBRARIES.md	Resumo
+curta	winnow	docs/LIBRARIES.md	toml 1.2.3 (Fase 8)
+curta	DECRQM	docs/AGENT_CAPABILITIES.md	2. O que cada CLI pede ao terminal (observado)
+curta	scrollback padrão	docs/DECISIONS.md	ADR-014 — Scrollback padrão de 2000 linhas
+curta	BEGIN IMMEDIATE	docs/ARCHITECTURE.md	Persistência do que acontece em uma execução
+curta	fase 10	docs/ROADMAP.md	Fase 10 — Orquestração

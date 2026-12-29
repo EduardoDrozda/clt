@@ -1,0 +1,49 @@
+[package]
+name = "clt"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "CLT — Command Line Team: orquestrador local de agentes de IA, inteiramente no terminal."
+readme = "README.md"
+publish = false
+
+[lib]
+name = "clt"
+path = "src/lib.rs"
+
+[[bin]]
+name = "clt"
+path = "src/main.rs"
+
+[dependencies]
+alacritty_terminal = "0.26.0"
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+crossterm = { version = "0.29", features = ["event-stream", "use-dev-tty"] }
+futures-util = { version = "0.3", default-features = false }
+portable-pty = "0.9"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustix = { version = "1", features = ["fs", "param", "process", "termios"] }
+serde_json = "1"
+thiserror = "2"
+toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
+tokio = { version = "1.55", features = ["rt", "macros", "sync", "time", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+unicode-segmentation = "1.14"
+unicode-width = "0.2"
+
+[[bench]]
+name = "terminals"
+harness = false
+
+[[bench]]
+name = "context"
+harness = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

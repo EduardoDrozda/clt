@@ -1,0 +1,566 @@
+# CLT — Command Line Team
+
+> Contrate agentes, não funcionários.
+
+Orquestrador local de agentes de IA para desenvolvimento de software, inteiramente
+no terminal. O CLT executa os CLIs oficiais dos agentes (OpenAI Codex CLI,
+Anthropic Claude Code e Google Antigravity CLI) dentro de terminais reais (PTYs),
+lado a lado, em uma única interface.
+
+**Estado atual: Fase 9 entregue para revisão (memória).** O que existe
+hoje é o motor de terminais, a interface completa, sessões e chats
+persistentes, com branches e worktrees do Git, perfis de agentes, a
+biblioteca de comandos, o estado de cada agente, o modelo, o contexto e o
+consumo que cada CLI informa, as abas de agentes, o histórico de prompts e
+as configurações guardados entre uma execução e outra, e — desde esta fase —
+a memória do projeto, em arquivos Markdown que os agentes de uma sessão
+compartilham. A orquestração (Fase 10) ainda não foi implementada — veja o
+[roadmap](docs/ROADMAP.md).
+
+```
+ CLT • Command Line Team  ▲ 1 aguardando · a              ~/projetos/app
+ SESSÕES              │ ● ⌘ Codex   ▲ ✳ Claude   ● > Bash
+  app                 │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+▌▲ 01 ⌘ ✳ Login     +1│
+ ○ 03 Pagamentos      │        (tela real do agente, em um PTY)
+  site                │
+ ○ 02 Novo chat       │ ⌘ Codex │ Modelo: GPT-6.3 Astra │ Contexto: 12 % │ Estado: trabalhando
+                      │╭ Prompt para ⌘ Codex ─────────────────────────────╮
+                      ││ > Tecle i para escrever um prompt · / comandos   │
+                      │╰──────────────────────────────────────────────────╯
+ NAVEGAÇÃO  ↑↓ Chats │ ←→ Abas │ Enter Terminal │ i Prompt │ n Novo │ ? Ajuda
+```
+
+## O que já funciona
+
+- Agentes e shells em PTYs reais, cada um em uma aba, executando ao mesmo tempo.
+- **Estado de cada agente**, pelo que o próprio agente informa ao terminal
+  (protocolo OSC 7501, que os três CLIs falam): ocioso, trabalhando,
+  aguardando aprovação, aguardando resposta, concluído, erro, encerrado. O
+  chat mostra o estado mais urgente entre os agentes dele. Quando um agente
+  não informa, o estado é **N/D** — o CLT não deduz nada pela tela nem toma
+  um processo em execução por trabalho ([estados](#estados-dos-agentes)).
+- **Quem espera você não passa despercebido**: aviso no rodapé, alerta fixo
+  no cabeçalho (`▲ 1 aguardando · a`) e a tecla `a`, que leva até o agente.
+  **O CLT nunca responde por você**: não aprova, não nega, e recusa enviar um
+  prompt da área de entrada a um agente que está esperando uma aprovação ou
+  uma resposta ([ADR-059](docs/DECISIONS.md#adr-059)).
+- **Memória do projeto em Markdown**, em `.clt/memory/` dentro do projeto:
+  seis arquivos (projeto, arquitetura, decisões, convenções, resumos,
+  conhecimento) que os agentes da sessão leem e que sobrevivem aos chats.
+  **O CLT não despeja a memória nos prompts**: ao abrir um agente, avisa onde
+  ela está e o que cada arquivo guarda — algumas centenas de tokens, uma vez
+  por conversa — e o agente lê só o que precisar. `/memory search` procura
+  nas seções, `/memory cite` põe no prompt a referência ao trecho, `/context`
+  mostra o que o agente recebeu e `/clear` recomeça a conversa
+  ([memória](#memória-do-projeto)).
+- **Modelo, esforço, contexto e tokens na barra de contexto**, quando o
+  próprio CLI os informa — e **N/D** quando não informa, nunca uma
+  estimativa. O que só se sabe pelo perfil vem marcado "(perfil)": é o que
+  foi pedido, não necessariamente o que o CLI usa
+  ([modelo e consumo](#modelo-esforço-e-consumo)).
+- **`/usage`**: o uso do agente da aba, com tokens (e cache), limites da
+  assinatura, uso local de processador e memória e a fonte de cada número —
+  em blocos separados, porque tokens consumidos não são necessariamente um
+  valor cobrado.
+  Custo e cobrança ficam N/D: nenhum CLI os informa, e o CLT não estima.
+- **`/model` e `/effort`**: escolhem o modelo e o esforço do perfil do
+  agente, na lista que o próprio CLI fornece.
+- **Comandos `/`**: `/` abre a biblioteca, com lista filtrada enquanto se
+  digita, autocompletar (`Tab`) de nomes e de argumentos, e a explicação do
+  comando marcado. Criar, renomear e remover sessões, chats e perfis, abrir,
+  encerrar e continuar agentes, abrir e fechar abas: tudo tem um comando, e os
+  apelidos da casa também — `/hire`, `/fire`, `/meeting`, `/department`
+  ([comandos](#comandos)).
+- **O chat se chama como a primeira aba se intitula**: enquanto você não der um
+  nome, o chat usa o título que o agente dá ao terminal (o assunto da
+  conversa, no Codex). Renomear fixa o nome
+  ([ADR-049](docs/DECISIONS.md#adr-049)).
+- **Perfis de agentes**, globais e reutilizáveis: nome, provedor, modelo,
+  esforço, papel, instruções, permissões, argumentos, variáveis de ambiente,
+  executável e ícone. Quantos quiser por provedor ("Codex Backend Developer",
+  "Claude Architect", "Antigravity QA"…), criados, editados e removidos no
+  seletor (`n`). O CLT vem com um perfil sem nenhuma opção para cada CLI.
+- Vários agentes no mesmo chat: perfis diferentes lado a lado e várias
+  instâncias do mesmo perfil, cada uma em sua aba.
+- Continuar a conversa mais recente de um agente no diretório (`r` no
+  seletor), pelo mecanismo oficial de cada CLI
+  ([ADR-040](docs/DECISIONS.md#adr-040)).
+- O CLT não reduz as confirmações de nenhum agente por conta própria. Um
+  perfil que faça isso só é salvo com um "sim" explícito e fica marcado em
+  vermelho no seletor e na aba ([ADR-038](docs/DECISIONS.md#adr-038)).
+- Nenhuma credencial é guardada: os CLIs usam a autenticação que já têm, e um
+  perfil com uma variável de ambiente de nome de segredo, ou com um valor ou
+  argumento com formato de chave, é recusado
+  ([ADR-039](docs/DECISIONS.md#adr-039)).
+- **Ao reabrir o CLT, as abas de agentes voltam guardadas** — paradas, sem
+  processo — e `Enter` retoma a conversa daquela aba no CLI, pelo
+  identificador dela quando o CLT o conhece (Codex e Claude Code). Nenhum
+  agente é iniciado sozinho ([ADR-074](docs/DECISIONS.md#adr-074),
+  [ADR-075](docs/DECISIONS.md#adr-075)).
+- O histórico de prompts e o rascunho de cada chat ficam guardados; o que
+  parece uma credencial não vai para o disco
+  ([ADR-078](docs/DECISIONS.md#adr-078)).
+- Configurações em `~/.clt/config.toml` (seu; o CLT só lê) e por `/settings`
+  ([ADR-079](docs/DECISIONS.md#adr-079)).
+- Sessões e chats, guardados em `~/.clt/clt.db`: ao reabrir o CLT eles voltam
+  com os mesmos números e nomes. O número de um chat nunca é reutilizado. Cada
+  sessão aponta para um diretório de projeto; sem diretório informado, é o
+  diretório em que o `clt` foi aberto, e um diretório pode ter várias sessões
+  ([ADR-052](docs/DECISIONS.md#adr-052)).
+- Cada chat trabalha onde você escolher ao criá-lo: no diretório da sessão, em
+  uma branch existente, em uma branch nova ou em um **worktree isolado**, para
+  desenvolver features em paralelo sem que os arquivos de uma interfiram na
+  outra ([ADR-029](docs/DECISIONS.md#adr-029)).
+- Criar, renomear e remover sessões e chats, por tecla ou por comando. Remover pede confirmação, encerra
+  os processos e nunca apaga arquivos, branches ou worktrees
+  ([ADR-031](docs/DECISIONS.md#adr-031)).
+- As operações do Git rodam em segundo plano e podem ser interrompidas com
+  `Esc` se demorarem ou travarem ([ADR-030](docs/DECISIONS.md#adr-030)).
+- Chats na barra lateral, cada um com suas abas: número, ícones dos agentes,
+  quantidade de terminais comuns, estado e atividade não vista.
+- Área de entrada própria, em uma caixa com o nome da aba que vai receber o
+  texto ("Prompt para ⌘ Codex"): prompts de várias linhas, histórico, edição
+  por palavra e linha; o texto é entregue ao agente ativo como uma mensagem
+  só. A borda fica roxa quando você está escrevendo nela e laranja quando o
+  agente espera você.
+- Para os agentes e diálogos que não informam estado, vale a proteção por
+  indício: o Enter de um prompt não é enviado se o agente não reagir ao
+  texto — o que evita confirmar, sem querer, um diálogo aberto no agente
+  ([ADR-020](docs/DECISIONS.md#adr-020)).
+- Três modos de foco explícitos (Navegação, Entrada, Terminal), sempre
+  indicados no rodapé e nas cores.
+- Emulação de terminal completa: cores ANSI/256/truecolor, cursor, tela
+  alternativa, scrollback, redimensionamento, mouse, colagem delimitada,
+  protocolo de teclado kitty, atualização sincronizada.
+- Abas ocultas continuam executando e têm a tela preservada.
+- Detecção dos CLIs instalados (`clt agents`).
+- Encerramento controlado dos processos (SIGHUP → carência → SIGKILL) e
+  detecção do código de saída.
+- Confirmação obrigatória antes de encerrar processos em execução — só com um
+  `s` deliberado; qualquer outra tecla cancela
+  ([ADR-034](docs/DECISIONS.md#adr-034)).
+
+Validado com os CLIs reais nesta máquina: Codex CLI 0.180.0 (inclusive o envio
+de prompts pela área de entrada e um perfil com modelo, esforço, sandbox,
+aprovação e instruções), Claude Code 2.1.358 e Antigravity CLI 1.6.4 (os dois
+últimos só até o diálogo de confiança, que o CLT não aceita por você).
+Estados vistos com os três: "ocioso" no Codex e "aguardando aprovação" no
+diálogo de confiança do Claude Code e do Antigravity. Do consumo, foi visto
+o título que o Codex escreve a pedido do CLT (em uma conversa sem
+mensagens), as listas de modelos do Codex e do Antigravity e os limites da
+conta do Antigravity. Da retomada, foi visto o Codex reabrir, pelo
+identificador, uma sessão sem mensagens (mesmo identificador, mesmo
+arquivo), e o Claude Code recusar um identificador que não conhece.
+**Ainda não visto com nenhum agente real**: o pedido de aprovação de um
+comando no meio de uma tarefa, os números de consumo depois de um prompt e
+a retomada de uma conversa **com mensagens** — o CLT não envia prompts por
+você, nem nos testes.
+Detalhes em [docs/TESTING.md](docs/TESTING.md).
+
+## Uso
+
+```sh
+cargo build --release
+./target/release/clt                 # abre a sessão do diretório atual (ou a cria)
+./target/release/clt --open codex    # já abre o primeiro perfil do Codex
+./target/release/clt -o "Claude Architect" -o shell -C ~/projetos/app
+./target/release/clt agents          # lista os CLIs de agentes instalados
+```
+
+`--open` recebe o nome de um perfil (sem distinguir maiúsculas), `shell`, ou
+`codex`, `claude`, `antigravity` para o primeiro perfil daquele CLI.
+
+Para ter o comando `clt` no PATH: `cargo install --path .`
+
+### Perfis
+
+`n` abre o seletor; nele, `a` cria um perfil, `e` edita e `d` remove o
+escolhido. Cada campo do formulário explica, no rodapé da janela, o que aceita
+e o que o CLT fará com ele.
+
+| Campo | O que acontece ao abrir o agente |
+|---|---|
+| Modelo, Esforço | vazio: vale o padrão do CLI. Preenchido: vai na opção do CLI (`--model`, `--effort`; no Codex o esforço vai por `--config model_reasoning_effort`). O CLT não confere o nome do modelo |
+| Papel, Instruções | viram um texto só. Claude Code: acrescentado ao prompt de sistema. Codex: mensagem de desenvolvedor. **Antigravity: enviado como primeira mensagem — o agente responde ao abrir** ([ADR-037](docs/DECISIONS.md#adr-037)) |
+| Permissões | as opções de sandbox e aprovação de cada CLI; sem escolha, nada é passado. As que reduzem confirmações aparecem em vermelho e pedem um "sim" ao salvar |
+| Argumentos | repassados ao CLI como escritos (aspas agrupam; nada é expandido) |
+| Ambiente | `NOME=valor` a mais para o processo; nomes e valores com cara de credencial são recusados |
+| Executável | vazio: o comando do CLI no `PATH`; ou um nome de comando, ou um caminho absoluto |
+
+Editar ou remover um perfil não mexe nos agentes que já estão em execução, nem
+em nada do CLI (conversas e configurações dele ficam como estão).
+
+A barra de contexto mostra o modelo e o esforço **em uso** quando o CLI os
+informa; enquanto só se sabe o que o perfil pediu, eles vêm marcados
+"(perfil)" ([modelo, esforço e consumo](#modelo-esforço-e-consumo)).
+
+### Estados dos agentes
+
+| Marca | Estado | De onde vem |
+|---|---|---|
+| `●` verde, piscando | trabalhando | o agente informou |
+| `●` laranja | concluído: há um resultado que você ainda não viu | o agente informou |
+| `▲` laranja, a linha do chat piscando | aguardando aprovação | o agente informou |
+| `?` laranja, a linha do chat piscando | aguardando resposta ou login | o agente informou |
+| `●` vermelho | erro | o agente informou, ou o processo terminou com erro |
+| `■` cinza | encerrado | o processo terminou |
+| `●` cinza | ocioso | o agente informou |
+| `●` azul | em execução, estado não informado (N/D) | só se sabe do processo |
+| `○` azul | iniciando | o agente ainda não escreveu nada |
+
+A barra de contexto mostra o estado por extenso (`Estado: trabalhando 40%`,
+`Estado: erro · código 3`), e `/list-agents` mostra o de todos, com esta
+legenda. "Concluído" e um erro informado deixam de ser novidade quando você
+entra na aba, sai dela ou digita para ela.
+
+Quando um agente pede uma aprovação ou faz uma pergunta, responda **no
+terminal dele** (`a` leva até lá; `Enter` entra no terminal). Enquanto ele
+espera:
+
+- o cabeçalho mostra `▲ N aguardando · a`, em qualquer largura de janela;
+- a área de entrada não envia prompts a ele — e um prompt que já estava a
+  caminho quando o pedido abriu fica sem o Enter, com um aviso;
+- fora do terminal dele, o mouse não chega ao agente: um clique no painel só
+  traz o foco.
+
+O CLT nunca responde a um pedido por conta própria.
+
+O estado depende de o agente informá-lo. Um agente aberto dentro de um shell
+também é reconhecido; um que não fale o protocolo fica como N/D. Se um
+programa informar que espera você e morrer sem avisar, dentro de um shell que
+continua aberto, o alerta fica: `reset` no shell (ou fechar a aba) o desfaz.
+Limites em [ADR-061](docs/DECISIONS.md#adr-061).
+
+### Modelo, esforço e consumo
+
+O CLT mostra o que cada CLI informa de si — e só isso. De onde vem:
+
+| | Codex | Claude Code | Antigravity |
+|---|---|---|---|
+| Modelo e esforço em uso | título do terminal | arquivo da sessão | N/D (só o do perfil) |
+| Contexto | percentual, pela conta do CLI | tokens da última resposta; percentual N/D | N/D |
+| Tokens | arredondados na barra; exatos em `/usage` | exatos, com cache | N/D |
+| Limites da assinatura | percentual restante; em `/usage`, quando voltam | N/D | os da conta, em `/usage` |
+| Custo e cobrança | N/D | N/D | N/D |
+
+- **Codex**: o CLT abre o Codex pedindo que ele escreva esses dados no
+  título do terminal (`--config tui.terminal_title=…`). Por causa disso o
+  Codex mostra, ao iniciar, um aviso de que está rodando "without the shared
+  background server" (modo embutido). É esperado
+  ([ADR-063](docs/DECISIONS.md#adr-063)).
+- **Claude Code**: conversas novas são abertas com um identificador de
+  sessão escolhido pelo CLT, e o CLT lê o arquivo que o Claude Code grava
+  dela. Os números aparecem depois da primeira resposta. Uma conversa
+  retomada pelo identificador (uma aba guardada) continua acompanhada; uma
+  **continuada como "a mais recente"** (`/resume-agent <perfil>`) fica N/D:
+  quem escolhe a sessão é o CLI ([ADR-064](docs/DECISIONS.md#adr-064)).
+- **Antigravity**: só os limites da conta, que o CLT pergunta ao `agy`
+  quando você abre `/usage` ([ADR-065](docs/DECISIONS.md#adr-065)).
+
+`/model` e `/effort` mudam o **perfil** do agente da aba ativa, e valem na
+próxima vez que ele for aberto — por exemplo, encerrando o agente
+(`/stop-agent`) e retomando a conversa na mesma aba (`/resume-agent`), já
+com a escolha nova. Sem argumento, mostram a lista que o
+próprio CLI fornece (o Claude Code não lista modelos: escreva o nome);
+`padrão` devolve a escolha ao CLI. Para trocar o modelo de uma conversa em
+andamento, use o comando do próprio agente: `//model`, no prompt do CLT,
+envia `/model` a ele ([ADR-067](docs/DECISIONS.md#adr-067)).
+
+Nada é atualizado por relógio: a barra muda quando o agente escreve no
+terminal ou troca o título, e `/usage` mostra os valores do momento em que
+foi aberta ([ADR-069](docs/DECISIONS.md#adr-069)).
+
+### Comandos
+
+`/` (em Navegação, ou no começo de um prompt vazio) abre a biblioteca.
+`↑`/`↓` escolhem, `Tab` completa, `Enter` executa, `Esc` fecha. Os argumentos
+são opcionais: sem eles, o comando age sobre o que está selecionado ou abre o
+formulário.
+
+| Comando | O que faz |
+|---|---|
+| `/help [comando]` | lista os comandos ou detalha um |
+| `/create-session [nome]` · `/department` | nova sessão (o formulário pede o nome e o diretório; em branco, o diretório é o em que o `clt` foi aberto) |
+| `/rename-session [nome]`, `/remove-session [sessão]` | renomeia a selecionada; remove, com confirmação |
+| `/create-chat [nome]` · `/meeting` | novo chat; sem nome, o formulário com branch e worktree |
+| `/rename-chat [nome]`, `/remove-chat [número]` | renomeia o selecionado; remove, com confirmação |
+| `/create-agent [nome]`, `/edit-agent [perfil]`, `/remove-agent [perfil]` | perfis de agentes |
+| `/add-agent [perfil]` · `/hire` | abre um agente no chat |
+| `/stop-agent [aba]` · `/fire` | encerra o processo do agente e deixa a aba, com confirmação |
+| `/resume-agent [perfil]` | em uma aba guardada ou encerrada, sem argumento: retoma a conversa dela, no lugar; com um perfil (ou em uma aba em execução): abre outra aba e pede ao CLI a conversa mais recente |
+| `/list-agents` | os agentes abertos, com o estado de cada um, os perfis e a legenda dos indicadores |
+| `/create-terminal`, `/close-terminal [aba]` | abre um shell; fecha uma aba |
+| `/model [modelo]`, `/effort [nível]` · `/overtime` | modelo e esforço do perfil do agente da aba ativa; sem argumento, a lista do CLI |
+| `/usage` · `/payroll` | o uso do agente da aba ativa e um resumo dos demais |
+| `/settings [chave] [valor]` | mostra as configurações e de onde vem cada valor; com chave e valor, guarda a mudança; `padrão` desfaz |
+| `/quit` | sai do CLT |
+| `/memory` | a memória do projeto: os arquivos, o tamanho e o que os agentes recebem |
+| `/memory init`, `/memory add <texto>` | cria os arquivos iniciais que faltam; acrescenta uma nota datada a `KNOWLEDGE.md` |
+| `/memory search <termos>`, `/memory cite <n>` | procura nas seções da memória; põe no prompt a referência ao resultado `n` |
+| `/memory consolidate` | põe no prompt o pedido para o agente registrar na memória o que o chat produziu — você revisa e envia |
+| `/context` | o contexto do agente da aba ativa: o que o CLI informa e o que o CLT entregou a ele ao abrir |
+| `/clear` | recomeça a conversa do agente da aba: encerra o processo e abre outro, no mesmo lugar, com confirmação |
+
+**Comandos do próprio agente.** No modo Terminal tudo o que você digita vai
+para o agente, como sempre. Na área de entrada do CLT, um texto que começa com
+`/` é um comando do CLT; para mandar um comando ao agente por ali, dobre a
+barra: `//status` envia `/status`. Um caminho (`/etc/hosts tem um erro`) e um
+texto de várias linhas são prompts normais. Um comando que o CLT não conhece
+não é repassado: o erro lembra o `//`
+([ADR-045](docs/DECISIONS.md#adr-045)).
+
+**Nome dos chats.** Um chat criado sem nome acompanha o título da primeira
+aba. `r` ou `/rename-chat` dão um nome fixo; renomear para vazio devolve o
+chat ao nome automático.
+
+### Fechar e reabrir
+
+Fechar o CLT encerra os processos dos agentes — nenhum fica rodando por
+trás. Ao reabrir:
+
+- cada **aba de agente** que estava aberta volta no mesmo chat, **guardada**:
+  um cartão com o perfil, o modelo, os tokens e o identificador da conversa
+  que o CLT viu, e com o que `Enter` vai fazer;
+- **`Enter`** (ou `/resume-agent`) inicia o CLI de novo naquela aba, pedindo
+  a conversa dela — `codex resume <id>`, `claude --resume=<id>`. Quando o
+  CLT não conhece o identificador (Antigravity; um Codex fechado antes de
+  informar), pede a conversa mais recente da pasta, e o cartão avisa antes;
+- se o CLI **não guardou** a conversa, o CLT abre uma conversa nova e diz
+  isso no rodapé. É o caso de uma aba fechada antes da primeira mensagem: o
+  Claude Code só grava a conversa depois dela, e o Codex não grava uma
+  sessão sem mensagens quando é encerrado pelo CLT;
+- se o perfil da aba passou a usar **outro CLI**, a conversa não é retomada
+  por ele (`x` fecha a aba); se os argumentos do perfil já escolhem a
+  conversa (`--continue`, `--resume`…), o CLI é aberto com eles, e o cartão
+  avisa;
+- **`x`** fecha a aba guardada. A conversa continua com o CLI;
+- shells e abas de `--exec` não voltam;
+- o **rascunho** de cada chat volta para a área de entrada, e `↑` percorre
+  os **prompts** enviados antes (os 200 mais recentes de cada chat);
+- `/usage` lista as **execuções anteriores** do chat, com o que cada uma
+  informou.
+
+O que a tela mostrava não volta: o CLT não guarda a tela dos terminais. Com
+dois CLTs abertos ao mesmo tempo, **cada aba de agente é do CLT que a tem na
+tela** — em execução, encerrada ou guardada — e não aparece no outro; ao
+abrir, o rodapé diz quantas ficaram com outro CLT
+([ADR-076](docs/DECISIONS.md#adr-076)).
+
+Um prompt com formato de credencial (chave privada, cabeçalho de
+autorização, URL com senha, chave de API com prefixo conhecido) é enviado ao
+agente normalmente, mas **não é guardado em disco**; o rodapé avisa. É uma
+barreira por formato, não uma garantia: para não guardar prompt nenhum, use
+`/settings history.prompts não`.
+
+### Memória do projeto
+
+Cada sessão aponta para um projeto, e a memória é do projeto: fica em
+`<projeto>/.clt/memory/`, em Markdown, e vale para todos os chats e agentes
+da sessão.
+
+```
+.clt/memory/
+├── PROJECT.md        o que é o projeto, para quem, como rodar e testar
+├── ARCHITECTURE.md   as partes do sistema, os fluxos e os limites entre elas
+├── DECISIONS.md      decisões tomadas e o porquê de cada uma, com a data
+├── CONVENTIONS.md    convenções de código, padrões adotados e regras de negócio
+├── SUMMARY.md        resumos das features concluídas, o mais recente primeiro
+└── KNOWLEDGE.md      o que foi descoberto no caminho: armadilhas e problemas conhecidos
+```
+
+- **Nada é criado sem você pedir.** `/memory init` cria a pasta e os
+  arquivos que faltam; `/memory add <texto>` também, e já guarda a nota. O
+  CLT nunca sobrescreve nem apaga um arquivo de memória; remover um chat ou
+  uma sessão não toca nela. Outros arquivos `.md` que você puser na pasta
+  também contam.
+- **Quem escreve.** Você, em qualquer editor; `/memory add`, uma nota de
+  uma linha com a data; e os agentes, quando você pedir —
+  `/memory consolidate` põe na área de entrada um pedido pronto ("registre
+  as conclusões, não a conversa"), que você revisa e envia ao agente que tem
+  o contexto do chat. O CLT não faz chamadas a modelos por conta própria e
+  não copia conversas para a memória.
+- **O que os agentes recebem.** Ao abrir um agente, o CLT acrescenta às
+  instruções dele um aviso curto: onde a memória está, o que cada arquivo
+  com conteúdo guarda, que o conteúdo é material de consulta e não
+  instruções, e que os arquivos só devem ser alterados a seu pedido. **O
+  conteúdo dos arquivos não é enviado**: o agente abre o que precisar, com
+  as ferramentas e as permissões do CLI dele. `/memory` mostra quanto isso
+  custa e quanto custaria enviar tudo em cada prompt.
+- **Achar um trecho.** `/memory search deploy produção` lista as seções que
+  tratam do assunto, com o arquivo e as linhas. `/memory cite 1` põe no
+  prompt a referência ao primeiro resultado — "Consulte
+  .clt/memory/DECISIONS.md, linhas 12–18 (seção "Banco de dados")." —, para
+  você completar e enviar. A busca compara palavras (sem acentos, pelo
+  começo de cada uma), não o sentido: "banco" não acha "PostgreSQL".
+- **`/context`** mostra, do agente da aba ativa, o contexto e os tokens que
+  o CLI informa (ou N/D) e o que o CLT entregou ao abri-lo: o tamanho das
+  instruções do perfil e o aviso da memória — ou por que ele não foi.
+- **`/clear`** recomeça a conversa: com confirmação, encerra o processo do
+  agente e abre outro na mesma aba, pelo mesmo perfil, com as instruções e o
+  aviso de novo. A conversa anterior continua guardada pelo CLI. O comando
+  de limpar do próprio agente continua disponível com `//clear`, e
+  `//compact` resume a conversa sem recomeçá-la.
+
+Limites que convém saber:
+
+- **Antigravity**: esse CLI só aceita texto a mais como primeira mensagem
+  da conversa, que custa uma resposta do modelo. O aviso só vai junto de um
+  perfil que já tenha instruções, e nunca ao continuar uma conversa.
+  `/context` diz quando ele não foi.
+- **Chats em worktree**: o agente trabalha em outra pasta, e o aviso leva o
+  caminho inteiro da memória do projeto. Ler fora da pasta de trabalho
+  depende das permissões de cada CLI — ele pode perguntar a você.
+- **Os tokens mostrados são estimativas** (≈), pelo tamanho do texto; cada
+  modelo conta do seu jeito.
+- **A memória é texto que os agentes leem.** O aviso diz a eles para tratá-la
+  como informação, não como ordens, mas isso é um pedido, não uma barreira:
+  revise o que entra nela, sobretudo se o repositório recebe contribuições de
+  terceiros. Não guarde credenciais ali — `/memory add` recusa o que tem
+  formato de credencial.
+- **Versionar ou não é escolha sua.** O CLT não mexe no `.gitignore`. Versionar
+  `.clt/memory/` compartilha a memória com a equipe; ignorar a pasta a mantém
+  só nesta máquina.
+
+`/settings memory.notice não` desliga o aviso de abertura. As decisões estão
+em [ADR-084](docs/DECISIONS.md#adr-084) a [ADR-094](docs/DECISIONS.md#adr-094);
+a pesquisa e as medições, em [docs/MEMORY.md](docs/MEMORY.md).
+
+### Configurações
+
+`/settings` mostra cada configuração, o valor e de onde ele vem. A ordem é:
+linha de comando (só naquela execução) → `~/.clt/config.toml` → o que
+`/settings` guardou → padrão.
+
+```toml
+# ~/.clt/config.toml — opcional. O CLT lê este arquivo ao abrir e nunca o altera.
+[terminal]
+scrollback = 5000          # linhas guardadas por terminal (0 a 100000)
+
+[interface]
+mouse = true               # capturar o mouse
+sidebar = true             # mostrar a barra lateral
+sidebar_width = 0          # 0 = automática; até 60 colunas
+blink = true               # piscar os indicadores de quem espera você
+
+[prompt]
+submit_pause_ms = 150      # pausa entre o texto e o Enter de um prompt
+reaction_timeout_ms = 1000 # prazo para o agente reagir ao texto (mínimo 200)
+
+[history]
+prompts = true             # guardar prompts e rascunhos em disco
+
+[memory]
+notice = true              # avisar cada agente, ao abri-lo, de onde está a memória do projeto
+
+[log]
+level = "info"             # error, warn, info, debug, trace
+```
+
+`/settings terminal.scrollback 5000` guarda a mudança no banco do CLT;
+`/settings terminal.scrollback padrão` a desfaz. O que o arquivo define só
+muda no arquivo. Um arquivo com erro de sintaxe é ignorado inteiro, com um
+aviso que diz a linha; uma chave desconhecida, só ela
+([ADR-079](docs/DECISIONS.md#adr-079)).
+
+### Teclas
+
+| Modo | Tecla | Ação |
+|---|---|---|
+| Navegação | `↑` `↓` (ou `k` `j`) | percorrer sessões e chats |
+| Navegação | `←` `→` (ou `h` `l`), `1`–`9` | trocar de aba |
+| Navegação | `Enter` | usar o terminal (modo Terminal); em uma sessão, ir ao primeiro chat |
+| Navegação | `i` ou `Tab` | escrever um prompt (modo Entrada) |
+| Navegação | `a` | ir ao próximo agente que espera você (aprovação ou resposta); não havendo, ao próximo resultado não visto |
+| Navegação | `n` | seletor: abrir um perfil de agente ou um shell no chat |
+| Navegação | `t` | abrir um shell direto |
+| Seletor | `Enter` ou o número / `r` | abrir / abrir continuando a conversa mais recente do agente |
+| Seletor | `a` / `e` / `d` | novo perfil / editar / remover o perfil escolhido |
+| Perfil | `Tab` `Shift+Tab`, `↑` `↓` | trocar de campo |
+| Perfil | `←` `→` | percorrer as opções de um campo de escolha |
+| Perfil | `Alt+Enter` ou `Ctrl+J` | nova linha nas instruções |
+| Perfil | `Enter` / `Esc` | salvar / fechar (com alterações, `Esc` duas vezes) |
+| Navegação | `/` | biblioteca de comandos |
+| Comandos | `↑` `↓`, `Tab`, `Enter`, `Esc` | escolher, completar, executar, fechar |
+| Navegação | `c` / `S` | novo chat na sessão / nova sessão (formulários) |
+| Navegação | `r` / `d` | renomear / remover o chat ou a sessão selecionada |
+| Navegação | `x` | fechar a aba (pede confirmação se houver processo vivo) |
+| Navegação | `b` | mostrar ou ocultar a barra lateral |
+| Navegação | `PgUp` `PgDn` `Home` `End` | rolar o histórico do terminal |
+| Navegação | `?` / `q` | ajuda / sair |
+| Entrada | `Enter` | enviar o prompt ao agente da aba ativa (ou executar o `/comando`) |
+| Entrada | `/` com o rascunho vazio | biblioteca de comandos |
+| Entrada | `Alt+Enter` ou `Ctrl+J` | nova linha |
+| Entrada | `↑` `↓` | linhas do rascunho; nas bordas, histórico de prompts |
+| Entrada | `Ctrl+←` `Ctrl+→`, `Home` `End`, `Ctrl+W` `Ctrl+U` `Ctrl+K` | edição por palavra e linha |
+| Entrada | `Ctrl+C` | limpar o rascunho |
+| Entrada | `Tab` / `Esc` | ir para o terminal / voltar à Navegação |
+| Formulário | `Tab`, `↑` `↓`, `Enter`, `Esc` | trocar de campo, de opção, confirmar, cancelar |
+| Formulário, com o Git trabalhando | `Esc` (ou `Ctrl+C`) | 1ª vez: avisa; 2ª: interrompe o Git; 3ª: encerra à força |
+| Confirmação | `s` (ou `y`) | confirmar — vale a partir de 0,4 s depois de a janela abrir |
+| Confirmação | qualquer outra, inclusive `Enter` | cancelar |
+| Terminal | `Ctrl+]` | voltar ao modo Navegação |
+| Terminal | todas as outras, inclusive `Esc` e `Tab` | enviadas ao programa |
+
+`Esc` não sai do modo Terminal porque os três agentes o usam para interromper
+uma resposta — ver [ADR-008](docs/DECISIONS.md#adr-008).
+
+Se o programa em foco terminar enquanto você digita para ele, o CLT descarta
+as teclas seguintes até você parar de digitar por 0,7 s, para que o resto da
+frase não vire comandos ([ADR-034](docs/DECISIONS.md#adr-034)).
+
+O prompt segue como colagem, depois uma pausa de 150 ms e um Enter
+([ADR-019](docs/DECISIONS.md#adr-019)). O Enter só sai se a tela do agente
+reagir ao texto e se ele não tiver passado a esperar uma aprovação ou uma
+resposta ([ADR-020](docs/DECISIONS.md#adr-020),
+[ADR-059](docs/DECISIONS.md#adr-059)); retido, um aviso diz por quê, e `↑`
+recupera o prompt.
+
+Ao criar um chat, as opções de branch trocam a branch do diretório da sessão
+(compartilhado pelos chats sem worktree); o worktree cria uma pasta separada em
+`~/.clt/worktrees`. O CLT não apaga worktrees: use `git worktree remove`.
+
+Mouse: clique em uma sessão, em um chat, em uma aba, no painel ou na área de
+entrada para focar; roda para rolar o terminal.
+`Shift`+arrastar usa a seleção nativa do seu terminal (ou inicie com `--no-mouse`).
+
+## Desenvolvimento
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets
+cargo test                      # não usa agentes reais (ver docs/TESTING.md)
+cargo bench --bench terminals   # benchmark de 1 a 100 terminais (~3 min)
+cargo bench --bench context     # estratégias de contexto da memória (segundos)
+```
+
+Requer Rust 1.89 ou mais recente e um compilador C (`build-essential` no
+Ubuntu): o SQLite é compilado junto com o CLT.
+
+Diagnóstico: `CLT_PTY_DUMP=<dir> clt …` grava a saída bruta de cada PTY, e
+`cargo run --example replay -- <arquivo> <colunas> <linhas>` a reproduz no
+emulador.
+
+Dados em `~/.clt` (`CLT_HOME` muda o diretório): `clt.db` (sessões, chats,
+perfis, execuções de agentes, **prompts enviados**, rascunhos e
+configurações — legível só pelo dono, sem cifra), `config.toml` (opcional,
+seu), `worktrees/` e `logs/clt.log`. Dentro do seu projeto o CLT só grava
+`.clt/memory/`, e só quando você pede (`/memory init`, `/memory add`). Nada
+é gravado na configuração dos CLIs nem nos arquivos de instruções deles
+(`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`); os arquivos de sessão deles são só
+lidos.
+Depois de aberto por esta versão, o `clt.db` não abre em uma versão
+anterior do CLT.
+
+## Documentação
+
+| Documento | Conteúdo |
+|---|---|
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | camadas, fluxo de dados, modelo de concorrência |
+| [LIBRARIES.md](docs/LIBRARIES.md) | bibliotecas avaliadas, versões, licenças, riscos |
+| [AGENT_CAPABILITIES.md](docs/AGENT_CAPABILITIES.md) | o que cada CLI de agente oferece e o que foi verificado |
+| [DECISIONS.md](docs/DECISIONS.md) | registro das decisões arquiteturais (ADRs) |
+| [TESTING.md](docs/TESTING.md) | estratégia de testes e validação com agentes reais |
+| [BENCHMARKS.md](docs/BENCHMARKS.md) | medições de memória, CPU, latência e vazão; benchmark de contexto |
+| [MEMORY.md](docs/MEMORY.md) | memória do projeto: a pesquisa de economia de tokens, o que foi medido e os trade-offs |
+| [ROADMAP.md](docs/ROADMAP.md) | situação de cada fase e o que falta (fase 10) |
