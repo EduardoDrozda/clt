@@ -38,7 +38,7 @@ Precisa de Linux (ou WSL2), do Rust 1.89 ou mais recente e de um compilador
 C (`sudo apt install build-essential` no Ubuntu).
 
 ```sh
-git clone git@github.com:EduardoDrozda/clt.git
+git clone https://github.com/EduardoDrozda/clt.git
 cd clt
 ./install.sh          # compila e instala em ~/.local/bin/clt, sem sudo
 clt                   # abre no diretório atual
