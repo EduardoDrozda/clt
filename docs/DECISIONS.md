@@ -6039,3 +6039,32 @@ atividade é o próprio CLI.
   tema), na largura toda da conversa, com uma coluna de folga.
 - **Uma linha em branco separa trabalho de fala** na vez do agente: entre
   uma ferramenta (ou pedido de aprovação) e o texto que vem antes ou depois.
+
+---
+
+<a id="adr-124"></a>
+## ADR-124 — Mascote do CLT e o martelo como animação de trabalho
+
+> **Pedidos do usuário (2026-12-29):** usar o mascote que ele desenhou; a
+> animação de "pensando" deve ser um martelinho batendo um prego; o mascote
+> deve piscar.
+
+- **O mascote** é um operário de capacete, desenhado pelo autor do projeto
+  em 18×18 pixels. A tela usa uma redução de 8×6 pixels (pedidos do
+  usuário: menor, e menor ainda), guardada no código como uma grade de
+  letras (`tui::mascot`), sem arquivo de imagem nem dependência nova. Cada
+  célula do terminal mostra dois pixels (`▀`, com a cor de cima na frente e
+  a de baixo no fundo): 8 colunas por 3 linhas, a altura da marca.
+- **Onde aparece:** na tela inicial, à esquerda da marca, com três colunas
+  de espaço entre os dois; sem altura para a marca inteira, ele sai.
+- **O lema saiu da tela inicial** (pedido do usuário: "somente o CLT");
+  continua no README e na ajuda da linha de comando.
+- **Pisca** a cada quatro segundos, por um instante. Com a animação
+  desligada nas configurações (`interface.blink`), fica de olhos abertos e
+  nenhum quadro é pedido.
+- **O martelo** substitui o indicador giratório da linha de atividade
+  ([ADR-122](#adr-122)): duas posições (no alto, com o prego à espera, e
+  batido, com o prego cravado), em 4 colunas de uma linha só, antes do
+  texto. Com a animação desligada, o martelo fica parado.
+- As cores do desenho são dele (nenhuma é branca); o fundo e o roxo seguem
+  o tema em uso.

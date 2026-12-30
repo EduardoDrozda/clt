@@ -12,6 +12,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
+use super::mascot;
 use super::theme::{self, Theme};
 use super::view::ViewState;
 use crate::acp::chat::ToolStatus;
@@ -53,7 +54,6 @@ fn status_style(status: ToolStatus, theme: &Theme) -> Style {
 }
 
 /// Os quadros do símbolo que gira enquanto o agente trabalha.
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /// De quanto em quanto tempo o símbolo muda.
 const SPIN: Duration = Duration::from_millis(100);
 
@@ -82,12 +82,17 @@ fn activity_line(
     let since = activity
         .since
         .map(|since| now.saturating_duration_since(since));
-    let symbol = match since {
-        Some(since) if moving => {
-            SPINNER[(since.as_millis() / SPIN.as_millis()) as usize % SPINNER.len()]
-        }
-        _ => SPINNER[0],
+    // O martelo batendo o prego: parado, fica batido.
+    let hammer = match since {
+        Some(since) if moving => (since.as_millis() / SPIN.as_millis()) as usize,
+        _ => mascot::HAMMER_FRAMES / 2,
     };
+    let text_y = area.y;
+    let mut text_x = area.x + MARGIN;
+    if area.width > 2 * MARGIN + mascot::HAMMER_COLS + 1 {
+        mascot::hammer(frame.buffer_mut(), theme, area, text_x, area.y, hammer);
+        text_x += mascot::HAMMER_COLS + 1;
+    }
     let mut facts = Vec::new();
     if let Some(since) = since.filter(|_| !state.blink.still) {
         facts.push(elapsed(since.as_secs()));
@@ -96,7 +101,7 @@ fn activity_line(
         facts.push(format!("{} no contexto", compact(tokens)));
     }
     let mut spans = vec![Span::styled(
-        format!("{symbol} {}…", activity.what),
+        format!("{}…", activity.what),
         theme
             .style(theme::GREEN, theme::BG)
             .add_modifier(Modifier::BOLD),
@@ -107,10 +112,10 @@ fn activity_line(
             theme.dim(),
         ));
     }
-    let width = area.width - 2 * MARGIN;
+    let width = (area.x + area.width).saturating_sub(text_x + MARGIN);
     frame
         .buffer_mut()
-        .set_line(area.x + MARGIN, area.y, &Line::from(spans), width);
+        .set_line(text_x, text_y, &Line::from(spans), width);
     if moving {
         let next = now + SPIN;
         state.wake_at = Some(state.wake_at.map_or(next, |at| at.min(next)));

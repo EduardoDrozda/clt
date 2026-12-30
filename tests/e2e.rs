@@ -388,7 +388,7 @@ fn input_is_not_lost_when_it_races_with_a_resize() {
 #[test]
 fn launcher_and_help_open_from_navigation() {
     let host = Host::launch(&[], TermSize::new(100, 30));
-    let text = host.expect("Contrate agentes, não funcionários.");
+    let text = host.expect("█▀▀ █   ▀█▀");
     assert!(text.contains("NAVEGAÇÃO"), "{text}");
     assert!(text.contains("nenhum terminal aberto"), "{text}");
 
@@ -803,7 +803,7 @@ fn chats_are_created_and_selected_from_the_sidebar() {
     host.press(Key::Char('c'));
     host.expect("Novo chat em");
     host.press(Key::Enter);
-    let text = host.expect("Contrate agentes, não funcionários.");
+    let text = host.expect("█▀▀ █   ▀█▀");
     assert!(!text.contains("OLA DO UM"), "{text}");
     let chat_two = host.row(4);
     assert!(chat_two.contains("○ 02 Novo chat"), "{chat_two:?}");
@@ -1871,7 +1871,7 @@ fn the_state_an_agent_reports_reaches_the_screen_and_approval_stays_with_the_use
     host.press(Key::Char('c'));
     host.expect("Novo chat em");
     host.press(Key::Enter);
-    host.expect("Contrate agentes, não funcionários.");
+    host.expect("█▀▀ █   ▀█▀");
     host.press(Key::Char('a'));
     host.expect("Codex: aguardando aprovação · Enter abre o terminal");
     host.expect(" NAVEGAÇÃO ");

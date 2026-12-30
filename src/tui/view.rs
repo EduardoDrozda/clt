@@ -131,7 +131,7 @@ fn draw(frame: &mut Frame, app: &App, theme: &Theme, state: &mut ViewState) {
     sidebar::render(frame, app, theme, regions.sidebar, regions.divider, state);
     tabs::render(frame, app, theme, regions.tabs, regions.rule, state);
     if home {
-        super::home::logo(frame, theme, regions.panel);
+        super::home::logo(frame, theme, regions.panel, state);
         super::home::below(frame, app, theme, regions.below);
     } else {
         terminal::render(frame, app, theme, regions.panel, state);

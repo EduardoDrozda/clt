@@ -6,6 +6,7 @@ mod home;
 pub mod indicator;
 mod input;
 pub mod layout;
+mod mascot;
 mod sidebar;
 mod tabs;
 mod talk;

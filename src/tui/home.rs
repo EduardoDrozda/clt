@@ -10,31 +10,55 @@ use unicode_width::UnicodeWidthStr;
 
 use super::sidebar::truncate;
 use super::theme::{self, Theme};
+use super::view::ViewState;
 use crate::app::{App, Mode};
 
 /// A marca, em três linhas.
 const WORDMARK: [&str; 3] = ["█▀▀ █   ▀█▀", "█   █    █ ", "▀▀▀ ▀▀▀  ▀ "];
-const TAGLINE: &str = "Contrate agentes, não funcionários.";
-/// Linhas da marca: as três do desenho, o lema e uma em branco antes da
-/// caixa do prompt.
-pub const LOGO_ROWS: u16 = 5;
+/// Linhas da marca: as três do desenho e uma em branco antes da caixa do
+/// prompt.
+pub const LOGO_ROWS: u16 = 4;
 /// Linhas abaixo da caixa: o agente, uma em branco e as teclas.
 pub const BELOW_ROWS: u16 = 3;
+/// Colunas entre o mascote e a marca.
+const MASCOT_GAP: u16 = 3;
 
-/// Desenha a marca no fim de `area` (logo acima da caixa do prompt). Sem
-/// altura para ela, fica o que couber, de baixo para cima.
-pub fn logo(frame: &mut Frame, theme: &Theme, area: Rect) {
+/// Desenha a marca no fim de `area` (logo acima da caixa do prompt), com o
+/// mascote à esquerda dela. Sem altura para tudo, fica o que couber da
+/// marca, de baixo para cima, sem o mascote.
+pub fn logo(frame: &mut Frame, theme: &Theme, area: Rect, state: &mut ViewState) {
     let accent = theme
         .style(theme::PURPLE, theme::BG)
         .add_modifier(Modifier::BOLD);
+    let mark = WORDMARK[0].width() as u16;
+    let pair = super::mascot::COLS + MASCOT_GAP + mark;
+    if area.height >= LOGO_ROWS && area.width >= pair {
+        let x = area.x + (area.width - pair) / 2;
+        let y = area.y + area.height - LOGO_ROWS;
+        // Ele pisca de vez em quando, a não ser com a animação desligada.
+        let moving = !state.blink.still && state.blink.fixed.is_none();
+        let (closed, next) = super::mascot::wink(std::time::Instant::now());
+        super::mascot::draw(frame.buffer_mut(), theme, area, x, y, moving && closed);
+        if moving {
+            state.wake_at = Some(state.wake_at.map_or(next, |at| at.min(next)));
+        }
+        let buf = frame.buffer_mut();
+        for (row, text) in WORDMARK.iter().enumerate() {
+            buf.set_string(
+                x + super::mascot::COLS + MASCOT_GAP,
+                y + row as u16,
+                text,
+                accent,
+            );
+        }
+        return;
+    }
     let mut lines: Vec<Line> = WORDMARK
         .iter()
         .map(|row| Line::from(Span::styled(*row, accent)).centered())
         .collect();
-    lines.push(Line::from(Span::styled(TAGLINE, theme.dim())).centered());
     lines.push(Line::default());
     let shown = usize::from(area.height).min(lines.len());
-    // Sem lugar para tudo, o desenho é o primeiro a sair.
     let lines = lines.split_off(lines.len() - shown);
     let target = Rect::new(
         area.x,

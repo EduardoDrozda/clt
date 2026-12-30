@@ -188,7 +188,6 @@ fn empty_state_shows_identity_and_shortcuts() {
     let screen = text(&buffer);
     for expected in [
         "CLT • Command Line Team",
-        "Contrate agentes, não funcionários.",
         "nenhum terminal aberto",
         "NAVEGAÇÃO",
         // A marca, em letras de bloco, acima da caixa do prompt.
@@ -1350,6 +1349,45 @@ fn line_with<'a>(screen: &'a str, needle: &str) -> &'a str {
 }
 
 /// Quantas células de `buffer` estão escritas na cor `color`.
+/// A madeira do cabo do martelo e a aba do capacete do mascote.
+const WOOD: clt::terminal::Rgb = clt::terminal::Rgb::from_hex(0xD9960F);
+/// O laranja do colete do mascote.
+const VEST: clt::terminal::Rgb = clt::terminal::Rgb::from_hex(0xF97316);
+
+/// Células pintadas com `color`, na frente ou no fundo.
+fn painted(buffer: &Buffer, color: clt::terminal::Rgb) -> usize {
+    let theme = Theme::new(ColorDepth::TrueColor);
+    let wanted = theme.color(color);
+    let area = buffer.area;
+    (0..area.height)
+        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| buffer[(x, y)].fg == wanted || buffer[(x, y)].bg == wanted)
+        .count()
+}
+
+#[test]
+fn the_mascot_stands_above_the_brand_when_there_is_room() {
+    // Janela alta: o operário de capacete aparece inteiro acima da marca.
+    let tall = app(100, 40);
+    let (buffer, state) = render(&tall, 100, 40);
+    assert!(painted(&buffer, VEST) >= 2, "{}", text(&buffer));
+    assert!(state.regions.panel.height >= 4);
+    // O lema não vai para a tela inicial: só a marca.
+    assert!(!text(&buffer).contains("Contrate agentes"));
+    // A marca fica ao lado dele: na linha dela há desenho antes.
+    let screen = text(&buffer);
+    let beside = screen
+        .lines()
+        .find_map(|line| line.split_once("█▀▀ █   ▀█▀"))
+        .expect("a marca");
+    assert!(beside.0.contains('▀'), "{screen}");
+    assert_no_white(&buffer, "tela inicial com o mascote");
+    // Sem altura para ele inteiro, fica só a marca.
+    let low = app(100, layout::MIN_HEIGHT);
+    let (buffer, _) = render(&low, 100, layout::MIN_HEIGHT);
+    assert_eq!(painted(&buffer, VEST), 0, "{}", text(&buffer));
+}
+
 fn cells_in(buffer: &Buffer, color: clt::terminal::Rgb) -> usize {
     let theme = Theme::new(ColorDepth::TrueColor);
     let area = buffer.area;
@@ -1546,7 +1584,9 @@ fn long_instructions_scroll_inside_their_field() {
     assert!(row.contains("palavra"), "{row:?}");
     // Nenhuma linha do campo passa da borda da janela.
     for line in screen.lines().filter(|line| line.contains("palavra")) {
-        assert!(line.trim_end().ends_with('│'), "{line:?}");
+        // (À direita da janela pode aparecer a caixa do prompt, por trás.)
+        let line = line.trim_end_matches([' ', '─', '╮', '╯']);
+        assert!(line.ends_with('│'), "{line:?}");
     }
 
     // Sem foco, o campo mostra o começo e diz quanto ficou de fora.
@@ -1815,7 +1855,8 @@ fn the_hidden_lines_mark_never_breaks_a_wide_character() {
         let screen = text(&buffer);
         let line = line_with(&screen, "linhas");
         // A marca aparece inteira, separada do texto.
-        let mark = line.trim_end_matches(['│', ' ']);
+        // (À direita da janela pode aparecer a caixa do prompt, por trás.)
+        let mark = line.trim_end_matches(['│', ' ', '─', '╮', '╯']);
         let count: String = mark
             .rsplit('+')
             .next()
@@ -2640,7 +2681,9 @@ fn a_new_frame_is_scheduled_only_while_something_blinks_on_screen() {
     new_chat(&mut app);
     soon(wake(&app, 100));
     app.apply(Action::ToggleSidebar);
-    assert_eq!(wake(&app, 100), None);
+    // (Em janela baixa: na alta, a tela inicial tem o mascote, que pisca.)
+    assert_eq!(render(&app, 100, layout::MIN_HEIGHT).1.wake_at, None);
+    assert!(render(&app, 100, 40).1.wake_at.is_some());
 }
 
 // -- modelos e consumo -----------------------------------------------------------
@@ -3516,11 +3559,7 @@ fn the_home_screen_has_the_prompt_in_the_middle_and_the_agent_below_it() {
     assert!(regions.below.y + regions.below.height < regions.context.y);
     // A marca termina logo acima da caixa.
     let above = region_text(&buffer, regions.panel);
-    assert!(
-        above[above.len() - 2].contains("Contrate agentes"),
-        "{above:?}"
-    );
-    assert!(above[above.len() - 5].contains("█▀▀ █   ▀█▀"), "{above:?}");
+    assert!(above[above.len() - 4].contains("█▀▀ █   ▀█▀"), "{above:?}");
     let below = region_text(&buffer, regions.below);
     assert!(below[0].starts_with(" ⌘ Codex · "), "{below:?}");
     assert!(
@@ -3976,6 +4015,9 @@ fn the_bars_around_a_chat_tab_follow_the_conversation() {
     let (buffer, _) = render(&app, 120, 30);
     let screen = text(&buffer);
     assert!(screen.contains(" Respondendo… ("), "{screen}");
+    // Ao lado, o martelo batendo o prego (o cabo é de madeira).
+    assert!(painted(&buffer, WOOD) > 0, "sem o martelo:\n{screen}");
+    assert_no_white(&buffer, "agente trabalhando");
     app.apply(Action::CancelTurn);
     talk_until(&mut app, &mut events, "o fim do turno", |app| {
         app.active_talk()
