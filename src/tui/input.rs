@@ -488,13 +488,7 @@ fn map_mouse(mouse: MouseEvent, app: &App, view: &ViewState) -> Option<Action> {
         return left_press.then_some(Action::FocusInput);
     }
 
-    // O respiro acima e abaixo dos nomes também é da aba.
-    let band = ratatui::layout::Rect {
-        y: regions.tabs.y.saturating_sub(regions.tab_pad),
-        height: regions.tabs.height + 2 * regions.tab_pad,
-        ..regions.tabs
-    };
-    if band.contains(position) || regions.rule.contains(position) {
+    if regions.tabs.contains(position) || regions.rule.contains(position) {
         if !matches!(mouse.kind, MouseEventKind::Down(HostButton::Left)) {
             return None;
         }

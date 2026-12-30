@@ -178,15 +178,7 @@ fn draw(frame: &mut Frame, app: &App, theme: &Theme, state: &mut ViewState) {
 
     header(frame, app, theme, &regions);
     sidebar::render(frame, app, theme, regions.sidebar, regions.divider, state);
-    tabs::render(
-        frame,
-        app,
-        theme,
-        regions.tabs,
-        regions.tab_pad,
-        regions.rule,
-        state,
-    );
+    tabs::render(frame, app, theme, regions.tabs, regions.rule, state);
     if home {
         super::home::logo(frame, theme, regions.panel, state);
         super::home::below(frame, app, theme, regions.below);

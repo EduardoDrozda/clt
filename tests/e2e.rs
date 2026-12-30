@@ -229,7 +229,7 @@ fn full_session_with_a_simulated_agent() {
     // O painel tem o tamanho da janela menos as 6 linhas de interface e as
     // 25 colunas da barra lateral.
     type_line(host.terminal(), "/size");
-    host.expect("SIZE 75x17");
+    host.expect("SIZE 75x19");
     host.resize(TermSize::new(90, 24));
     // O aviso de redimensionamento é um sinal, assíncrono em relação às
     // teclas: espera o CLT aplicá-lo antes de perguntar o tamanho ao programa.
@@ -327,20 +327,19 @@ fn tabs_switch_by_mouse_and_keyboard_while_hidden_ones_keep_running() {
 
     // Com mais de uma aba, a primeira fica selecionada.
     host.expect("sim>");
-    // A linha dos nomes; a de cima é o respiro das abas.
-    let tabs_row = 2;
+    let tabs_row = 1;
 
     // Clique na segunda aba: o painel passa a mostrar o outro processo.
     let col = host.column_of(tabs_row, "clt 2");
     host.click(col, tabs_row);
-    let text = host.expect("SIZE 75x17");
+    let text = host.expect("SIZE 75x19");
     assert!(!text.contains("agente simulado"), "{text}");
 
     // Volta pelo teclado; a tela da primeira aba foi preservada.
     host.leave_terminal_mode();
     host.press(Key::Left);
     let text = host.expect("✦ agente simulado pronto");
-    assert!(!text.contains("SIZE 75x17"), "{text}");
+    assert!(!text.contains("SIZE 75x19"), "{text}");
 
     // Redimensiona com a segunda aba oculta: ela recebe o novo tamanho mesmo
     // sem estar na tela, e mostra isso quando volta a ser exibida.
@@ -844,12 +843,12 @@ fn chats_are_created_and_selected_from_the_sidebar() {
 #[test]
 fn hiding_the_sidebar_gives_its_columns_to_the_program() {
     let host = Host::launch(&[sim_command("size")], TermSize::new(100, 30));
-    host.expect("SIZE 75x17");
+    host.expect("SIZE 75x19");
     host.expect("SESSÕES");
 
     host.leave_terminal_mode();
     host.press(Key::Char('b'));
-    let text = host.expect("SIZE 100x17");
+    let text = host.expect("SIZE 100x19");
     assert!(!text.contains("SESSÕES"), "{text}");
     // Sem a barra lateral, o chat selecionado aparece no cabeçalho.
     assert!(
@@ -864,7 +863,7 @@ fn hiding_the_sidebar_gives_its_columns_to_the_program() {
         screen(host.terminal())
             .lines()
             .rfind(|line| line.contains("SIZE "))
-            .is_some_and(|line| line.contains("SIZE 75x17"))
+            .is_some_and(|line| line.contains("SIZE 75x19"))
     });
     host.quit();
 }
@@ -878,7 +877,7 @@ fn narrow_window_starts_without_the_sidebar() {
     // Ao alargar a janela a barra lateral aparece e o programa é avisado.
     host.resize(TermSize::new(100, 30));
     host.expect("SESSÕES");
-    host.expect("SIZE 75x17");
+    host.expect("SIZE 75x19");
     host.leave_terminal_mode();
     host.quit();
 }

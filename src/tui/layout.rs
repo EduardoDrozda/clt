@@ -113,10 +113,6 @@ pub fn sidebar_width(cols: u16, side: impl Into<Side>) -> u16 {
     }
 }
 
-/// A partir desta altura de janela as abas têm uma linha de respiro acima e
-/// outra abaixo do nome; antes dela, o terminal não tem linhas para ceder.
-const ROOMY_ROWS: u16 = 28;
-
 /// Regiões da interface para um dado tamanho de janela.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Regions {
@@ -127,8 +123,6 @@ pub struct Regions {
     pub divider: Rect,
     /// A linha com os nomes das abas.
     pub tabs: Rect,
-    /// Linhas de respiro acima e abaixo dela (0 em janelas baixas).
-    pub tab_pad: u16,
     pub rule: Rect,
     /// Parte visível do terminal da aba ativa. Pode ter menos linhas que o
     /// PTY enquanto a área de entrada está expandida.
@@ -161,9 +155,7 @@ impl Regions {
         // O painel é dimensionado para a área de entrada em repouso; o que
         // o rascunho pede a mais cresce por cima dele.
         let rest = rest_rows(area.height);
-        let tab_pad = u16::from(area.height >= ROOMY_ROWS);
-        let pad = 2 * tab_pad;
-        let pty_rows = area.height.saturating_sub(CHROME_ROWS + pad + rest - 1);
+        let pty_rows = area.height.saturating_sub(CHROME_ROWS + rest - 1);
         let input_rows = input_rows.clamp(rest, max_input_rows(pty_rows).max(rest));
         let panel_rows = pty_rows.saturating_sub(input_rows - rest);
         let row = |offset: u16, height: u16| Rect::new(x, body_y + offset, width, height);
@@ -172,13 +164,12 @@ impl Regions {
             header: Rect::new(area.x, area.y, area.width, 1),
             sidebar: Rect::new(bar_x, body_y, side.saturating_sub(1), body_height),
             divider: Rect::new(divider_x, body_y, side.min(1), body_height),
-            tabs: row(tab_pad, 1),
-            tab_pad,
-            rule: row(1 + pad, 1),
-            panel: row(2 + pad, panel_rows),
-            context: row(2 + pad + panel_rows + PANEL_GAP_ROWS, 1),
+            tabs: row(0, 1),
+            rule: row(1, 1),
+            panel: row(2, panel_rows),
+            context: row(2 + panel_rows + PANEL_GAP_ROWS, 1),
             input: row(
-                3 + pad + panel_rows + PANEL_GAP_ROWS,
+                3 + panel_rows + PANEL_GAP_ROWS,
                 input_rows + INPUT_FRAME_ROWS,
             ),
             below: Rect::default(),
@@ -257,16 +248,15 @@ mod tests {
         assert_eq!(r.header, Rect::new(0, 0, 100, 1));
         assert_eq!(r.sidebar, Rect::new(0, 1, 24, 28));
         assert_eq!(r.divider, Rect::new(24, 1, 1, 28));
-        assert_eq!(r.tabs, Rect::new(25, 2, 75, 1));
-        assert_eq!(r.tab_pad, 1);
-        assert_eq!(r.rule, Rect::new(25, 4, 75, 1));
-        assert_eq!(r.panel, Rect::new(25, 5, 75, 17));
+        assert_eq!(r.tabs, Rect::new(25, 1, 75, 1));
+        assert_eq!(r.rule, Rect::new(25, 2, 75, 1));
+        assert_eq!(r.panel, Rect::new(25, 3, 75, 19));
         // Uma linha em branco separa o painel da barra de contexto.
         assert_eq!(r.context, Rect::new(25, 23, 75, 1));
         // A caixa de entrada: três linhas de texto entre as duas da borda.
         assert_eq!(r.input, Rect::new(25, 24, 75, 5));
         assert_eq!(r.footer, Rect::new(0, 29, 100, 1));
-        assert_eq!(panel_size(100, 30, true), TermSize::new(75, 17));
+        assert_eq!(panel_size(100, 30, true), TermSize::new(75, 19));
         // Numa janela baixa, a caixa fica com uma linha de texto.
         let low = Regions::compute(Rect::new(0, 0, 100, 16), true, 1);
         assert_eq!(low.input.height, 1 + INPUT_FRAME_ROWS);
@@ -285,7 +275,7 @@ mod tests {
         assert_eq!(r.sidebar.width, 0);
         assert_eq!(r.divider.width, 0);
         assert_eq!(r.panel, Rect::new(0, 3, 60, 9));
-        assert_eq!(panel_size(100, 30, false), TermSize::new(100, 17));
+        assert_eq!(panel_size(100, 30, false), TermSize::new(100, 19));
     }
 
     #[test]
@@ -300,7 +290,7 @@ mod tests {
         assert_eq!(grown.context.y, base.context.y - 3);
         assert_eq!(grown.footer, base.footer);
         // O tamanho pedido aos programas não depende do rascunho.
-        assert_eq!(panel_size(100, 30, true), TermSize::new(75, 17));
+        assert_eq!(panel_size(100, 30, true), TermSize::new(75, 19));
 
         // Há um teto, e o painel nunca perde mais da metade das linhas.
         assert_eq!(
@@ -362,8 +352,8 @@ mod tests {
         };
         assert_eq!(sidebar_width(120, hidden), 0);
         // O painel fica com o resto da largura.
-        assert_eq!(panel_size(120, 30, side(34)), TermSize::new(86, 17));
-        assert_eq!(panel_size(120, 30, true), TermSize::new(92, 17));
+        assert_eq!(panel_size(120, 30, side(34)), TermSize::new(86, 19));
+        assert_eq!(panel_size(120, 30, true), TermSize::new(92, 19));
         assert_eq!(
             Side::from(true),
             Side {
