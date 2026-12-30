@@ -85,13 +85,17 @@ fn activity_line(
     // O martelo batendo o prego: parado, fica batido.
     let hammer = match since {
         Some(since) if moving => (since.as_millis() / SPIN.as_millis()) as usize,
-        _ => mascot::HAMMER_FRAMES / 2,
+        _ => mascot::HAMMER_FRAMES - 1,
     };
     let text_y = area.y;
     let mut text_x = area.x + MARGIN;
-    if area.width > 2 * MARGIN + mascot::HAMMER_COLS + 1 {
-        mascot::hammer(frame.buffer_mut(), theme, area, text_x, area.y, hammer);
-        text_x += mascot::HAMMER_COLS + 1;
+    let sprite = mascot::hammer(hammer);
+    if area.width > 2 * MARGIN + sprite.width() + 1 {
+        let buf = frame.buffer_mut();
+        for (row, line) in sprite.lines(theme).iter().enumerate() {
+            buf.set_line(text_x, area.y + row as u16, line, sprite.width());
+        }
+        text_x += sprite.width() + 1;
     }
     let mut facts = Vec::new();
     if let Some(since) = since.filter(|_| !state.blink.still) {

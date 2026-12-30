@@ -6049,14 +6049,16 @@ atividade é o próprio CLI.
 > animação de "pensando" deve ser um martelinho batendo um prego; o mascote
 > deve piscar.
 
-- **O mascote** é um operário de capacete, desenhado pelo autor do projeto
-  em 18×18 pixels. A tela usa uma redução de 8×6 pixels (pedidos do
-  usuário: menor, e menor ainda), guardada no código como uma grade de
-  letras (`tui::mascot`), sem arquivo de imagem nem dependência nova. Cada
-  célula do terminal mostra dois pixels (`▀`, com a cor de cima na frente e
-  a de baixo no fundo): 8 colunas por 3 linhas, a altura da marca.
-- **Onde aparece:** na tela inicial, à esquerda da marca, com três colunas
-  de espaço entre os dois; sem altura para a marca inteira, ele sai.
+- **O mascote** é um engenheiro de capacete amarelo e bigode. O desenho e
+  o código que o mostra (`tui::mascot`: `Sprite`, com o busto de 18×18
+  pixels e a cabeça de 10×6) são do autor do projeto. É pixel art em
+  texto, sem arquivo de imagem nem dependência nova: cada célula do
+  terminal mostra dois pixels, com `▀` ou `▄`.
+- **Onde aparece:** a cabeça (10 colunas por 3 linhas), na tela inicial, à
+  esquerda da marca e colada nela; sem altura para a marca inteira, ele
+  sai. A marca passou a ter três linhas cheias (seis pixels), para
+  terminar na mesma altura que ele. O busto grande fica disponível no
+  código, sem uso na tela por enquanto.
 - **O lema saiu da tela inicial** (pedido do usuário: "somente o CLT");
   continua no README e na ajuda da linha de comando.
 - **Pisca** a cada quatro segundos, por um instante. Com a animação
@@ -6065,6 +6067,37 @@ atividade é o próprio CLI.
 - **O martelo** substitui o indicador giratório da linha de atividade
   ([ADR-122](#adr-122)): duas posições (no alto, com o prego à espera, e
   batido, com o prego cravado), em 4 colunas de uma linha só, antes do
-  texto. Com a animação desligada, o martelo fica parado.
+  texto. Um mascote e um martelo maiores foram experimentados e desfeitos
+  a pedido do usuário. Com a animação desligada, o martelo fica parado.
 - As cores do desenho são dele (nenhuma é branca); o fundo e o roxo seguem
   o tema em uso.
+
+---
+
+<a id="adr-125"></a>
+## ADR-125 — O uso do Claude Code é lido do próprio `claude`, sem adaptador
+
+**Contexto.** Depois da [ADR-120](#adr-120) o chat do Claude Code deixou de
+pedir o adaptador, mas o `/usage` e o `clt usage` ainda dependiam dele: sem
+o `claude-agent-acp` no `PATH`, o Claude Code aparecia como N/D. O usuário
+relatou isso em 2026-12-29.
+
+**Decisão.**
+
+- **A leitura abre o `claude` no mesmo modo do chat** e faz dois pedidos de
+  controle: `initialize` (a conta) e `get_usage` com `skip_behaviors` (os
+  limites do plano, os mesmos do `/usage` do Claude Code). É o pedido que o
+  SDK oficial e o adaptador usam. **Nenhum prompt é enviado.**
+- **O processo abre em `~/.clt/usage-probe`**, a pasta vazia da
+  [ADR-112](#adr-112), e é encerrado em seguida.
+- **Só a assinatura é lida:** sem `subscriptionType`, ou com outro provedor
+  que não o da Anthropic, não há limites de plano e a leitura diz isso.
+- **O que aparece:** o plano ("Claude Max"), o limite de 5 h e o semanal do
+  plano, o semanal de cada modelo que o CLI listar e se o uso extra está
+  ativado. Uma janela sem percentual não é mostrada.
+- **Substitui**, para o Claude Code, a leitura por ACP da ADR-112 e o
+  adaptador da [ADR-113](#adr-113).
+
+**Limites.** O SDK marca `get_usage` como experimental: se o formato mudar,
+a leitura volta a N/D com o motivo. Conferido com o `claude` real desta
+máquina (plano e dois limites lidos, sem prompt).

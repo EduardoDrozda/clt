@@ -849,20 +849,12 @@ prompt é enviado e nenhum dado da conta é guardado, só o nome do plano.
 Dentro do CLT, **`/usage`** mostra a mesma leitura na seção "Assinaturas",
 entre o uso da aba e os agentes abertos.
 
-Nada disso pede Node:
-
-- **Codex** e **Antigravity** são lidos pelo próprio CLI, sem nada a mais.
-- **Claude Code** é lido pelo
-  [Agent Client Protocol](https://agentclientprotocol.com), que pede o
-  adaptador `claude-agent-acp` no `PATH`. Há um executável pronto em cada
-  [versão](https://github.com/agentclientprotocol/claude-agent-acp/releases)
-  (basta o arquivo `claude-agent-acp`; o `claude` usado é o que você já
-  tem). Quem preferir pode instalá-lo por npm.
-
-Sem o adaptador, o Claude Code aparece como N/D. Os agentes são abertos num
-ambiente sem variáveis de chave de API: a leitura usa o login que cada CLI
-já tem. Detalhes em [ADR-111](docs/DECISIONS.md#adr-111) a
-[ADR-113](docs/DECISIONS.md#adr-113).
+Nada disso pede Node nem adaptador: **Codex**, **Claude Code** e
+**Antigravity** são lidos pelo próprio CLI de cada um. Os agentes são
+abertos num ambiente sem variáveis de chave de API: a leitura usa o login
+que cada CLI já tem. Detalhes em [ADR-111](docs/DECISIONS.md#adr-111) a
+[ADR-113](docs/DECISIONS.md#adr-113) e em
+[ADR-125](docs/DECISIONS.md#adr-125).
 
 ## Desenvolvimento
 

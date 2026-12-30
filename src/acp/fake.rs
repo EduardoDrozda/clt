@@ -625,6 +625,19 @@ fn claude(options: &FakeOptions) -> io::Result<i32> {
                         Ok(json!({}))
                     }
                     Some("interrupt") => Ok(json!({})),
+                    // O uso do plano, como em `/usage`.
+                    Some("get_usage") => Ok(json!({
+                        "session": {"total_cost_usd": 0},
+                        "subscription_type": options.plan,
+                        "rate_limits_available": true,
+                        "rate_limits": {
+                            "five_hour": {"utilization": 12, "utilization_precise": 12.5,
+                                          "resets_at": "2030-01-01T05:00:00Z"},
+                            "seven_day": {"utilization": 90, "resets_at": null},
+                            "seven_day_opus": null,
+                            "model_scoped": [{"display_name": "Modelo B", "utilization": 3,
+                                              "resets_at": null}],
+                            "extra_usage": {"is_enabled": false}}})),
                     other => Err(format!(
                         "Unsupported control request subtype: {}",
                         other.unwrap_or("")

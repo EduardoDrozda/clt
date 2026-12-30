@@ -195,10 +195,15 @@ ferramenta e fala; o layout com a caixa de entrada de três linhas (e de
 uma, em janela baixa). As medidas dos testes de tela e de ponta a ponta
 foram atualizadas (o painel de uma janela de 30 linhas tem 19).
 
-Com o mascote e o martelo ([ADR-124](DECISIONS.md#adr-124)): **904 ao
+Com o mascote e o martelo ([ADR-124](DECISIONS.md#adr-124)): **905 ao
 todo**. De unidade: o desenho (grade, letras conhecidas, sem branco), a
 piscada e as posições do martelo. De tela: o mascote acima da marca em
 janela alta e ausente em janela baixa; o martelo ao lado da atividade.
+
+Com o uso do Claude Code lido do próprio `claude`
+([ADR-125](DECISIONS.md#adr-125)): **906 ao todo**. De integração, com o
+`claude` simulado: plano, limites e uso extra sem adaptador; um login que
+não é de assinatura não é lido.
 
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como

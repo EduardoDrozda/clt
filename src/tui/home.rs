@@ -8,20 +8,21 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
+use super::mascot;
 use super::sidebar::truncate;
 use super::theme::{self, Theme};
 use super::view::ViewState;
 use crate::app::{App, Mode};
 
-/// A marca, em três linhas.
-const WORDMARK: [&str; 3] = ["█▀▀ █   ▀█▀", "█   █    █ ", "▀▀▀ ▀▀▀  ▀ "];
+/// A marca, em três linhas cheias (seis pixels, a altura do mascote).
+const WORDMARK: [&str; 3] = ["█▀▀ █   ▀█▀", "█   █    █ ", "█▄▄ █▄▄  █ "];
 /// Linhas da marca: as três do desenho e uma em branco antes da caixa do
 /// prompt.
 pub const LOGO_ROWS: u16 = 4;
 /// Linhas abaixo da caixa: o agente, uma em branco e as teclas.
 pub const BELOW_ROWS: u16 = 3;
-/// Colunas entre o mascote e a marca.
-const MASCOT_GAP: u16 = 3;
+/// Colunas entre o mascote e a marca (o desenho dele já tem uma de folga).
+const MASCOT_GAP: u16 = 1;
 
 /// Desenha a marca no fim de `area` (logo acima da caixa do prompt), com o
 /// mascote à esquerda dela. Sem altura para tudo, fica o que couber da
@@ -31,25 +32,28 @@ pub fn logo(frame: &mut Frame, theme: &Theme, area: Rect, state: &mut ViewState)
         .style(theme::PURPLE, theme::BG)
         .add_modifier(Modifier::BOLD);
     let mark = WORDMARK[0].width() as u16;
-    let pair = super::mascot::COLS + MASCOT_GAP + mark;
+    let cols = mascot::SMALL.width();
+    let pair = cols + MASCOT_GAP + mark;
     if area.height >= LOGO_ROWS && area.width >= pair {
         let x = area.x + (area.width - pair) / 2;
         let y = area.y + area.height - LOGO_ROWS;
         // Ele pisca de vez em quando, a não ser com a animação desligada.
         let moving = !state.blink.still && state.blink.fixed.is_none();
-        let (closed, next) = super::mascot::wink(std::time::Instant::now());
-        super::mascot::draw(frame.buffer_mut(), theme, area, x, y, moving && closed);
+        let (closed, next) = mascot::wink(std::time::Instant::now());
+        let sprite = if moving && closed {
+            &mascot::SMALL_WINK
+        } else {
+            &mascot::SMALL
+        };
         if moving {
             state.wake_at = Some(state.wake_at.map_or(next, |at| at.min(next)));
         }
         let buf = frame.buffer_mut();
+        for (row, line) in sprite.lines(theme).iter().enumerate() {
+            buf.set_line(x, y + row as u16, line, cols);
+        }
         for (row, text) in WORDMARK.iter().enumerate() {
-            buf.set_string(
-                x + super::mascot::COLS + MASCOT_GAP,
-                y + row as u16,
-                text,
-                accent,
-            );
+            buf.set_string(x + cols + MASCOT_GAP, y + row as u16, text, accent);
         }
         return;
     }

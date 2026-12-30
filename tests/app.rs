@@ -9476,7 +9476,7 @@ fn usage_window_shows_the_subscriptions_with_a_bar_per_limit() {
     );
     assert_eq!(lines[at + 3], "  créditos | 1 234 (apagado)");
     assert_eq!(lines[at + 4], "Claude Code | N/D");
-    assert!(lines[at + 5].starts_with("  N/D: adaptador ACP não encontrado"));
+    assert!(lines[at + 5].starts_with("  N/D: claude não encontrado"));
     assert!(!lines.iter().any(|line| line.contains("example.com")));
 
     // A mesma leitura fica no arquivo, ao lado do banco.

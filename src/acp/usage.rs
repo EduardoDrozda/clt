@@ -1,19 +1,21 @@
 //! Uso das assinaturas, lido de cada agente sem enviar prompt algum.
 //!
-//! Codex e Claude Code informam conta e cota pelo ACP (`auth/status` e
-//! `quota/status`); o Antigravity, pelo comando `agy usage`. Nada disto fala
+//! O Codex informa conta e cota pelo servidor do próprio CLI; o Claude
+//! Code, pelo próprio `claude` (pedido de controle `get_usage`); o
+//! Antigravity, pelo comando `agy usage`. Nada disto fala
 //! com um modelo. O resultado não leva e-mail nem identificador de conta: do
 //! login fica só o rótulo do plano. O que um agente não informa fica N/D.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Client, Launch, launch};
+use super::{Client, Launch, Wire, launch};
 use crate::agents::usage::{grouped, parse_rfc3339, percent, permille, span};
 use crate::agents::{Provider, find_executable};
 
@@ -162,7 +164,7 @@ pub struct Snapshot {
 pub struct Sources {
     /// O servidor do próprio Codex ([`super::appserver`]), sem adaptador.
     pub codex: Option<Launch>,
-    /// O adaptador ACP do Claude Code.
+    /// O próprio `claude`, no modo de conversa por JSON, sem adaptador.
     pub claude: Option<Launch>,
     /// O executável `agy`.
     pub antigravity: Option<PathBuf>,
@@ -176,7 +178,7 @@ impl Sources {
     pub fn detect(path: Option<&OsStr>, probe_dir: Option<PathBuf>) -> Self {
         Self {
             codex: launch::detect(Provider::Codex, path),
-            claude: launch::detect(Provider::Claude, path),
+            claude: launch::chat(Provider::Claude, path),
             antigravity: find_executable(&[launch::adapter_name(Provider::Antigravity)], path),
             probe_dir,
         }
@@ -192,14 +194,8 @@ pub fn read_all(sources: &Sources, now: i64) -> Snapshot {
     });
     let (found, probe) = (sources.claude.clone(), sources.probe_dir.clone());
     let claude = thread::spawn(move || match found {
-        Some(launch) => read_acp(Provider::Claude, &launch, probe.as_deref()),
-        None => AgentUsage::missing(
-            Provider::Claude,
-            format!(
-                "adaptador ACP não encontrado ({})",
-                launch::install_hint(Provider::Claude)
-            ),
-        ),
+        Some(launch) => read_claude(&launch, probe.as_deref()),
+        None => AgentUsage::missing(Provider::Claude, "claude não encontrado"),
     });
     let agy = sources.antigravity.clone();
     let antigravity = thread::spawn(move || match agy {
@@ -217,6 +213,132 @@ pub fn read_all(sources: &Sources, now: i64) -> Snapshot {
             done(claude, Provider::Claude),
             done(antigravity, Provider::Antigravity),
         ],
+    }
+}
+
+/// Conta e cota do Claude Code, pedidas ao próprio `claude` no modo de
+/// conversa por JSON: `initialize` (a conta) e `get_usage` (os limites do
+/// plano). Nenhum prompt é enviado. O processo abre em `probe_dir`, uma
+/// pasta vazia do CLT, para não ler configuração de projeto algum.
+pub fn read_claude(launch: &Launch, probe_dir: Option<&Path>) -> AgentUsage {
+    let provider = Provider::Claude;
+    let mut launch = launch.clone();
+    if let Some(dir) = probe_dir
+        && std::fs::create_dir_all(dir).is_ok()
+    {
+        launch.cwd = Some(dir.to_path_buf());
+    }
+    let (sender, incoming) = mpsc::channel();
+    let opened = Wire::open(
+        &launch,
+        |name| std::env::var_os(name),
+        move |value| sender.send(value).is_ok(),
+        || {},
+    );
+    let mut wire = match opened {
+        Ok(wire) => wire,
+        Err(error) => return AgentUsage::missing(provider, error.to_string()),
+    };
+    // Um pedido de controle e a resposta dele; o resto do que o `claude`
+    // escreve nesse meio-tempo não interessa aqui.
+    let mut ask = |id: &str, request: Value| -> Result<Value, String> {
+        wire.send(&json!({"type": "control_request", "request_id": id, "request": request}))
+            .map_err(|error| error.to_string())?;
+        let until = Instant::now() + CALL;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let message = incoming
+                .recv_timeout(left)
+                .map_err(|_| "sem resposta do claude".to_string())?;
+            let answer = &message["response"];
+            if message["type"] != "control_response" || answer["request_id"] != id {
+                continue;
+            }
+            return match answer["subtype"].as_str() {
+                Some("success") => Ok(answer["response"].clone()),
+                _ => Err(answer["error"].as_str().unwrap_or("recusado").to_string()),
+            };
+        }
+    };
+    let hello = match ask("clt-uso-1", json!({"subtype": "initialize", "hooks": null})) {
+        Ok(hello) => hello,
+        Err(error) => return AgentUsage::missing(provider, format!("initialize: {error}")),
+    };
+    let mut usage = AgentUsage::missing(provider, "");
+    usage.source = Some("claude".to_string());
+    usage.note = None;
+    // Só a assinatura tem limites de plano: outra forma de login não é
+    // lida como se fosse.
+    let account = &hello["account"];
+    let first_party = account["apiProvider"].as_str().unwrap_or("firstParty") == "firstParty";
+    let plan = account["subscriptionType"]
+        .as_str()
+        .map(|plan| crate::agents::usage::clean(plan, 30))
+        .filter(|plan| !plan.is_empty());
+    let Some(plan) = plan.filter(|_| first_party) else {
+        usage.note = Some("o login do Claude Code não é o de uma assinatura".to_string());
+        return usage;
+    };
+    let mut letters = plan.chars();
+    usage.plan = letters
+        .next()
+        .map(|first| format!("Claude {}{}", first.to_uppercase(), letters.as_str()));
+    match ask(
+        "clt-uso-2",
+        json!({"subtype": "get_usage", "skip_behaviors": true}),
+    ) {
+        Ok(answer) => {
+            read_claude_limits(&answer, &mut usage);
+            if usage.windows.is_empty() {
+                usage.note = Some("o claude não informou nenhum limite".to_string());
+            }
+        }
+        Err(error) => usage.note = Some(brief(&format!("cota: {error}"))),
+    }
+    usage
+}
+
+/// Preenche `usage` com os limites da resposta de `get_usage`.
+fn read_claude_limits(answer: &Value, usage: &mut AgentUsage) {
+    let limits = &answer["rate_limits"];
+    let mut push = |group: &str, label: &str, window: &Value| {
+        let used = window["utilization_precise"]
+            .as_f64()
+            .or_else(|| window["utilization"].as_f64());
+        let Some(used) = used else {
+            return;
+        };
+        usage.windows.push(Window {
+            group: group.to_string(),
+            label: label.to_string(),
+            used_permille: permille(used, 100.0),
+            resets_at: window["resets_at"].as_str().and_then(parse_rfc3339),
+        });
+    };
+    push("Plano", "limite de 5 h", &limits["five_hour"]);
+    push("Plano", "limite semanal", &limits["seven_day"]);
+    // O limite semanal de cada modelo: a lista, quando vem; senão, os
+    // campos de Opus e Sonnet.
+    match limits["model_scoped"]
+        .as_array()
+        .filter(|rows| !rows.is_empty())
+    {
+        Some(rows) => {
+            for row in rows {
+                let name =
+                    crate::agents::usage::clean(row["display_name"].as_str().unwrap_or(""), 30);
+                if !name.is_empty() {
+                    push(&name, "limite semanal", row);
+                }
+            }
+        }
+        None => {
+            push("Opus", "limite semanal", &limits["seven_day_opus"]);
+            push("Sonnet", "limite semanal", &limits["seven_day_sonnet"]);
+        }
+    }
+    if let Some(enabled) = limits["extra_usage"]["is_enabled"].as_bool() {
+        usage.extra_usage = Some(if enabled { "ativado" } else { "desativado" }.to_string());
     }
 }
 
@@ -763,12 +885,12 @@ mod tests {
             read_at: 0,
             agents: vec![AgentUsage::missing(
                 Provider::Claude,
-                "adaptador ACP não encontrado",
+                "claude não encontrado",
             )],
         };
         let text = snapshot.render(false);
         assert!(
-            text.contains("● Claude Code\n    N/D: adaptador ACP não encontrado\n"),
+            text.contains("● Claude Code\n    N/D: claude não encontrado\n"),
             "{text}"
         );
         let json = snapshot.to_json();

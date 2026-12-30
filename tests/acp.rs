@@ -191,6 +191,42 @@ fn what_the_agent_does_not_report_is_noted() {
 }
 
 #[test]
+fn claude_reports_plan_and_limits_by_itself_without_an_adapter() {
+    use clt::acp::usage::read_claude;
+    let dir = common::temp_dir("acp-claude-uso");
+    let usage = read_claude(&fake(&["--claude", "--plan", "max"]), Some(&dir));
+    assert_eq!(usage.note, None);
+    assert_eq!(usage.source.as_deref(), Some("claude"));
+    assert_eq!(usage.plan.as_deref(), Some("Claude Max"));
+    let seen: Vec<(String, Option<u16>)> = usage
+        .windows
+        .iter()
+        .map(|window| (window.name(), window.used_permille))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("Plano · limite de 5 h".to_string(), Some(125)),
+            ("Plano · limite semanal".to_string(), Some(900)),
+            ("Modelo B · limite semanal".to_string(), Some(30)),
+        ]
+    );
+    assert!(usage.windows[0].resets_at.is_some());
+    assert_eq!(usage.extra_usage.as_deref(), Some("desativado"));
+    assert_eq!(usage.level(), Level::Warn);
+
+    // Um login que não é o da assinatura não tem limites de plano a ler.
+    let other = read_claude(&fake(&["--claude", "--api-key"]), Some(&dir));
+    assert!(other.windows.is_empty());
+    assert!(
+        other
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains("não é o de uma assinatura"))
+    );
+}
+
+#[test]
 fn a_reading_covers_the_three_agents_and_goes_to_a_file() {
     let dir = common::temp_dir("acp-all");
     let agy = dir.join("agy");
@@ -214,7 +250,7 @@ fn a_reading_covers_the_three_agents_and_goes_to_a_file() {
         snapshot.agents[1]
             .note
             .as_deref()
-            .is_some_and(|note| note.contains("claude-agent-acp"))
+            .is_some_and(|note| note.contains("claude não encontrado"))
     );
     assert_eq!(snapshot.agents[2].windows[0].used_permille, Some(970));
     assert_eq!(snapshot.agents[2].level(), Level::Critical);
