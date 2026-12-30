@@ -1551,6 +1551,15 @@ impl App {
         let Some(index) = self.chat_index() else {
             return false;
         };
+        // Com a área vazia, a seta para cima traz de volta o que está na
+        // fila, antes de chegar ao histórico.
+        if matches!(op, EditOp::Up)
+            && self.chats[index].draft.is_empty()
+            && let Some(id) = self.chats[index].active_tab().map(|tab| tab.terminal)
+            && self.take_back_waiting(id)
+        {
+            return true;
+        }
         // As setas verticais podem chegar ao histórico: o que foi enviado
         // em execuções anteriores entra na primeira vez em que ele é usado.
         if matches!(op, EditOp::Up | EditOp::Down) {
@@ -1960,6 +1969,7 @@ impl App {
         };
         // A execução sai das abas guardadas e fica na história do chat.
         self.record_closed(id);
+        self.take_back_waiting(id);
         // Soltar a conversa encerra o processo do agente.
         self.talks.remove(&id);
         let chat = &mut self.chats[at];

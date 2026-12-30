@@ -3954,7 +3954,7 @@ fn the_bars_around_a_chat_tab_follow_the_conversation() {
     let (context, input, footer) = around(&app);
     assert!(context.contains("Estado: trabalhando"), "{context}");
     assert!(
-        input.contains("Tech Lead está respondendo · Esc interrompe"),
+        input.contains("Tech Lead está respondendo · Enter põe na fila · Esc interrompe"),
         "{input}"
     );
     assert!(footer.contains("Esc Interromper"), "{footer}");
@@ -4163,6 +4163,24 @@ fn the_wheel_scrolls_the_sidebar_without_changing_the_selection() {
     app.apply(Action::NextRow);
     let back = draw(&app, &mut state);
     assert!(back.iter().any(|row| row.starts_with("▌○ 02")), "{back:?}");
+}
+
+#[test]
+fn queued_messages_are_shown_below_the_conversation() {
+    let (mut app, _events) = chat_app(100, 30);
+    send_prompt(&mut app, "demorar");
+    send_prompt(&mut app, "e confira os testes");
+    send_prompt(&mut app, "um\ndois\ntrês\nquatro");
+    let screen = text(&render(&app, 100, 30).0);
+    assert!(
+        screen.contains("na fila · segue quando o agente terminar · ↑ edita"),
+        "{screen}"
+    );
+    assert!(screen.contains("e confira os testes"), "{screen}");
+    assert!(screen.contains("três…"), "{screen}");
+    assert!(!screen.contains("quatro"), "{screen}");
+    assert!(screen.contains("Enter põe na fila"), "{screen}");
+    assert_no_white(&render(&app, 100, 30).0, "mensagens na fila");
 }
 
 #[test]

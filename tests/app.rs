@@ -9694,6 +9694,84 @@ fn an_approval_in_a_chat_tab_is_answered_by_the_user() {
     assert_eq!(entries.last(), Some(&Entry::Agent("feito".into())));
 }
 
+/// O que o usuário disse na conversa da aba ativa.
+fn said_by_user(h: &Harness) -> Vec<String> {
+    h.entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::User(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn messages_sent_while_the_agent_works_follow_when_it_finishes() {
+    let mut h = Harness::with_chat_agents();
+    let id = h.open_chat_agent(Provider::Antigravity, "Dev");
+    // Os acontecimentos só são lidos em `pump_until`: até lá, ele trabalha.
+    h.send_prompt("repita um");
+    h.send_prompt("repita dois");
+    h.send_prompt("repita três");
+    assert_eq!(h.draft().text(), "", "a área de entrada fica livre");
+    assert_eq!(said_by_user(&h), ["repita um"]);
+
+    // As que esperavam seguem juntas, em um turno só.
+    h.pump_until("a fila seguir", |app| {
+        !app.turn_running()
+            && app
+                .active_talk()
+                .is_some_and(|talk| talk.entries.len() >= 4)
+    });
+    assert_eq!(
+        said_by_user(&h),
+        ["repita um", "repita dois\n\nrepita três"]
+    );
+    h.wait_state(id, AgentState::Idle);
+
+    // A seta para cima, com a área vazia, traz de volta o que esperava.
+    h.send_prompt("demorar");
+    h.send_prompt("errado");
+    h.app.apply(Action::Edit(EditOp::Up));
+    assert_eq!(h.draft().text(), "errado");
+    h.app.apply(Action::Edit(EditOp::Clear));
+
+    // Interromper devolve a fila; o que é enviado depois disso segue.
+    h.send_prompt("fica");
+    h.app.apply(Action::CancelTurn);
+    assert_eq!(h.draft().text(), "fica");
+    h.app.apply(Action::Edit(EditOp::Clear));
+    h.send_prompt("repita agora");
+    h.pump_until("o que veio depois", |app| {
+        !app.turn_running()
+            && app
+                .active_talk()
+                .is_some_and(|talk| talk.entries.contains(&Entry::User("repita agora".into())))
+    });
+    assert!(!said_by_user(&h).iter().any(|text| text.contains("fica")));
+}
+
+#[test]
+fn queued_messages_come_back_when_the_turn_fails_or_the_agent_stops() {
+    let mut h = Harness::with_chat_agents();
+    let id = h.open_chat_agent(Provider::Codex, "Dev");
+    h.send_prompt("falhar");
+    h.send_prompt("depois");
+    h.send_prompt("//status");
+    h.wait_state(id, AgentState::Error);
+    // Volta o que foi digitado, com as duas barras.
+    assert_eq!(h.draft().text(), "depois\n\n//status");
+    assert_eq!(said_by_user(&h), ["falhar"]);
+    h.app.apply(Action::Edit(EditOp::Clear));
+
+    h.send_prompt("demorar");
+    h.send_prompt("guardada");
+    h.app.apply(Action::CloseTab);
+    h.app.apply(Action::OverlayAccept);
+    assert!(h.app.tabs().is_empty());
+    assert_eq!(h.draft().text(), "guardada");
+}
+
 #[test]
 fn a_turn_in_a_chat_tab_is_interrupted_by_the_user() {
     let mut h = Harness::with_chat_agents();
@@ -9705,15 +9783,13 @@ fn a_turn_in_a_chat_tab_is_interrupted_by_the_user() {
             .is_some_and(|talk| talk.entries.len() == 2)
     });
     assert!(h.app.turn_running());
-    // No meio da resposta, outro prompt não segue.
+    // No meio da resposta, outro prompt espera; interromper o devolve.
     h.send_prompt("mais");
-    assert!(
-        h.notice_text().contains("ainda está respondendo"),
-        "{:?}",
-        h.notices
-    );
+    assert_eq!(h.draft().text(), "");
+    assert_eq!(h.entries().len(), 2);
 
     assert!(h.app.apply(Action::CancelTurn));
+    assert_eq!(h.draft().text(), "mais");
     h.wait_state(id, AgentState::Idle);
     assert_eq!(
         h.entries().last(),

@@ -146,8 +146,8 @@ fn placeholder(app: &App) -> (String, bool) {
             ),
             Phase::Working => (
                 crate::trf!(
-                    "{label} is answering · Esc interrupts",
-                    "{label} está respondendo · Esc interrompe"
+                    "{label} is answering · Enter queues · Esc interrupts",
+                    "{label} está respondendo · Enter põe na fila · Esc interrompe"
                 ),
                 false,
             ),

@@ -256,7 +256,7 @@ binário pronto da versão publicada:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EduardoDrozda/clt/main/install.sh | sh
 curl -fsSL …/install.sh | sh -s -- --prefix /opt/clt     # outro lugar
-curl -fsSL …/install.sh | sh -s -- --version v0.5.3      # uma versão específica
+curl -fsSL …/install.sh | sh -s -- --version v0.5.4      # uma versão específica
 curl -fsSL …/install.sh | sh -s -- --from-source         # baixa o código e compila
 curl -fsSL …/install.sh | sh -s -- --uninstall           # remove o binário
 ```
@@ -346,6 +346,12 @@ ficam recolhidos em uma linha, e `Ctrl+O` os abre e recolhe (`o`, em
 Navegação). A conversa rola com a roda do mouse ou com `PgUp`/`PgDn`. `Ctrl+C` ou `Esc`
 interrompem o agente que está respondendo; com a caixa vazia, o último prompt
 volta para ela, para corrigir e reenviar.
+
+Com o agente trabalhando você pode continuar escrevendo: `Enter` põe a mensagem
+**na fila**, mostrada no pé da conversa, e ela segue assim que ele terminar (várias
+seguem juntas). Com a caixa vazia, `↑` traz a fila de volta para editar. Se você
+interrompe, ou se o turno falha, ela também volta para a caixa, sem ser enviada
+([ADR-136](docs/DECISIONS.md#adr-136)).
 
 Na barra lateral, a roda do mouse rola a lista sem trocar a seleção.
 

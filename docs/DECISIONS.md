@@ -5699,7 +5699,8 @@ aprovação, iguais para os três agentes.
   só pinta (`tui/talk.rs`). O domínio continua sem depender da interface.
 - **Escreve-se na área de entrada do CLT.** Enter envia; um prompt escrito
   enquanto a conversa abre segue quando ela abrir; no meio de uma resposta
-  ele é recusado, com o rascunho preservado. `Esc` interrompe o agente que
+  ele é recusado, com o rascunho preservado (desde a
+  [ADR-136](#adr-136), espera em uma fila). `Esc` interrompe o agente que
   está respondendo, como nos CLIs.
 - **Aprovar é um gesto do usuário, e só dele.** O pedido aparece na
   conversa com as respostas que o agente ofereceu e uma tecla para cada
@@ -6460,3 +6461,23 @@ selecionáveis, `d` para o chat e outra tecla para a sessão.
   versão anterior deixou vazias ganham um ao abrir.
 - Um clique no título vai ao primeiro chat da sessão.
 - O resumo da sessão (caminho, branch, datas) saiu: não há mais onde mostrá-lo.
+
+<a id="adr-136"></a>
+## ADR-136 — Mensagens na fila com o agente ocupado
+
+**Contexto.** Um prompt escrito no meio de uma resposta era recusado. O usuário
+pediu o que os CLIs fazem: enviar sem esperar o agente terminar.
+
+**Decisão.**
+
+- Com o agente ocupado, `Enter` põe a mensagem na fila da conversa, à vista no
+  pé dela. Ao fim do turno as mensagens seguem juntas, em um prompt só, o que
+  gasta um turno e dá ao agente o conjunto. Um comando do agente (`/compact`)
+  segue sozinho.
+- A mensagem não entra no meio do turno: nem todos os protocolos aceitam isso.
+- Nada segue contra a vontade do usuário: `↑` com a caixa vazia, uma interrupção,
+  uma falha, o fim da conversa e a saída do CLT devolvem a fila à área de
+  entrada. O que ele envia depois de interromper segue.
+- Com um pedido de aprovação à espera o envio continua recusado: o texto poderia
+  ser tomado por uma resposta.
+- Em equipe, a fila do usuário passa antes das entregas dos outros agentes.

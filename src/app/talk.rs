@@ -407,6 +407,8 @@ pub struct Talk {
     /// Um prompt escrito antes de a conversa abrir: o do usuário, ou o que
     /// a equipe mandou.
     queued: Option<Entry>,
+    /// O que o usuário enviou com o agente ocupado: segue ao fim do turno.
+    waiting: Vec<Waiting>,
     /// Onde começou, em `entries`, o turno em andamento (ou o último).
     turn_from: usize,
     /// Desde quando o pedido de aprovação à espera está na tela.
@@ -423,6 +425,16 @@ pub struct Talk {
     /// tiver mais, abre-se uma nova no lugar.
     resumed: bool,
 }
+
+/// Uma mensagem na fila: o que vai para o agente e o que foi digitado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Waiting {
+    text: String,
+    typed: String,
+}
+
+/// Quantas linhas de cada mensagem na fila aparecem.
+const WAITING_ROWS: usize = 3;
 
 impl Talk {
     /// Uma conversa sem processo, para alimentar à mão.
@@ -447,6 +459,7 @@ impl Talk {
             picked_role: None,
             told: false,
             queued: None,
+            waiting: Vec::new(),
             turn_from: 0,
             asked_at: None,
             stopping: false,
@@ -959,6 +972,74 @@ impl Talk {
         }
     }
 
+    /// O agente está ocupado, mas vai poder receber um prompt depois?
+    fn will_take_prompt(&self) -> bool {
+        !self.takes_prompt() && self.is_live()
+    }
+
+    /// Há mensagens do usuário na fila?
+    pub(super) fn has_waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// Tira da fila o que segue agora: as mensagens vão juntas, como uma só.
+    /// Um comando do próprio agente (`/compact`) só vale sozinho.
+    fn next_waiting(&mut self) -> Option<Waiting> {
+        if self.phase != Phase::Idle || self.waiting.is_empty() {
+            return None;
+        }
+        let command = |waiting: &Waiting| waiting.text.starts_with('/');
+        let count = if command(&self.waiting[0]) {
+            1
+        } else {
+            self.waiting.iter().take_while(|w| !command(w)).count()
+        };
+        let (texts, typed): (Vec<String>, Vec<String>) = self
+            .waiting
+            .drain(..count)
+            .map(|waiting| (waiting.text, waiting.typed))
+            .unzip();
+        Some(Waiting {
+            text: texts.join("\n\n"),
+            typed: typed.join("\n\n"),
+        })
+    }
+
+    /// As linhas da fila, no pé da conversa.
+    fn waiting_rows(&self, width: usize) -> Vec<Row> {
+        if self.waiting.is_empty() {
+            return Vec::new();
+        }
+        let mut rows = vec![
+            Row::new(Tone::Blank, ""),
+            Row::new(
+                Tone::Note,
+                clip(
+                    crate::tr!(
+                        "queued · follows when the agent finishes · ↑ edits",
+                        "na fila · segue quando o agente terminar · ↑ edita"
+                    ),
+                    width,
+                ),
+            ),
+        ];
+        for waiting in &self.waiting {
+            let mut lines = wrap(&attach::shortened(&waiting.text), width.saturating_sub(3));
+            if lines.len() > WAITING_ROWS {
+                lines.truncate(WAITING_ROWS);
+                if let Some(last) = lines.last_mut() {
+                    last.push('…');
+                }
+            }
+            rows.extend(
+                lines
+                    .into_iter()
+                    .map(|line| Row::new(Tone::Mine, format!(" {line}"))),
+            );
+        }
+        rows
+    }
+
     /// Textos que vão junto com o próximo prompt, antes dele.
     pub(super) fn add_preface(&mut self, parts: Vec<String>) {
         let all: Vec<String> = self.preface.take().into_iter().chain(parts).collect();
@@ -1337,6 +1418,7 @@ impl Talk {
             }
             Phase::Idle | Phase::Working => {}
         }
+        rows.extend(self.waiting_rows(width));
         rows
     }
 
@@ -1969,6 +2051,7 @@ impl App {
             talk.expanded = old.expanded;
             // O que o usuário escreveu e ainda não seguiu vai para a nova.
             talk.queued = old.queued.filter(|entry| matches!(entry, Entry::User(_)));
+            talk.waiting = old.waiting;
             // E ela segue no modo em que o usuário a deixou, não no do perfil.
             if let Some(mode) = old.mode {
                 talk.wanted.retain(|(kind, _)| *kind != SettingKind::Mode);
@@ -2212,12 +2295,19 @@ impl App {
             self.run_after_ready(&line);
         }
         let end = end.filter(|_| over);
+        // Depois de uma falha, a fila não insiste: volta para o usuário.
+        if matches!(end, Some(TurnEnd::Failed(_))) {
+            self.take_back_waiting(id);
+        }
         let quiet = end.is_some_and(|end| self.flow_ended(id, &end, shown));
         if quiet && let Some(talk) = self.talks.get_mut(&id) {
             talk.seen();
         }
         if opened {
             self.flow_moved(id);
+        }
+        if opened || rested {
+            self.send_waiting(id);
         }
         self.talk_changed(id, quiet);
         true
@@ -2227,6 +2317,10 @@ impl App {
     /// a menos que `quiet`: o fim de uma tarefa da equipe interessa a quem
     /// lidera, não ao usuário.
     pub(super) fn talk_changed(&mut self, id: TerminalId, quiet: bool) {
+        // Numa conversa que acabou, nada mais segue.
+        if self.talks.get(&id).is_some_and(|talk| !talk.is_live()) {
+            self.take_back_waiting(id);
+        }
         let Some(talk) = self.talks.get(&id) else {
             return;
         };
@@ -2312,7 +2406,21 @@ impl App {
             );
             return true;
         }
-        match talk.prompt(text) {
+        // Com o agente ocupado, a mensagem espera na fila. As imagens são
+        // conferidas já: o erro interessa a quem acabou de escrever.
+        let queued = talk.will_take_prompt();
+        let sent = if queued {
+            attach::load(text).map(|_| {
+                talk.waiting.push(Waiting {
+                    text: text.to_string(),
+                    typed: typed.to_string(),
+                });
+                talk.scroll = 0;
+            })
+        } else {
+            talk.prompt(text)
+        };
+        match sent {
             Ok(()) => {
                 if let Some(index) = self.chat_index() {
                     self.load_history(index);
@@ -2325,6 +2433,9 @@ impl App {
                     }
                 }
                 self.touch_selected_chat();
+                if queued {
+                    return true;
+                }
                 self.flow_user_said(id, text);
                 self.talk_changed(id, false);
             }
@@ -2342,6 +2453,64 @@ impl App {
                 );
             }
         }
+        true
+    }
+
+    /// Envia o que está na fila da aba `id`, se o agente já pode receber.
+    fn send_waiting(&mut self, id: TerminalId) {
+        let Some(next) = self.talks.get_mut(&id).and_then(Talk::next_waiting) else {
+            return;
+        };
+        self.flow_brief_front(id);
+        let Some(talk) = self.talks.get_mut(&id) else {
+            return;
+        };
+        // Quem rolou a conversa para ler continua onde estava.
+        let scroll = talk.scroll;
+        match talk.prompt(&next.text) {
+            Ok(()) => {
+                talk.scroll = scroll;
+                self.flow_user_said(id, &next.text);
+            }
+            Err(why) => {
+                talk.note(
+                    crate::trf!(
+                        "{why} — the prompt was not sent",
+                        "{why} — o prompt não foi enviado"
+                    ),
+                    true,
+                );
+                talk.waiting.insert(0, next);
+                self.take_back_waiting(id);
+            }
+        }
+    }
+
+    /// Devolve à área de entrada do chat o que está na fila da aba `id`,
+    /// antes do que já estiver escrito nela. Devolve se havia algo.
+    pub(super) fn take_back_waiting(&mut self, id: TerminalId) -> bool {
+        let Some(talk) = self.talks.get_mut(&id) else {
+            return false;
+        };
+        let mut parts: Vec<String> = std::mem::take(&mut talk.waiting)
+            .into_iter()
+            .map(|waiting| waiting.typed)
+            .collect();
+        if parts.is_empty() {
+            return false;
+        }
+        let Some(chat) = self
+            .chats
+            .iter_mut()
+            .find(|chat| chat.tabs.iter().any(|tab| tab.terminal == id))
+        else {
+            return false;
+        };
+        if !chat.draft.is_blank() {
+            parts.push(chat.draft.text().to_string());
+        }
+        chat.draft.set_text(&parts.join("\n\n"));
+        chat.history.reset();
         true
     }
 
@@ -2404,15 +2573,18 @@ impl App {
         true
     }
 
-    /// Interrompe o turno da aba ativa.
-    /// Interrompe o turno. Com a área de entrada vazia, o último prompt
-    /// volta para ela, para ser corrigido e reenviado.
+    /// Interrompe o turno da aba ativa. O que estava na fila volta para a
+    /// área de entrada; sem fila e com ela vazia, volta o último prompt, para
+    /// ser corrigido e reenviado.
     pub(super) fn cancel_turn(&mut self) -> bool {
-        let Some((_, talk)) = self.active_talk_mut() else {
+        let Some((id, talk)) = self.active_talk_mut() else {
             return false;
         };
         if !talk.cancel() {
             return false;
+        }
+        if talk.has_waiting() {
+            return self.take_back_waiting(id);
         }
         // Um turno que a equipe pediu não tem um prompt do usuário a devolver.
         let last = match talk.entries.get(talk.turn_from) {
@@ -2475,6 +2647,7 @@ impl App {
     /// Encerra a conversa da aba `id` a pedido do usuário. Devolve se ela
     /// é uma aba de chat.
     pub(super) fn stop_talk(&mut self, id: TerminalId) -> bool {
+        self.take_back_waiting(id);
         let Some(talk) = self.talks.get_mut(&id) else {
             return false;
         };

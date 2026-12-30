@@ -207,7 +207,8 @@ impl App {
                 "pedido pronto para a equipe — /team start entrega"
             ));
         }
-        let blank = self.draft().is_none_or(|draft| draft.is_blank());
+        let blank = self.draft().is_none_or(|draft| draft.is_blank())
+            && !self.talks.get(&id).is_some_and(Talk::has_waiting);
         if shown && blank && self.overlay == Overlay::None {
             self.set_overlay(Overlay::Confirm(Confirm::TeamStart(chat)));
         } else {
@@ -298,9 +299,11 @@ impl App {
                 &team,
                 parallel,
                 |tab| {
-                    self.talks
-                        .get(&TerminalId(tab.0))
-                        .is_none_or(|talk| matches!(talk.phase, Phase::Idle | Phase::Closed { .. }))
+                    self.talks.get(&TerminalId(tab.0)).is_none_or(|talk| {
+                        // O que o usuário deixou na fila vem antes.
+                        matches!(talk.phase, Phase::Idle | Phase::Closed { .. })
+                            && !talk.has_waiting()
+                    })
                 },
                 |role| {
                     self.role_called(role)
@@ -550,6 +553,7 @@ impl App {
             .filter_map(|seat| seat.tab.map(|tab| TerminalId(tab.0)))
             .collect();
         for id in tabs {
+            self.take_back_waiting(id);
             if let Some(talk) = self.talks.get_mut(&id) {
                 talk.cancel();
             }

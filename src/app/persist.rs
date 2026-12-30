@@ -688,6 +688,7 @@ impl App {
             self.read_session(id, true);
             self.save_seen(id, true);
         }
+        self.take_back_waiting(id);
         if let Some(old) = self.talks.remove(&id) {
             // Uma aba de chat recomeça como chat, com a tela limpa e a role
             // que o usuário tinha dado a ela.
@@ -916,6 +917,11 @@ impl App {
     /// execução, a ordem das abas e os rascunhos. Vem antes de os processos
     /// serem encerrados, para o que cada CLI informou por último ser lido.
     pub(super) fn save_exit(&mut self) {
+        // O que estava na fila não seguiu: fica no rascunho.
+        let talks: Vec<TerminalId> = self.talks.keys().copied().collect();
+        for id in talks {
+            self.take_back_waiting(id);
+        }
         self.save_talks();
         self.save_flows();
         let live: Vec<TerminalId> = self

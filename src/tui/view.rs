@@ -721,6 +721,7 @@ fn footer(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
             crate::tr!(" INPUT ", " ENTRADA "),
             theme::PURPLE,
             vec![
+                ("Enter", crate::tr!("Queue", "Pôr na fila")),
                 ("Esc", crate::tr!("Interrupt", "Interromper")),
                 ("Ctrl+]", crate::tr!("Navigate", "Navegação")),
                 ("PgUp PgDn", crate::tr!("Scroll", "Rolar")),
