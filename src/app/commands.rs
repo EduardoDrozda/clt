@@ -803,12 +803,12 @@ fn library() -> Vec<Command<Handler>> {
                     "ou só planejar). Sem o modo, mostra os que o agente oferece."
                 ),
                 tx!(
-                    "The choice is only for this conversation: CLT never changes the",
-                    "A escolha vale só para esta conversa: o CLT nunca muda o modo"
+                    "The choice stays with this conversation, also after reopening CLT.",
+                    "A escolha fica nesta conversa, também depois de reabrir o CLT."
                 ),
                 tx!(
-                    "mode on its own, nor saves it in the profile.",
-                    "por conta própria, nem o guarda no perfil."
+                    "It is not saved in the profile: other conversations are unaffected.",
+                    "Não vai para o perfil: as outras conversas não mudam."
                 ),
             ],
             args: ARG_MODE,
@@ -1633,8 +1633,8 @@ fn talk_setting(app: &mut App, args: &[String], kind: SettingKind) -> Result<(),
             "{label}: {what} sem escolha no perfil · a conversa segue como está"
         ),
         (Some(value), SettingKind::Mode) => trf!(
-            "{label}: mode {value} · this conversation only",
-            "{label}: modo {value} · só nesta conversa"
+            "{label}: mode {value} · kept in this conversation",
+            "{label}: modo {value} · fica nesta conversa"
         ),
         (Some(value), _) => trf!(
             "{label}: {what} {value} · applies now, saved in the profile",

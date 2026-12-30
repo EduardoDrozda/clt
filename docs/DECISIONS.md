@@ -5835,6 +5835,7 @@ sem enviar prompt, 2026-12-29):
   e cada conversa abre no modo que o usuário tem configurado no CLI. É a
   regra de sempre ([ADR-115](#adr-115)): nada que reduza confirmações sai
   do CLT sem um pedido explícito.
+  *(Desde a [ADR-134](#adr-134), o modo escolhido fica na conversa.)*
 - **No Codex, o modo é o sandbox**, e o CLT oferece só *somente leitura* e
   *escrever no projeto*. O acesso total não é proposto; se é o que o
   usuário tem configurado, aparece como o que vale, sem virar escolha. A
@@ -6416,3 +6417,29 @@ desligar isso em um chat.
 se entende volta para ele, dentro do mesmo limite. Um agente que espera
 aprovação segura os resultados dos demais. Todos usam a mesma pasta, sem trava
 de arquivos.
+
+<a id="adr-134"></a>
+## ADR-134 — O modo escolhido fica na conversa
+
+**Contexto.** O modo escolhido com `/mode` se perdia ao fechar o CLT: a conversa
+voltava no modo padrão do agente. O usuário pediu que ela continue no modo em
+que ele a deixou.
+
+**Decisão.**
+
+- O modo fica junto da conversa guardada (`talks.mode`, esquema 10), gravado
+  assim que o agente o confirma — fechar a janela do terminal não o perde. Ao
+  retomar, é pedido ao agente antes do próximo prompt.
+- Só uma escolha do usuário o liga. Depois dela, vale o modo em que o agente
+  disser que está: se ele sai do plano com a aprovação do usuário, a conversa
+  volta fora do plano. Sem escolha, nada é guardado nem pedido.
+- É da conversa, não do perfil nem do chat: uma aba nova abre no modo de sempre.
+  O CLT continua sem escolher um modo por conta própria.
+- Se o agente não oferece mais o modo, a conversa diz isso e segue no dele.
+
+**Consequências.** Uma conversa deixada em automático volta em automático: o modo
+em uso está sempre na barra de contexto.
+
+**Junto.** A linha de atividade ([ADR-122](#adr-122)) diz só *Pensando*,
+*Trabalhando* ou *Respondendo*. O comando e o raciocínio já estão na conversa;
+repetidos ali, tomavam a linha com código.

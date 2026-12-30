@@ -276,7 +276,7 @@ pub enum Phase {
 /// O que o agente faz agora, para a linha de atividade da conversa.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Activity {
-    pub what: String,
+    pub what: &'static str,
     /// Quando o turno começou.
     pub since: Option<Instant>,
     /// Tokens no contexto, quando o agente informa.
@@ -379,9 +379,14 @@ pub struct Talk {
     pub commands: Vec<String>,
     /// O que se pode escolher na conversa: modelo, esforço, modo.
     pub settings: Vec<Setting>,
-    /// O modelo e o esforço do perfil, a pedir quando a conversa disser o
-    /// que oferece.
+    /// O modelo e o esforço do perfil, e o modo em que a conversa estava, a
+    /// pedir quando ela disser o que oferece.
     wanted: Vec<(SettingKind, String)>,
+    /// O modo em que a conversa está desde que o usuário escolheu um: ela
+    /// volta nele. `None`: ele não escolheu, vale o do agente.
+    pub(super) mode: Option<String>,
+    /// O modo pedido ao agente, que ainda não respondeu.
+    mode_asked: Option<String>,
     /// Linhas roladas para cima, a partir do fim.
     pub scroll: usize,
     /// As saídas e os diffs das ferramentas estão abertos.
@@ -431,6 +436,8 @@ impl Talk {
             commands: Vec::new(),
             settings: Vec::new(),
             wanted: Vec::new(),
+            mode: None,
+            mode_asked: None,
             scroll: 0,
             expanded: false,
             unseen: None,
@@ -451,8 +458,9 @@ impl Talk {
 
     /// A conversa de uma aba guardada, como o CLT a mostrou da última vez:
     /// sem processo, até ser retomada.
-    pub fn saved(entries: Vec<Entry>) -> Self {
+    pub fn saved(entries: Vec<Entry>, mode: Option<String>) -> Self {
         let mut talk = Self::detached();
+        talk.mode = mode;
         talk.stored = Some(entries.len());
         talk.entries = entries;
         talk.phase = Phase::Closed {
@@ -582,6 +590,9 @@ impl Talk {
                 values.join(", ")
             ));
         };
+        if kind == SettingKind::Mode {
+            self.mode_asked = Some(value.clone());
+        }
         self.send(Command::Set {
             id,
             value: value.clone(),
@@ -780,19 +791,34 @@ impl Talk {
             Event::Commands(names) => self.commands = names,
             Event::Settings(settings) => {
                 self.settings = settings;
-                // Na abertura, o modelo e o esforço do perfil. O modo não:
-                // quanto o agente pergunta antes de agir só muda a pedido.
+                // Na abertura, o que o perfil pede e o modo em que o usuário
+                // deixou a conversa. Fora isso o CLT não muda o modo: quanto
+                // o agente pergunta antes de agir só muda a pedido.
                 for (kind, value) in std::mem::take(&mut self.wanted) {
-                    let what = if kind == SettingKind::Model {
-                        crate::tr!("model", "modelo")
-                    } else {
-                        crate::tr!("effort", "esforço")
+                    let what = match kind {
+                        SettingKind::Model => crate::tr!("model", "modelo"),
+                        SettingKind::Mode => crate::tr!("mode", "modo"),
+                        _ => crate::tr!("effort", "esforço"),
                     };
+                    let left_in = kind == SettingKind::Mode && self.mode.is_some();
                     match self.offered(kind, &value) {
                         Some((id, choice, current)) if choice != current => {
+                            if left_in {
+                                self.mode_asked = Some(choice.clone());
+                            }
                             self.send(Command::Set { id, value: choice });
                         }
                         Some(_) => {}
+                        None if left_in => {
+                            self.mode = None;
+                            self.note(
+                                crate::trf!(
+                                    "this conversation was in mode {value}, which this agent does not offer here",
+                                    "esta conversa estava no modo {value}, que este agente não oferece aqui"
+                                ),
+                                false,
+                            );
+                        }
                         None => self.note(
                             crate::trf!("the profile asks for {what} {value}, which this agent does not offer here", "o perfil pede o {what} {value}, que este agente não oferece aqui"
                             ),
@@ -800,6 +826,7 @@ impl Talk {
                         ),
                     }
                 }
+                self.follow_mode();
             }
             Event::TurnEnded(stop) => {
                 self.phase = Phase::Idle;
@@ -840,7 +867,10 @@ impl Talk {
                     self.unseen = Some(Unseen::Done);
                 }
             }
-            Event::Rejected(why) => self.note(why, false),
+            Event::Rejected(why) => {
+                self.mode_asked = None;
+                self.note(why, false);
+            }
             Event::Closed(why) => {
                 // Um pedido que ficou sem resposta não vale mais.
                 while let Some((id, _)) = self.pending_approval() {
@@ -851,6 +881,28 @@ impl Talk {
                     failed: !self.stopping,
                 };
                 self.conversation = None;
+            }
+        }
+    }
+
+    /// Anota o modo em que a conversa ficou. Só depois de o usuário escolher
+    /// um: a partir daí vale o que o agente disser, inclusive se ele mesmo o
+    /// trocar (ao sair do plano, por exemplo). O que ele diz antes de atender
+    /// ao pedido ainda é o modo antigo.
+    fn follow_mode(&mut self) {
+        let Some(current) = self
+            .setting(SettingKind::Mode)
+            .map(|setting| setting.current.clone())
+            .filter(|current| !current.is_empty())
+        else {
+            return;
+        };
+        match &self.mode_asked {
+            Some(asked) if *asked != current => {}
+            None if self.mode.is_none() => {}
+            _ => {
+                self.mode_asked = None;
+                self.mode = Some(current);
             }
         }
     }
@@ -1019,7 +1071,8 @@ impl Talk {
         }
     }
 
-    /// O que o agente faz agora, enquanto trabalha: `None` com a conversa
+    /// O que o agente faz agora, enquanto trabalha, em uma ou duas palavras:
+    /// o comando e o raciocínio já estão na conversa. `None` com ela
     /// parada ou à espera de uma aprovação (aí quem age é o usuário).
     pub fn activity(&self) -> Option<Activity> {
         if self.phase != Phase::Working || self.pending_approval().is_some() {
@@ -1027,23 +1080,11 @@ impl Talk {
         }
         let what = match self.entries.last() {
             Some(Entry::Tool {
-                title,
                 status: ToolStatus::Pending | ToolStatus::Running,
                 ..
-            }) => title.clone(),
-            Some(Entry::Agent(_)) => crate::tr!("Responding", "Respondendo").to_string(),
-            // O raciocínio que o agente mostra: o trecho mais recente.
-            Some(Entry::Thought(text)) => {
-                let last = text.lines().rev().find(|line| !line.trim().is_empty());
-                match last {
-                    Some(line) => {
-                        let line: String = line.trim().chars().take(80).collect();
-                        crate::trf!("Thinking: {line}", "Pensando: {line}")
-                    }
-                    None => crate::tr!("Thinking", "Pensando").to_string(),
-                }
-            }
-            _ => crate::tr!("Thinking", "Pensando").to_string(),
+            }) => crate::tr!("Working", "Trabalhando"),
+            Some(Entry::Agent(_)) => crate::tr!("Responding", "Respondendo"),
+            _ => crate::tr!("Thinking", "Pensando"),
         };
         Some(Activity {
             what,
@@ -1928,6 +1969,12 @@ impl App {
             talk.expanded = old.expanded;
             // O que o usuário escreveu e ainda não seguiu vai para a nova.
             talk.queued = old.queued.filter(|entry| matches!(entry, Entry::User(_)));
+            // E ela segue no modo em que o usuário a deixou, não no do perfil.
+            if let Some(mode) = old.mode {
+                talk.wanted.retain(|(kind, _)| *kind != SettingKind::Mode);
+                talk.wanted.push((SettingKind::Mode, mode.clone()));
+                talk.mode = Some(mode);
+            }
         }
         let known = !talk.entries.is_empty();
         match &session {
@@ -2075,7 +2122,10 @@ impl App {
             return;
         };
         let text = encode(&talk.entries);
-        match self.store.save_talk(record, &text, from, Timestamp::now()) {
+        match self
+            .store
+            .save_talk(record, &text, talk.mode.as_deref(), from, Timestamp::now())
+        {
             Ok(()) => {
                 if let Some(talk) = self.talks.get_mut(&id) {
                     talk.stored = Some(talk.entries.len());
@@ -2111,7 +2161,9 @@ impl App {
         let was_opening = talk.phase == Phase::Opening;
         let was_live = talk.is_live();
         let end = turn_end(&incoming.event);
+        let mode = talk.mode.clone();
         talk.apply(incoming.event, shown, Instant::now());
+        let new_mode = talk.mode != mode;
         let rested = was_working && talk.phase != Phase::Working;
         let opened = was_opening && talk.phase == Phase::Idle;
         let over = rested || (was_live && !talk.is_live());
@@ -2140,8 +2192,9 @@ impl App {
         if new_session {
             self.save_seen(id, true);
         }
-        // A conversa é guardada quando um turno termina, não a cada pedaço.
-        if rested {
+        // A conversa é guardada quando um turno termina, não a cada pedaço; o
+        // modo, assim que muda.
+        if rested || new_mode {
             self.save_talk(id, None);
         }
         // Os limites da assinatura, para a barra de contexto: lidos quando
@@ -2825,7 +2878,10 @@ mod tests {
 
     #[test]
     fn a_resumed_conversation_does_not_show_its_history_twice() {
-        let mut talk = Talk::saved(vec![Entry::User("oi".into()), Entry::Agent("olá".into())]);
+        let mut talk = Talk::saved(
+            vec![Entry::User("oi".into()), Entry::Agent("olá".into())],
+            None,
+        );
         assert!(!talk.is_live());
         assert_eq!(talk.state(), AgentState::Stopped);
         // Retomada: o agente repete o histórico antes de abrir.
@@ -2879,12 +2935,52 @@ mod tests {
     }
 
     #[test]
+    fn the_mode_is_kept_only_after_the_user_picks_one_and_then_follows_the_agent() {
+        let modes = |current: &str| {
+            let named = |value: &str| (value.to_string(), value.to_string());
+            Event::Settings(vec![Setting {
+                id: "mode".into(),
+                name: "Modo".into(),
+                kind: SettingKind::Mode,
+                current: current.into(),
+                choices: vec![named("default"), named("plan"), named("auto")],
+            }])
+        };
+        let mut talk = talking();
+        talk.apply(modes("plan"), true, now());
+        assert_eq!(talk.mode, None, "o usuário não escolheu");
+        assert_eq!(talk.choose(SettingKind::Mode, "auto"), Ok("auto".into()));
+        assert_eq!(talk.mode, None, "o agente ainda não respondeu");
+        talk.apply(modes("plan"), true, now());
+        assert_eq!(talk.mode, None, "ainda é o modo antigo");
+        talk.apply(modes("auto"), true, now());
+        assert_eq!(talk.mode.as_deref(), Some("auto"));
+        // Uma recusa não muda o que vale.
+        assert!(talk.choose(SettingKind::Mode, "plan").is_ok());
+        talk.apply(Event::Rejected("não".into()), true, now());
+        assert_eq!(talk.mode.as_deref(), Some("auto"));
+        // O agente trocou sozinho.
+        talk.apply(modes("default"), true, now());
+        assert_eq!(talk.mode.as_deref(), Some("default"));
+
+        // Ao voltar, um modo que o agente não oferece mais é dito.
+        talk.mode = Some("antigo".into());
+        talk.wanted = vec![(SettingKind::Mode, "antigo".into())];
+        talk.apply(modes("default"), true, now());
+        assert_eq!(talk.mode, None);
+        assert!(matches!(
+            talk.entries.last(),
+            Some(Entry::Note { text, .. }) if text.contains("modo antigo")
+        ));
+    }
+
+    #[test]
     fn while_the_agent_works_the_conversation_says_what_it_is_doing() {
         let mut talk = talking();
         assert_eq!(talk.activity(), None, "parada, nada a dizer");
         talk.prompt("edite").expect("enviar");
         let what = |talk: &Talk| talk.activity().map(|activity| activity.what);
-        assert_eq!(what(&talk).as_deref(), Some("Pensando"));
+        assert_eq!(what(&talk), Some("Pensando"));
         assert!(
             talk.activity()
                 .is_some_and(|activity| activity.since.is_some())
@@ -2894,9 +2990,9 @@ mod tests {
             true,
             now(),
         );
-        assert_eq!(what(&talk).as_deref(), Some("Pensando: vou ler o arquivo"));
+        assert_eq!(what(&talk), Some("Pensando"));
         talk.apply(Event::Message("vou editar".into()), true, now());
-        assert_eq!(what(&talk).as_deref(), Some("Respondendo"));
+        assert_eq!(what(&talk), Some("Respondendo"));
         talk.apply(
             Event::Usage {
                 used: Some(1200),
@@ -2910,12 +3006,8 @@ mod tests {
             Some(1200)
         );
         talk.apply(edit(1), true, now());
-        // Com uma ferramenta em andamento, o que ela faz.
-        assert!(
-            what(&talk).is_some_and(|what| what.contains("nota.txt")),
-            "{:?}",
-            what(&talk)
-        );
+        // O comando ou o arquivo está na conversa, não aqui.
+        assert_eq!(what(&talk), Some("Trabalhando"));
         // À espera de uma aprovação, quem age é o usuário.
         talk.apply(
             Event::Approval {

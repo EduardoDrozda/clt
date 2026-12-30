@@ -33,7 +33,7 @@ use crate::roles::{BUILTIN, Builtin, Role, RoleId, RoleSettings, same_name};
 use crate::sessions::{Session, SessionId, Timestamp};
 
 /// Versão do esquema que este código conhece (`PRAGMA user_version`).
-const SCHEMA_VERSION: i32 = 9;
+const SCHEMA_VERSION: i32 = 10;
 
 /// `AUTOINCREMENT` garante que um número nunca volta a ser usado, mesmo
 /// depois de a linha de maior número ser apagada. Os instantes são guardados
@@ -219,6 +219,11 @@ CREATE TABLE roles (
     updated_at   INTEGER NOT NULL
 );
 ";
+
+/// Esquema 10: o modo de trabalho que o usuário escolheu na conversa, para
+/// ela voltar nele ([ADR-134](../../docs/DECISIONS.md#adr-134)). Nulo: ele
+/// não escolheu nenhum.
+const SCHEMA_V10: &str = "ALTER TABLE talks ADD COLUMN mode TEXT;";
 
 /// Tempo de espera por outra instância do CLT que esteja gravando.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -475,6 +480,9 @@ impl Store {
                         params![builtin.name, builtin.key, now.0],
                     )?;
                 }
+            }
+            if found < 10 {
+                tx.execute_batch(SCHEMA_V10)?;
             }
             if found < SCHEMA_VERSION {
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -1009,13 +1017,14 @@ impl Store {
         close(&self.conn, id, at)
     }
 
-    /// Guarda a conversa da aba de chat da execução `id`, no lugar da que
-    /// houver. Com `from`, a conversa era a da execução `from` (retomada na
+    /// Guarda a conversa da aba de chat da execução `id`, e o modo escolhido
+    /// nela, no lugar da que houver. Com `from`, a conversa era a da execução `from` (retomada na
     /// mesma aba): a cópia antiga é apagada na mesma gravação.
     pub fn save_talk(
         &mut self,
         id: InstanceId,
         entries: &str,
+        mode: Option<&str>,
         from: Option<InstanceId>,
         at: Timestamp,
     ) -> Result<(), StoreError> {
@@ -1026,9 +1035,9 @@ impl Store {
             tx.execute("DELETE FROM talks WHERE instance_id = ?1", params![old.0])?;
         }
         tx.execute(
-            "INSERT INTO talks (instance_id, entries, updated_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(instance_id) DO UPDATE SET entries = ?2, updated_at = ?3",
-            params![id.0, entries, at.0],
+            "INSERT INTO talks (instance_id, entries, updated_at, mode) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(instance_id) DO UPDATE SET entries = ?2, updated_at = ?3, mode = ?4",
+            params![id.0, entries, at.0, mode],
         )?;
         tx.commit()?;
         Ok(())
@@ -1041,15 +1050,15 @@ impl Store {
         Ok(())
     }
 
-    /// A conversa guardada da execução `id`. `None`: ela não é de uma aba
-    /// de chat.
-    pub fn talk(&self, id: InstanceId) -> Result<Option<String>, StoreError> {
+    /// A conversa guardada da execução `id` e o modo escolhido nela. `None`:
+    /// ela não é de uma aba de chat.
+    pub fn talk(&self, id: InstanceId) -> Result<Option<(String, Option<String>)>, StoreError> {
         Ok(self
             .conn
             .query_row(
-                "SELECT entries FROM talks WHERE instance_id = ?1",
+                "SELECT entries, mode FROM talks WHERE instance_id = ?1",
                 params![id.0],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?)
     }
@@ -3425,15 +3434,22 @@ mod tests {
             .unwrap();
         let (old, new) = (InstanceId(10), InstanceId(11));
         assert_eq!(store.talk(old).unwrap(), None);
-        store.save_talk(old, "[1]", None, Timestamp(1)).unwrap();
-        store.save_talk(old, "[2]", None, Timestamp(2)).unwrap();
-        assert_eq!(store.talk(old).unwrap().as_deref(), Some("[2]"));
+        store
+            .save_talk(old, "[1]", None, None, Timestamp(1))
+            .unwrap();
+        store
+            .save_talk(old, "[2]", Some("auto"), None, Timestamp(2))
+            .unwrap();
+        assert_eq!(
+            store.talk(old).unwrap(),
+            Some(("[2]".to_string(), Some("auto".to_string())))
+        );
         // Retomada: a conversa passa para a execução nova.
         store
-            .save_talk(new, "[3]", Some(old), Timestamp(3))
+            .save_talk(new, "[3]", None, Some(old), Timestamp(3))
             .unwrap();
         assert_eq!(store.talk(old).unwrap(), None);
-        assert_eq!(store.talk(new).unwrap().as_deref(), Some("[3]"));
+        assert_eq!(store.talk(new).unwrap(), Some(("[3]".to_string(), None)));
         store.drop_talk(new).unwrap();
         assert_eq!(store.talk(new).unwrap(), None);
     }
@@ -3450,7 +3466,10 @@ mod tests {
                 .create_profile(&custom_profile(), Timestamp(1))
                 .unwrap();
             // Como a versão anterior deixou: sem a tabela.
-            store.conn.execute_batch("DROP TABLE roles").unwrap();
+            store
+                .conn
+                .execute_batch("DROP TABLE roles; ALTER TABLE talks DROP COLUMN mode;")
+                .unwrap();
             store.conn.pragma_update(None, "user_version", 8).unwrap();
         }
         let mut store = Store::open(&path).expect("migrar");

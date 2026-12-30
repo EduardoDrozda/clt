@@ -9918,7 +9918,7 @@ fn model_effort_and_mode_are_changed_in_the_running_chat() {
         let mode = if codex { "workspace-write" } else { "plan" };
         assert_eq!(
             h.notice_text(),
-            format!("Dev: modo {mode} · só nesta conversa")
+            format!("Dev: modo {mode} · fica nesta conversa")
         );
         h.pump_until("os ajustes novos", |app| {
             let talk = app.active_talk().expect("aba de chat");
@@ -10131,6 +10131,66 @@ fn a_chat_conversation_comes_back_on_screen_and_is_resumed_in_its_tab() {
         assert_eq!(h.entries().len(), 6, "{provider:?}");
         let h = h.restart_chat();
         assert_eq!(h.entries().len(), 6, "{provider:?}");
+    }
+}
+
+#[test]
+fn a_conversation_comes_back_in_the_mode_the_user_left_it() {
+    use clt::acp::chat::SettingKind;
+    for (provider, mode, told) in [
+        (Provider::Claude, "auto", "auto"),
+        (Provider::Antigravity, "plan", "plan"),
+        (Provider::Codex, "workspace-write", "sandbox=workspaceWrite"),
+    ] {
+        let current = |app: &App| {
+            let talk = app.active_talk().expect("aba de chat");
+            talk.setting(SettingKind::Mode)
+                .map(|setting| setting.current.clone())
+        };
+        let mut h = Harness::persistent_chat();
+        let id = h.open_chat_agent(provider, "Dev");
+        let initial = current(&h.app);
+        assert_ne!(initial.as_deref(), Some(mode), "{provider:?}");
+        h.send_prompt("oi");
+        h.wait_state(id, AgentState::Idle);
+        let record = |h: &Harness| h.app.active_tab().and_then(|tab| tab.record());
+        let kept = |h: &Harness| {
+            let record = record(h).expect("registro");
+            h.other_store()
+                .talk(record)
+                .expect("ler")
+                .expect("conversa")
+                .1
+        };
+        assert_eq!(kept(&h), None, "sem escolha, nada é guardado");
+
+        // Guardado assim que o agente confirma, sem esperar a saída do CLT.
+        h.command(&format!("/mode {mode}"));
+        h.pump_until("o modo novo", |app| current(app).as_deref() == Some(mode));
+        assert_eq!(kept(&h).as_deref(), Some(mode), "{provider:?}");
+
+        // Duas vezes: a conversa retomada também guarda o modo.
+        for _ in 0..2 {
+            h = h.restart_chat();
+            let saved = h.app.active_tab().expect("a aba voltou").terminal;
+            h.app.apply(Action::FocusNavigation);
+            h.app.apply(Action::FocusTerminal);
+            h.wait_state(saved, AgentState::Idle);
+            h.pump_until("o modo de antes", |app| {
+                current(app).as_deref() == Some(mode)
+            });
+            assert_eq!(kept(&h).as_deref(), Some(mode), "{provider:?}");
+            // O agente trabalha mesmo nesse modo.
+            let said = told_settings(&mut h, saved);
+            assert!(said.ends_with(told), "{provider:?}: {said}");
+        }
+
+        // É desta conversa: uma nova abre no modo de sempre.
+        h.pick("Dev");
+        h.app.apply(Action::OverlayAccept);
+        let new = h.app.active_tab().expect("aba nova").terminal;
+        h.wait_state(new, AgentState::Idle);
+        assert_eq!(current(&h.app), initial, "{provider:?}");
     }
 }
 

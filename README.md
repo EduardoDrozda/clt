@@ -256,7 +256,7 @@ binário pronto da versão publicada:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EduardoDrozda/clt/main/install.sh | sh
 curl -fsSL …/install.sh | sh -s -- --prefix /opt/clt     # outro lugar
-curl -fsSL …/install.sh | sh -s -- --version v0.5.1      # uma versão específica
+curl -fsSL …/install.sh | sh -s -- --version v0.5.2      # uma versão específica
 curl -fsSL …/install.sh | sh -s -- --from-source         # baixa o código e compila
 curl -fsSL …/install.sh | sh -s -- --uninstall           # remove o binário
 ```
@@ -362,14 +362,15 @@ têm o markdown mais comum desenhado (títulos, listas, blocos de código,
 negrito).
 
 Enquanto o agente trabalha, o pé da conversa mostra o que ele faz
-(pensando, respondendo, usando uma ferramenta), há quanto tempo e com
-quantos tokens no contexto.
+(pensando, trabalhando ou respondendo), há quanto tempo e com quantos
+tokens no contexto. O comando em si fica na conversa.
 
 O modelo e o esforço do perfil são aplicados quando a conversa abre, e no
 chat o modelo e o esforço escolhidos com `/model` **valem na hora**, na
 conversa em andamento (e ficam no perfil). `/mode` troca o modo de trabalho do agente — quanto ele
-pergunta antes de agir, ou só planejar — entre os que ele oferece; vale só
-para aquela conversa, e o CLT nunca muda o modo sozinho. A barra de
+pergunta antes de agir, ou só planejar — entre os que ele oferece. A
+escolha fica naquela conversa, também depois de fechar e reabrir o CLT; as
+outras não mudam, e o CLT nunca escolhe um modo sozinho. A barra de
 contexto mostra o modelo, o esforço e o modo em uso.
 
 Num chat ainda sem abas, `/model` e `/mode` abrem o agente da tela inicial

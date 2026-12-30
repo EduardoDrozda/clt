@@ -188,10 +188,10 @@ impl App {
                     let terminal = self.manager.reserve();
                     // Uma aba de chat volta com a conversa na tela.
                     match self.store.talk(record.id) {
-                        Ok(Some(text)) => {
+                        Ok(Some((text, mode))) => {
                             let entries = super::talk::decode(&text).unwrap_or_default();
                             self.talks
-                                .insert(terminal, super::talk::Talk::saved(entries));
+                                .insert(terminal, super::talk::Talk::saved(entries, mode));
                         }
                         Ok(None) => {}
                         Err(error) => tracing::warn!(%error, "conversa guardada não lida"),
