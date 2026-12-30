@@ -1556,7 +1556,9 @@ modelo dentro do próprio agente.
   não cabe. Essas letras só valem com o seletor aberto, que é uma janela do
   CLT: nenhuma vai para um agente.
 - **`t`, em Navegação**: abre um shell direto, sem passar pelo seletor — o
-  "terminal adicional" de uso mais frequente.
+  "terminal adicional" de uso mais frequente. (**Removida em 2026-12-30** a
+  pedido do usuário: apertar `t` não deve abrir um shell. Ficam o seletor,
+  `n`, e `/create-terminal`.)
 - **Formulário de perfil**: uma janela com todos os campos. `Tab`/`Shift+Tab`
   e `↑`/`↓` mudam de campo; `←`/`→` percorrem os campos de escolha (provedor e
   permissões); `Enter` salva; nas instruções, `Alt+Enter` (ou `Ctrl+J`) cria
@@ -6064,7 +6066,12 @@ atividade é o próprio CLI.
 - **Pisca** a cada quatro segundos, por um instante. Com a animação
   desligada nas configurações (`interface.blink`), fica de olhos abertos e
   nenhum quadro é pedido.
-- **O martelo** substitui o indicador giratório da linha de atividade
+> **Depois (2026-12-30):** o martelo foi **removido** a pedido do usuário
+> ("ficou muito feio"). A linha de atividade fica só com o texto, o tempo e
+> os tokens. Na tela inicial, a caixa do prompt passou a ter uma linha e
+> cresce com o que se escreve (antes, três).
+
+- **O martelo** substituía o indicador giratório da linha de atividade
   ([ADR-122](#adr-122)): duas posições (no alto, com o prego à espera, e
   batido, com o prego cravado), em 4 colunas de uma linha só, antes do
   texto. Um mascote e um martelo maiores foram experimentados e desfeitos
@@ -6230,3 +6237,37 @@ transferência. A conversa guarda a marca, não a imagem.
 
 **Conferência pelo CLT** (2026-12-30): a imagem colada na aba de chat foi
 contada certo pelos três agentes reais.
+
+---
+
+<a id="adr-129"></a>
+## ADR-129 — Ditado: `F2`, Whisper local, texto frase por frase
+
+**Contexto.** O pedido: falar em vez de digitar, com `F2` para ligar e
+desligar, o texto aparecendo enquanto se fala e um "REC" vermelho piscando.
+Codex e Antigravity aceitam áudio no prompt; o Claude Code, não, e o texto
+precisa ser revisto antes de enviar. As regras do projeto proíbem chave de
+API e dependência fora do Rust.
+
+**Decisão.**
+
+- **O CLT transcreve**, com o Whisper `large-v3-turbo` pelo `candle`, no
+  processador. Microfone pelo protocolo do PulseAudio em Rust puro
+  (`pulseaudio`). Nenhuma biblioteca do sistema, nenhum compilador C++.
+- **Frase por frase.** A fala é cortada em pausas de 0,7 s (ou no ponto mais
+  baixo, a cada 12 s) e cada trecho é transcrito ao terminar. O Whisper não
+  transcreve palavra por palavra.
+- **O codificador vê a fala e 10 s de folga**, não os 30 s: um trecho leva
+  cerca de um terço do tempo. Com menos folga o modelo repetia frases; há
+  ainda um corte para repetição e um limite de texto por segundo de áudio.
+- **Oito núcleos** no máximo: com mais, ficou mais lento na máquina de teste.
+- **O modelo é baixado só depois de um sim**, de uma revisão fixa, e cada
+  arquivo é conferido por SHA-256. Fica em `~/.clt/models/`.
+- **O texto vai para a área de entrada**, nunca direto ao agente; `Enter` é
+  recusado enquanto o ditado não acaba. Nada do áudio é gravado em disco.
+- `F2` não é interceptado no modo Terminal.
+
+**Limites.** Só português. Texto alguns segundos atrás da voz. Só
+processador (a placa de vídeo exigiria o CUDA). Palavras em inglês no meio
+da frase saem com erro ("rode o cargo clippy" virou "ru do cargo clipe" com
+voz sintética). Carregado, o modelo ocupa alguns GB.

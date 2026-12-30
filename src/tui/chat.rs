@@ -12,7 +12,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Padding, Paragraph};
 use unicode_width::UnicodeWidthStr;
@@ -20,7 +20,7 @@ use unicode_width::UnicodeWidthStr;
 use super::theme::{self, Theme};
 use super::view::ViewState;
 use crate::app::prompt::{self, Row, TAB_WIDTH};
-use crate::app::{App, Mode, Overlay, PROMPT_PREFIX_COLS};
+use crate::app::{App, Mode, Overlay, PROMPT_PREFIX_COLS, VoiceStatus};
 use crate::terminal::CursorShape;
 
 /// Linhas visuais do rascunho e posição do cursor, calculadas uma vez por
@@ -48,6 +48,41 @@ pub fn wanted_rows(app: &App, layout: &PromptLayout) -> u16 {
     } else {
         1
     }
+}
+
+/// A borda da caixa: para quem o prompt vai e, durante o ditado, o que ele
+/// está fazendo — com a bolinha de gravação piscando.
+fn title_line(app: &App, theme: &Theme, frame: Style, state: &mut ViewState) -> Line<'static> {
+    let mut spans = vec![Span::styled(format!(" {} ", title(app)), frame)];
+    let red = theme
+        .style(theme::RED, theme::BG)
+        .add_modifier(Modifier::BOLD);
+    match app.voice_status() {
+        Some(VoiceStatus::Recording(since)) => {
+            let dot = if state.blink.phase() { "● " } else { "  " };
+            let seconds = since.elapsed().as_secs();
+            spans.push(Span::styled(format!(" {dot}"), red));
+            spans.push(Span::styled(
+                format!("REC {}:{:02} · F2 para ", seconds / 60, seconds % 60),
+                red,
+            ));
+            // Sem pisca-pisca, o relógio ainda anda.
+            if state.blink.still {
+                let next = std::time::Instant::now() + std::time::Duration::from_secs(1);
+                state.wake_at = Some(state.wake_at.map_or(next, |at| at.min(next)));
+            }
+        }
+        Some(VoiceStatus::Transcribing) => spans.push(Span::styled(
+            " transcrevendo… ",
+            theme.style(theme::ORANGE, theme::BG),
+        )),
+        Some(VoiceStatus::Downloading(percent)) => spans.push(Span::styled(
+            format!(" baixando o modelo de voz: {percent}% "),
+            theme.style(theme::ORANGE, theme::BG),
+        )),
+        None => {}
+    }
+    Line::from(spans)
 }
 
 /// O que a borda da caixa diz: para quem o prompt vai.
@@ -163,10 +198,7 @@ pub fn render(
         .border_type(BorderType::Rounded)
         .border_style(frame_style)
         .padding(Padding::horizontal(1))
-        .title(Line::from(Span::styled(
-            format!(" {} ", title(app)),
-            frame_style,
-        )));
+        .title(title_line(app, theme, frame_style, state));
     let boxed = block.inner(area);
     // Em uma janela sem espaço para a borda, só o texto é desenhado.
     let area = if boxed.width > PROMPT_PREFIX_COLS && boxed.height > 0 {

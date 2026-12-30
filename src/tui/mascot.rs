@@ -60,25 +60,6 @@ pub const SMALL_WINK: Sprite = Sprite(&[
     "..OROORO..",
 ]);
 
-/// O martelo no alto, com o prego à espera: 4 colunas × 1 linha.
-pub const HAMMER_UP: Sprite = Sprite(&["..HH", "yy.N"]);
-/// O martelo batido, com o prego cravado.
-pub const HAMMER_DOWN: Sprite = Sprite(&["....", "yyHH"]);
-
-/// A ordem das posições em uma batida: fica no alto, bate e fica um instante.
-const STRIKE: [bool; 6] = [false, false, false, true, true, true];
-/// Quantos quadros tem uma batida.
-pub const HAMMER_FRAMES: usize = STRIKE.len();
-
-/// O martelo no quadro `frame` da batida.
-pub fn hammer(frame: usize) -> &'static Sprite {
-    if STRIKE[frame % STRIKE.len()] {
-        &HAMMER_DOWN
-    } else {
-        &HAMMER_UP
-    }
-}
-
 /// De quanto em quanto tempo o mascote pisca.
 const WINK_EVERY: Duration = Duration::from_millis(4000);
 /// Quanto tempo os olhos ficam fechados.
@@ -99,13 +80,13 @@ pub fn wink(now: Instant) -> (bool, Instant) {
     (closed, now + Duration::from_millis(left))
 }
 
-/// A cor de cada pixel; `None` é transparente. O crachá, a cabeça do
-/// martelo e o prego usam cores da interface e, por isso, acompanham o tema.
+/// A cor de cada pixel; `None` é transparente. O crachá usa a cor da
+/// interface e, por isso, acompanha o tema.
 fn pixel(code: u8) -> Option<Rgb> {
     Some(match code {
         b'L' => Rgb::from_hex(0xFFE27A), // capacete, brilho
         b'Y' => Rgb::from_hex(0xFFC72C), // capacete
-        b'y' => Rgb::from_hex(0xD9960F), // capacete, sombra; cabo do martelo
+        b'y' => Rgb::from_hex(0xD9960F), // capacete, sombra
         b'S' => Rgb::from_hex(0xE8AC82), // pele
         b's' => Rgb::from_hex(0xC98A60), // nariz; olhos fechados
         b'K' => Rgb::from_hex(0x1B1F27), // olhos
@@ -114,8 +95,6 @@ fn pixel(code: u8) -> Option<Rgb> {
         b'R' => Rgb::from_hex(0xE3D98A), // faixa refletiva
         b'B' => Rgb::from_hex(0x3B6FB5), // camisa
         b'P' => theme::PURPLE,           // crachá
-        b'H' => theme::TEXT_DIM,         // cabeça do martelo
-        b'N' => theme::TEXT,             // prego
         _ => return None,
     })
 }
@@ -161,7 +140,7 @@ mod tests {
     use super::*;
     use crate::tui::theme::ColorDepth;
 
-    const ALL: [&Sprite; 5] = [&LARGE, &SMALL, &SMALL_WINK, &HAMMER_UP, &HAMMER_DOWN];
+    const ALL: [&Sprite; 3] = [&LARGE, &SMALL, &SMALL_WINK];
 
     #[test]
     fn sprites_are_rectangular_and_every_pixel_has_a_color() {
@@ -207,14 +186,5 @@ mod tests {
         assert_eq!((SMALL.width(), SMALL.height()), (10, 3));
         let changed = SMALL.0.iter().zip(SMALL_WINK.0).filter(|(a, b)| a != b);
         assert_eq!(changed.count(), 1);
-    }
-
-    #[test]
-    fn the_hammer_goes_down_and_drives_the_nail() {
-        assert_eq!(hammer(0), &HAMMER_UP);
-        assert_eq!(hammer(HAMMER_FRAMES - 1), &HAMMER_DOWN);
-        assert_eq!(hammer(HAMMER_FRAMES), &HAMMER_UP);
-        assert!(HAMMER_UP.0.iter().any(|row| row.contains('N')));
-        assert!(!HAMMER_DOWN.0.iter().any(|row| row.contains('N')));
     }
 }

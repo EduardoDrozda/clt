@@ -482,6 +482,20 @@ imagem direto da área de transferência (um print) ainda não funciona: salve
 em um arquivo. Em uma aba de terminal, o caminho colado fica como texto, e
 quem lê é o CLI.
 
+**Ditado (`F2`).** Aperte `F2` em um chat e fale: aparece **● REC** na borda
+da área de entrada, e o texto entra nela frase por frase, a cada pausa,
+alguns segundos atrás da sua voz. `F2` de novo para de gravar (o último
+trecho ainda chega). Revise e envie com `Enter`. Vale em abas de chat e de
+terminal, com o foco na navegação ou na entrada.
+
+A transcrição é feita **na sua máquina**, com o Whisper `large-v3-turbo`, em
+português: o áudio não é enviado a ninguém nem gravado em disco. Na primeira
+vez o CLT pergunta se pode baixar o modelo (1,6 GB, para
+`~/.clt/models/`; precisa do `curl`). Em uso, o modelo ocupa alguns
+gigabytes de memória, liberados após 5 minutos sem ditar. O microfone é o
+padrão do sistema, pelo PulseAudio ou PipeWire; no WSL2, o do Windows, via
+WSLg.
+
 **Comandos do próprio agente.** No modo Terminal tudo o que você digita vai
 para o agente, como sempre. Na área de entrada do CLT, um texto que começa com
 `/` é um comando do CLT; para mandar um comando ao agente por ali, dobre a
@@ -808,7 +822,6 @@ ao primeiro perfil instalado ([ADR-108](docs/DECISIONS.md#adr-108)).
 | Navegação | `i` ou `Tab` | escrever um prompt (modo Entrada) |
 | Navegação | `a` | ir ao próximo agente que espera você (aprovação ou resposta); não havendo, ao próximo resultado não visto |
 | Navegação | `n` | seletor: abrir um perfil de agente ou um shell no chat |
-| Navegação | `t` | abrir um shell direto |
 | Seletor | `Enter` ou o número / `r` | abrir / abrir continuando a conversa mais recente do agente |
 | Seletor | `a` / `e` / `d` | novo perfil / editar / remover o perfil escolhido |
 | Perfil | `Tab` `Shift+Tab`, `↑` `↓` | trocar de campo |

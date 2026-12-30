@@ -1457,7 +1457,10 @@ fn a_shell_opens_with_one_key_next_to_the_agents() {
     ];
     let host = Host::launch_with(&[], &env, TermSize::new(120, 30));
     host.expect("nenhum terminal aberto");
-    host.press(Key::Char('t'));
+    host.press(Key::Char('/'));
+    host.expect(" COMANDOS ");
+    host.type_text("create-terminal");
+    host.press(Key::Enter);
     let text = host.expect("TERMINAL");
     assert!(text.contains("● > sh"), "{text}");
     // O shell é um terminal de verdade.

@@ -118,12 +118,12 @@ fn draw(frame: &mut Frame, app: &App, theme: &Theme, state: &mut ViewState) {
     }
 
     let prompt = chat::measure(app);
-    let mut regions =
-        Regions::compute(area, layout::Side::of(app), chat::wanted_rows(app, &prompt));
+    let wanted = chat::wanted_rows(app, &prompt);
+    let mut regions = Regions::compute(area, layout::Side::of(app), wanted);
     // Um chat sem abas mostra a tela inicial, com o prompt no meio.
     let home = app.is_home();
     if home {
-        regions = regions.home(crate::app::home_box_cols(regions.panel.width));
+        regions = regions.home(crate::app::home_box_cols(regions.panel.width), wanted);
     }
     state.regions = regions;
 
@@ -711,7 +711,6 @@ const HELP_LEFT: &[HelpSection] = &[
             ("i  Tab", "escrever um prompt"),
             ("a", "agente à sua espera"),
             ("n", "novo agente ou shell"),
-            ("t", "novo shell"),
             ("x", "fechar a aba"),
             ("b", "barra lateral"),
             ("PgUp PgDn", "rolar o histórico"),
@@ -736,6 +735,7 @@ const HELP_RIGHT: &[HelpSection] = &[
         &[
             ("Enter", "enviar o prompt"),
             ("Alt+Enter", "nova linha"),
+            ("F2", "ditar"),
             ("↑ ↓", "linhas e histórico"),
             ("Tab", "ir para o terminal"),
             ("Esc", "voltar à navegação"),
@@ -1110,6 +1110,7 @@ fn confirm_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, confi
                 )],
             )
         }
+        Confirm::VoiceModel => ("Baixar o modelo de voz?", app.voice_download_question()),
         Confirm::Quit => {
             let mut messages = vec![processes_line(app.running_count())];
             match app.team_live_count() {

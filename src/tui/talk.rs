@@ -12,7 +12,6 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use super::mascot;
 use super::theme::{self, Theme};
 use super::view::ViewState;
 use crate::acp::chat::ToolStatus;
@@ -53,9 +52,8 @@ fn status_style(status: ToolStatus, theme: &Theme) -> Style {
     }
 }
 
-/// Os quadros do símbolo que gira enquanto o agente trabalha.
-/// De quanto em quanto tempo o símbolo muda.
-const SPIN: Duration = Duration::from_millis(100);
+/// De quanto em quanto tempo o relógio da linha de atividade anda.
+const TICK: Duration = Duration::from_secs(1);
 
 /// O tempo decorrido, como num relógio de turno: `12s`, `4m 55s`.
 fn elapsed(seconds: u64) -> String {
@@ -66,10 +64,10 @@ fn elapsed(seconds: u64) -> String {
     }
 }
 
-/// A linha de atividade, no pé da conversa: o símbolo que gira, o que o
-/// agente faz, há quanto tempo e com quantos tokens no contexto. Com as
-/// animações desligadas nas configurações, o símbolo fica parado e o tempo
-/// não é mostrado — nenhum quadro é pedido por causa dela.
+/// A linha de atividade, no pé da conversa: o que o agente faz, há quanto
+/// tempo e com quantos tokens no contexto. Com as animações desligadas nas
+/// configurações, o tempo não é mostrado — nenhum quadro é pedido por causa
+/// dela.
 fn activity_line(
     frame: &mut Frame,
     theme: &Theme,
@@ -82,21 +80,8 @@ fn activity_line(
     let since = activity
         .since
         .map(|since| now.saturating_duration_since(since));
-    // O martelo batendo o prego: parado, fica batido.
-    let hammer = match since {
-        Some(since) if moving => (since.as_millis() / SPIN.as_millis()) as usize,
-        _ => mascot::HAMMER_FRAMES - 1,
-    };
     let text_y = area.y;
-    let mut text_x = area.x + MARGIN;
-    let sprite = mascot::hammer(hammer);
-    if area.width > 2 * MARGIN + sprite.width() + 1 {
-        let buf = frame.buffer_mut();
-        for (row, line) in sprite.lines(theme).iter().enumerate() {
-            buf.set_line(text_x, area.y + row as u16, line, sprite.width());
-        }
-        text_x += sprite.width() + 1;
-    }
+    let text_x = area.x + MARGIN;
     let mut facts = Vec::new();
     if let Some(since) = since.filter(|_| !state.blink.still) {
         facts.push(elapsed(since.as_secs()));
@@ -121,7 +106,7 @@ fn activity_line(
         .buffer_mut()
         .set_line(text_x, text_y, &Line::from(spans), width);
     if moving {
-        let next = now + SPIN;
+        let next = now + TICK;
         state.wake_at = Some(state.wake_at.map_or(next, |at| at.min(next)));
     }
 }

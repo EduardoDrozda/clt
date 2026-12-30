@@ -29,6 +29,7 @@ mod states;
 pub mod talk;
 pub mod team;
 mod usage;
+mod voice;
 mod workspace;
 
 use std::collections::HashMap;
@@ -59,6 +60,7 @@ use prompt::{EditOp, History, Outcome, PromptEditor};
 pub use persist::{HISTORY_SHOWN, Restored, SEEN_SAVE_GAP, SavedHint};
 pub use run::run;
 pub use usage::{Lookup, Meter, QueryDone, SESSION_READ_GAP, plain_effort};
+pub use voice::VoiceStatus;
 pub use workspace::JobDone;
 
 /// Linhas roladas por passo da roda do mouse.
@@ -331,6 +333,8 @@ pub enum Confirm {
     /// `/team cancel`: encerrar a execução do plano e os agentes dela.
     TeamCancel(ChatId),
     Quit,
+    /// Baixar o modelo de voz.
+    VoiceModel,
 }
 
 /// Janela sobreposta ao conteúdo.
@@ -375,6 +379,8 @@ pub struct Notice {
 /// Intenções do usuário (ou do terminal hospedeiro) sobre a aplicação.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// `F2`: começa ou para o ditado.
+    ToggleDictation,
     /// Próxima linha da barra lateral (sessão ou chat).
     NextRow,
     PrevRow,
@@ -414,8 +420,6 @@ pub enum Action {
     SubmitPrompt,
     ToggleSidebar,
     OpenLauncher,
-    /// Abre um shell em uma aba nova, sem passar pelo seletor.
-    OpenShell,
     /// No seletor: abre o perfil escolhido continuando a conversa mais
     /// recente que o CLI guardou.
     LauncherContinue,
@@ -563,6 +567,11 @@ pub struct App {
     /// A última leitura das assinaturas que chegou: é a que a barra de
     /// contexto mostra, mesmo enquanto outra está em andamento.
     plan_limits: Option<crate::acp::usage::Snapshot>,
+    voice_engine: std::sync::Arc<dyn crate::voice::Engine>,
+    dictation: Option<voice::Dictation>,
+    /// Quantos ditados já começaram: separa o que um deles ainda diz.
+    voice_count: u64,
+    voice_download: Option<u8>,
     /// Quando ler os arquivos de sessão que ficaram para depois.
     usage_wake: Option<Instant>,
     /// Linha com que a biblioteca de comandos reabre depois do comando em
@@ -598,6 +607,12 @@ impl App {
         let sessions = setup.store.sessions()?;
         let chats = setup.store.chats()?.into_iter().map(Chat::new).collect();
         let (profiles, unreadable) = setup.store.load_profiles()?;
+        let voice_home = setup
+            .worktrees_dir
+            .parent()
+            .map_or_else(|| setup.worktrees_dir.clone(), std::path::Path::to_path_buf);
+        let voice_engine: std::sync::Arc<dyn crate::voice::Engine> =
+            std::sync::Arc::new(crate::voice::LocalEngine::new(&voice_home));
         let mut app = Self {
             manager,
             store: setup.store,
@@ -628,6 +643,10 @@ impl App {
             limits: HashMap::new(),
             subscriptions: None,
             plan_limits: None,
+            voice_engine,
+            dictation: None,
+            voice_count: 0,
+            voice_download: None,
             usage_wake: None,
             palette_reopen: None,
             memory_found: memory::Search::default(),
@@ -1050,7 +1069,15 @@ impl App {
                 Overlay::Commands(_) => self.edit_palette(&op),
                 _ => self.edit(&op),
             },
+            Action::SubmitPrompt if self.dictation.is_some() => {
+                self.notify(
+                    "pare o ditado (F2) e espere o texto antes de enviar",
+                    NoticeLevel::Attention,
+                );
+                true
+            }
             Action::SubmitPrompt => self.submit_prompt(),
+            Action::ToggleDictation => self.toggle_dictation(),
             Action::ToggleSidebar => {
                 self.sidebar = !self.sidebar;
                 true
@@ -1064,12 +1091,6 @@ impl App {
             }
             Action::OpenCommands => self.open_palette(None),
             Action::Complete => self.complete_palette(),
-            Action::OpenShell => {
-                if let Err(message) = self.open(LaunchTarget::Shell) {
-                    self.notify(message, NoticeLevel::Error);
-                }
-                true
-            }
             Action::LauncherContinue => self.continue_selected(),
             Action::ProfileNew => self.open_profile_form(false),
             Action::ProfileEdit => self.open_profile_form(true),
@@ -1713,6 +1734,11 @@ impl App {
             Overlay::Confirm(Confirm::TeamCancel(chat)) => {
                 self.overlay = Overlay::None;
                 self.team_cancel(chat);
+                true
+            }
+            Overlay::Confirm(Confirm::VoiceModel) => {
+                self.overlay = Overlay::None;
+                self.download_voice_model();
                 true
             }
             Overlay::Confirm(Confirm::Quit) => {

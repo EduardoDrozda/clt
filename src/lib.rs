@@ -40,3 +40,4 @@ pub mod storage;
 pub mod team;
 pub mod terminal;
 pub mod tui;
+pub mod voice;

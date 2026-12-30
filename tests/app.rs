@@ -6035,7 +6035,7 @@ fn agent_tabs_come_back_saved_and_start_nothing_until_asked() {
     // A conversa ainda sem nome: o Codex escreve o identificador inteiro.
     h.set_title(&codex_title(0, CODEX_ID));
     // Um shell no mesmo chat: não é uma conversa, e não volta.
-    h.app.apply(Action::OpenShell);
+    h.command("/create-terminal");
     assert_eq!(h.app.tabs().len(), 2);
     h.app.apply(Action::SelectTab(0));
     let chat = h.chat().id();
@@ -10255,4 +10255,123 @@ fn an_image_that_is_gone_or_is_not_one_sends_nothing() {
         .run_command_line(&format!("/image {}", text.display()))
         .expect_err("recusada");
     assert!(error.contains("não é uma imagem"), "{error}");
+}
+
+// -- ditado (F2) -------------------------------------------------------------
+
+/// Um microfone que diz o que o teste mandar.
+#[derive(Default)]
+struct FakeVoice {
+    missing: std::sync::atomic::AtomicBool,
+    session: std::sync::Mutex<
+        Option<(
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+            clt::voice::Sink,
+        )>,
+    >,
+}
+
+impl FakeVoice {
+    fn say(&self, event: clt::voice::VoiceEvent) {
+        let session = self.session.lock().expect("sessão");
+        (session.as_ref().expect("ouvindo").1)(event);
+    }
+
+    fn stopped(&self) -> bool {
+        let session = self.session.lock().expect("sessão");
+        session
+            .as_ref()
+            .expect("ouvindo")
+            .0
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl clt::voice::Engine for FakeVoice {
+    fn ready(&self) -> bool {
+        !self.missing.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn download(&self, sink: clt::voice::Sink) {
+        self.missing
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        sink(clt::voice::VoiceEvent::Downloading(40));
+        sink(clt::voice::VoiceEvent::Downloaded(Ok(())));
+    }
+
+    fn listen(&self, stop: std::sync::Arc<std::sync::atomic::AtomicBool>, sink: clt::voice::Sink) {
+        *self.session.lock().expect("sessão") = Some((stop, sink));
+    }
+}
+
+#[test]
+fn what_is_dictated_goes_into_the_prompt_as_it_is_heard() {
+    use clt::app::VoiceStatus;
+    use clt::voice::VoiceEvent;
+
+    let mut h = Harness::persistent_chat();
+    let id = h.open_chat_agent(Provider::Codex, "Dev");
+    let voice = std::sync::Arc::new(FakeVoice::default());
+    h.app.set_voice_engine(voice.clone());
+
+    h.app.apply(Action::ToggleDictation);
+    assert_eq!(h.app.mode(), Mode::Input);
+    assert!(matches!(
+        h.app.voice_status(),
+        Some(VoiceStatus::Recording(_))
+    ));
+    // Cada trecho entra assim que chega, um depois do outro.
+    voice.say(VoiceEvent::Text("Crie um teste.".to_string()));
+    h.pump_until("o primeiro trecho", |app| {
+        app.draft().is_some_and(|d| d.text() == "Crie um teste.")
+    });
+    voice.say(VoiceEvent::Text("Depois rode o clippy.".to_string()));
+    h.pump_until("o segundo trecho", |app| {
+        app.draft()
+            .is_some_and(|d| d.text() == "Crie um teste. Depois rode o clippy.")
+    });
+    // Enquanto dita, Enter não envia.
+    h.app.apply(Action::SubmitPrompt);
+    assert!(h.entries().is_empty());
+
+    // F2 de novo para de gravar; o último trecho ainda chega.
+    h.app.apply(Action::ToggleDictation);
+    assert!(voice.stopped());
+    assert_eq!(h.app.voice_status(), Some(VoiceStatus::Transcribing));
+    voice.say(VoiceEvent::Text("Fim.".to_string()));
+    voice.say(VoiceEvent::Ended(None));
+    h.pump_until("o fim do ditado", |app| app.voice_status().is_none());
+    let draft = h.app.draft().expect("rascunho").text().to_string();
+    assert_eq!(draft, "Crie um teste. Depois rode o clippy. Fim.");
+    h.app.apply(Action::SubmitPrompt);
+    h.wait_state(id, AgentState::Idle);
+    assert!(!h.entries().is_empty());
+}
+
+#[test]
+fn the_voice_model_is_only_downloaded_after_a_yes() {
+    use clt::app::VoiceStatus;
+
+    let mut h = Harness::persistent_chat();
+    h.open_chat_agent(Provider::Codex, "Dev");
+    let voice = std::sync::Arc::new(FakeVoice::default());
+    voice
+        .missing
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    h.app.set_voice_engine(voice.clone());
+
+    h.app.apply(Action::ToggleDictation);
+    assert!(matches!(
+        h.app.overlay(),
+        Overlay::Confirm(clt::app::Confirm::VoiceModel)
+    ));
+    assert_eq!(h.app.voice_status(), None);
+    h.app.apply(Action::OverlayCancel);
+    assert!(voice.missing.load(std::sync::atomic::Ordering::Relaxed));
+
+    h.app.apply(Action::ToggleDictation);
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(h.app.voice_status(), Some(VoiceStatus::Downloading(0)));
+    h.pump_until("o download", |app| app.voice_status().is_none());
+    assert!(!voice.missing.load(std::sync::atomic::Ordering::Relaxed));
 }

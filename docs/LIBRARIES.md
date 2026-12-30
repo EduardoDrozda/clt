@@ -205,6 +205,16 @@ as configurações, as abas guardadas. Também sem medida em separado.
   para uma tabela genérica e o banco é escrito coluna a coluna. O `toml` e o
   `serde_json` usam o `serde_core` por dentro.
 
+### candle 0.11, tokenizers 0.22, pulseaudio 0.3, sha2 0.10, rayon (ditado)
+
+Para o ditado ([ADR-129](DECISIONS.md#adr-129)). `candle-core`, `candle-nn` e
+`candle-transformers` (MIT/Apache) rodam o Whisper em Rust puro;
+`tokenizers` (Apache) com `fancy-regex`, para não compilar C++;
+`pulseaudio` (MIT) fala o protocolo do servidor de áudio sem `libpulse`;
+`sha2` confere o modelo; `rayon` limita os núcleos usados. Nenhuma traz
+código C. Alternativas descartadas: `whisper-rs` (whisper.cpp, exige cmake e
+C++) e `cpal` (exige `libasound`).
+
 ## Alternativas avaliadas
 
 | Alternativa | Avaliação | Como foi avaliada |

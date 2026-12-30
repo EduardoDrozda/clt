@@ -41,6 +41,13 @@ pub fn map_event(event: Event, app: &App, view: &ViewState) -> Option<Action> {
 
 fn map_key(key: KeyEvent, app: &App) -> Option<Action> {
     let pressed = key.kind != KeyEventKind::Release;
+    // O ditado. No modo Terminal a tecla é do programa.
+    if key.code == KeyCode::F(2)
+        && matches!(app.overlay(), Overlay::None)
+        && app.mode() != Mode::Terminal
+    {
+        return (key.kind == KeyEventKind::Press).then_some(Action::ToggleDictation);
+    }
     // O programa em foco encerrou enquanto o usuário digitava: o resto da
     // frase não vira comando de navegação nem resposta a uma confirmação.
     if app.mode() == Mode::Navigation && app.swallows_keys() {
@@ -95,7 +102,6 @@ fn navigation_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Tab => Action::FocusNext,
         KeyCode::BackTab => Action::FocusPrev,
         KeyCode::Char('n') => Action::OpenLauncher,
-        KeyCode::Char('t') => Action::OpenShell,
         KeyCode::Char('c') => Action::NewChat,
         KeyCode::Char('S') => Action::NewSession,
         KeyCode::Char('r') => Action::Rename,
@@ -478,7 +484,7 @@ mod tests {
         assert_eq!(nav(KeyCode::Char('s')), None);
         assert_eq!(nav(KeyCode::Char('b')), Some(Action::ToggleSidebar));
         assert_eq!(nav(KeyCode::Char('n')), Some(Action::OpenLauncher));
-        assert_eq!(nav(KeyCode::Char('t')), Some(Action::OpenShell));
+        assert_eq!(nav(KeyCode::Char('t')), None);
         assert_eq!(nav(KeyCode::Char('3')), Some(Action::SelectTab(2)));
         assert_eq!(nav(KeyCode::Char('z')), None);
         assert_eq!(

@@ -102,7 +102,7 @@ aceita um identificador definido de antemão).
 | Claude | feito: modelo, esforço, modo de permissão, instruções e continuação; com o CLI real, só até o diálogo de confiança | `agents/claude.rs`; idem |
 | Antigravity | feito: modelo, esforço, modo, sandbox, instruções como primeira mensagem e continuação; com o CLI real, só até o diálogo de confiança | `agents/antigravity.rs`; idem |
 | Múltiplos agentes por chat | feito: perfis diferentes lado a lado e várias instâncias do mesmo perfil | testes de aplicação com CLIs falsos |
-| Terminais adicionais | feito: shell pelo seletor e pela tecla `t` | [ADR-043](DECISIONS.md#adr-043) |
+| Terminais adicionais | feito: shell pelo seletor e por `/create-terminal` (a tecla `t` foi removida) | [ADR-043](DECISIONS.md#adr-043) |
 | Configurações individuais | feito: por perfil; cada instância guarda as suas | [ADR-041](DECISIONS.md#adr-041) |
 
 Além da lista: continuar a conversa mais recente de um agente (`r`), o aviso

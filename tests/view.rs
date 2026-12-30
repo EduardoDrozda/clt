@@ -1349,8 +1349,6 @@ fn line_with<'a>(screen: &'a str, needle: &str) -> &'a str {
 }
 
 /// Quantas células de `buffer` estão escritas na cor `color`.
-/// A madeira do cabo do martelo e a aba do capacete do mascote.
-const WOOD: clt::terminal::Rgb = clt::terminal::Rgb::from_hex(0xD9960F);
 /// O laranja do colete do mascote.
 const VEST: clt::terminal::Rgb = clt::terminal::Rgb::from_hex(0xF97316);
 
@@ -3607,8 +3605,7 @@ fn the_home_screen_shrinks_with_the_window() {
         let app = app(80, height);
         let (buffer, state) = render(&app, 80, height);
         let regions = state.regions;
-        let rows = if height >= 20 { 5 } else { 3 };
-        assert_eq!(regions.input.height, rows, "{height}");
+        assert_eq!(regions.input.height, 3, "{height}");
         assert!(regions.input.y >= regions.panel.y, "{height}");
         assert!(
             regions.below.y + regions.below.height <= regions.context.y,
@@ -4015,8 +4012,6 @@ fn the_bars_around_a_chat_tab_follow_the_conversation() {
     let (buffer, _) = render(&app, 120, 30);
     let screen = text(&buffer);
     assert!(screen.contains(" Respondendo… ("), "{screen}");
-    // Ao lado, o martelo batendo o prego (o cabo é de madeira).
-    assert!(painted(&buffer, WOOD) > 0, "sem o martelo:\n{screen}");
     assert_no_white(&buffer, "agente trabalhando");
     app.apply(Action::CancelTurn);
     talk_until(&mut app, &mut events, "o fim do turno", |app| {

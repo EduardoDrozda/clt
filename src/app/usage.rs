@@ -75,12 +75,13 @@ struct Target {
 pub struct QueryDone {
     /// A quem a pergunta foi feita. `None`: a leitura das assinaturas, que
     /// não é de um CLI só.
-    key: Option<QueryKey>,
-    answer: Answer,
+    pub(super) key: Option<QueryKey>,
+    pub(super) answer: Answer,
 }
 
 #[derive(Debug)]
-enum Answer {
+pub(super) enum Answer {
+    Voice(u64, crate::voice::VoiceEvent),
     Models(Result<Vec<ModelEntry>, String>),
     Limits(Result<Vec<LimitGroup>, String>),
     Subscriptions(Box<Snapshot>),
@@ -656,6 +657,7 @@ impl App {
         // A opção que o usuário já marcou na lista, antes de ela mudar.
         let picked = self.palette_picked();
         let key = match (key, answer) {
+            (_, Answer::Voice(id, event)) => return self.on_voice(id, event),
             (_, Answer::Subscriptions(snapshot)) => {
                 self.plan_limits = Some((*snapshot).clone());
                 self.subscriptions = Some((Lookup::Ready(*snapshot), Instant::now()));
@@ -668,7 +670,7 @@ impl App {
         let (key, answer) = key;
         let provider = key.provider.key();
         match answer {
-            Answer::Subscriptions(_) => {}
+            Answer::Subscriptions(_) | Answer::Voice(..) => {}
             Answer::Models(result) => {
                 if let Err(error) = &result {
                     tracing::warn!(provider, %error, "o CLI não listou os modelos");

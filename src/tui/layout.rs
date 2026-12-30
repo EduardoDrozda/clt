@@ -185,10 +185,12 @@ impl Regions {
     /// com `box_cols` colunas, sai do pé e vai para o meio do painel, com a
     /// marca acima e o agente abaixo; a barra de contexto fica na última
     /// linha. Sem altura para tudo, a marca é a primeira a encolher.
-    pub fn home(mut self, box_cols: u16) -> Self {
+    pub fn home(mut self, box_cols: u16, draft_rows: u16) -> Self {
         let top = self.panel.y;
         let end = self.input.y + self.input.height;
-        let input_rows = self.input.height;
+        // Aqui a caixa não tem a altura de repouso das conversas: uma linha,
+        // que cresce com o que se escreve.
+        let input_rows = (draft_rows.max(1) + INPUT_FRAME_ROWS).min(self.input.height);
         // O que sobra para a marca e para o que fica abaixo da caixa.
         let free = (end - top).saturating_sub(1 + input_rows);
         let agent = free.min(1);
