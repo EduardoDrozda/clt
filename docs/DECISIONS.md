@@ -6227,3 +6227,6 @@ ACP que não declara `promptCapabilities.image` tem o envio recusado.
 
 **Limites.** Até 5 MB por arquivo e 8 por prompt. Não há colagem da área de
 transferência. A conversa guarda a marca, não a imagem.
+
+**Conferência pelo CLT** (2026-12-30): a imagem colada na aba de chat foi
+contada certo pelos três agentes reais.
