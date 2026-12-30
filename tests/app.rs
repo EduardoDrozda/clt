@@ -2815,9 +2815,9 @@ fn the_slash_key_opens_the_command_library() {
     let view = h.palette();
     assert_eq!((view.line, view.cursor), ("/", 1));
     // Todos os comandos, na ordem da especificação, com o primeiro marcado.
-    assert_eq!(view.items.len(), 28);
+    assert_eq!(view.items.len(), 29);
     assert_eq!(view.items[0].label, "/help [comando]");
-    assert_eq!(view.items[27].label, "/quit");
+    assert_eq!(view.items[28].label, "/quit");
     assert_eq!(view.selected, Some(0));
     assert_eq!(view.headline, "/help [comando]");
     assert_eq!(view.hint, "Lista os comandos ou detalha um.");
@@ -10461,4 +10461,44 @@ fn diff_shows_what_changed_in_the_folder_of_the_chat() {
     let (title, lines) = h.info();
     assert_eq!(title, "Mudanças — nota.txt");
     assert_eq!(lines, ["? +2 −0", "+um", "+dois"]);
+}
+
+#[test]
+fn conversations_live_outside_any_session() {
+    let mut h = Harness::new();
+    let projects = h.app.sessions().len();
+    let group = |h: &Harness| h.app.rows().len();
+    let before = group(&h);
+
+    // A primeira conversa cria o grupo, no fim da barra.
+    h.command("/conversa ideias");
+    let chat = h.app.selected_chat().expect("conversa selecionada");
+    let (first, talks) = (chat.id(), chat.session());
+    assert_eq!(chat.name(), "ideias");
+    assert!(h.app.is_talks(talks));
+    assert!(chat.work_dir().ends_with("conversas"), "{chat:?}");
+    assert!(chat.work_dir().is_dir());
+    assert_eq!(h.app.session(talks).unwrap().name, "Conversas");
+    assert_eq!(group(&h), before + 2);
+
+    // `c` numa conversa cria outra, sem o formulário de branch.
+    h.app.apply(Action::NewChat);
+    let second = h.app.selected_chat().expect("outra conversa").id();
+    assert_ne!(second, first);
+    assert_eq!(h.app.selected_chat().unwrap().session(), talks);
+    assert_eq!(h.app.sessions().len(), projects + 1, "um grupo só");
+
+    // O grupo não é uma sessão: não se renomeia nem se remove.
+    h.command("/remove-session Conversas");
+    assert_eq!(h.refusal(), "sessão: nenhuma sessão chamada \"Conversas\"");
+    h.app.apply(Action::OverlayCancel);
+
+    // Sem conversas, o grupo sai da barra e a seleção vai para um projeto.
+    for _ in 0..2 {
+        h.app.apply(Action::Remove);
+        h.app.apply(Action::OverlayAccept);
+    }
+    assert_eq!(group(&h), before);
+    assert!(h.app.selected_row().is_some());
+    assert!(!h.app.is_talks(h.app.selected_session().unwrap().id));
 }

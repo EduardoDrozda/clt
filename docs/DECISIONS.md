@@ -6307,6 +6307,12 @@ perfil eram ignorados no chat; nada avisava quem estava em outra janela.
 - `/diff` mostra o que mudou na pasta do chat (`git status` e `diff`, sem
   diff externo nem textconv, sem travar o índice). Só lê.
 
+- Conversas soltas (`/conversa`, `C`): para o banco são chats de uma sessão
+  cuja pasta é `<pasta do CLT>/conversas`, sem mudança de esquema; para quem
+  usa não é uma sessão (não se renomeia nem se remove, e some quando vazia).
+  Os agentes precisam de uma pasta, e não se usa o diretório pessoal nem o
+  de um projeto.
+
 **Limites.** O uso de contexto continua `N/D` até o agente informá-lo, o que
 os CLIs fazem depois do primeiro turno.
 

@@ -76,10 +76,28 @@ impl App {
             .filter(move |chat| chat.session() == session)
     }
 
-    /// As linhas da barra lateral: cada sessão seguida dos seus chats.
+    /// A sessão que guarda as conversas soltas. Para quem usa não é uma
+    /// sessão: não tem projeto, não se renomeia nem se remove.
+    pub fn is_talks(&self, session: SessionId) -> bool {
+        self.session(session)
+            .is_some_and(|session| session.project_dir == self.talks_dir)
+    }
+
+    /// As sessões de projeto, sem a das conversas soltas.
+    pub(super) fn projects(&self) -> impl Iterator<Item = &Session> {
+        self.sessions
+            .iter()
+            .filter(|session| session.project_dir != self.talks_dir)
+    }
+
+    /// As linhas da barra lateral: cada sessão seguida dos seus chats e, no
+    /// fim, as conversas soltas, quando há alguma.
     pub fn rows(&self) -> Vec<Row<'_>> {
         let mut rows = Vec::with_capacity(self.sessions.len() + self.chats.len());
-        for session in &self.sessions {
+        let talks = self.sessions.iter().find(|session| {
+            session.project_dir == self.talks_dir && self.chats_of(session.id).next().is_some()
+        });
+        for session in self.projects().chain(talks) {
             rows.push(Row::Session(session));
             rows.extend(self.chats_of(session.id).map(Row::Chat));
         }
@@ -351,9 +369,19 @@ impl App {
 
     pub(super) fn open_chat_form(&mut self) -> bool {
         let Some(session) = self.selected_session().cloned() else {
-            self.notify("crie uma sessão primeiro (S)", NoticeLevel::Info);
+            self.notify(
+                "crie uma sessão (S) ou uma conversa solta (C)",
+                NoticeLevel::Info,
+            );
             return true;
         };
+        // Numa conversa solta não há projeto nem branch a escolher.
+        if self.is_talks(session.id) {
+            if let Err(message) = self.new_talk(None) {
+                self.notify(message, NoticeLevel::Error);
+            }
+            return true;
+        }
         let git = git_context(&session.project_dir);
         let worktrees = self.session_worktrees_dir(&session);
         let form = Form::new_chat(&session, git, worktrees);
@@ -371,6 +399,12 @@ impl App {
     }
 
     pub(super) fn open_rename_form(&mut self) -> bool {
+        if let Some(Selection::Session(id)) = self.selection
+            && self.is_talks(id)
+        {
+            self.notify("o grupo Conversas não se renomeia", NoticeLevel::Info);
+            return true;
+        }
         let form = match self.selection {
             Some(Selection::Chat(id)) => self
                 .chat(id)
@@ -504,7 +538,8 @@ impl App {
             self.selection = self
                 .sessions
                 .get(index)
-                .or_else(|| self.sessions.last())
+                .filter(|next| next.project_dir != self.talks_dir)
+                .or_else(|| self.projects().last())
                 .map(|next| Selection::Session(next.id));
         }
         self.after_selection_change();
@@ -512,6 +547,37 @@ impl App {
             format!("sessão \"{}\" removida", session.name),
             NoticeLevel::Info,
         );
+    }
+
+    // -- conversas soltas -------------------------------------------------------
+
+    /// Cria uma conversa que não é de nenhum projeto. Os agentes precisam
+    /// rodar em alguma pasta: usam a das conversas, dentro da do CLT.
+    pub(super) fn new_talk(&mut self, name: Option<String>) -> Result<(), String> {
+        let dir = self.talks_dir.clone();
+        std::fs::create_dir_all(&dir)
+            .map_err(|error| format!("não foi possível criar {}: {error}", display_path(&dir)))?;
+        let found = self
+            .sessions
+            .iter()
+            .find(|session| session.project_dir == dir)
+            .map(|session| session.id);
+        let session = match found {
+            Some(id) => id,
+            None => {
+                let session = self
+                    .store
+                    .create_session(TALKS_NAME, &dir, Timestamp::now())
+                    .map_err(|error| error.to_string())?;
+                let id = session.id;
+                self.sessions.push(session);
+                id
+            }
+        };
+        let auto_name = name.is_none();
+        let name = name.unwrap_or_else(|| DEFAULT_CHAT_NAME.to_string());
+        self.create_chat(session, name, auto_name, Workplace::CurrentDir)?;
+        Ok(())
     }
 
     // -- chats ----------------------------------------------------------------
@@ -850,7 +916,15 @@ impl App {
         self.team_drop(id);
         self.close_terminals(&chat);
         if self.selection == Some(Selection::Chat(id)) {
-            self.selection = Some(heir.map_or(Selection::Session(session), Selection::Chat));
+            // Sem conversas, o grupo delas não aparece: não se seleciona.
+            let fallback = if self.is_talks(session) {
+                self.projects()
+                    .last()
+                    .map(|project| Selection::Session(project.id))
+            } else {
+                Some(Selection::Session(session))
+            };
+            self.selection = heir.map(Selection::Chat).or(fallback);
         }
         self.after_selection_change();
         self.notify(
@@ -870,6 +944,15 @@ impl App {
 
     /// Pede a confirmação para remover o que está selecionado.
     pub(super) fn request_remove(&mut self) -> bool {
+        if let Some(Selection::Session(id)) = self.selection
+            && self.is_talks(id)
+        {
+            self.notify(
+                "o grupo Conversas some quando a última conversa é removida",
+                NoticeLevel::Info,
+            );
+            return true;
+        }
         let confirm = match self.selection {
             Some(Selection::Chat(id)) => Confirm::RemoveChat(id),
             Some(Selection::Session(id)) => Confirm::RemoveSession(id),
@@ -1017,6 +1100,17 @@ fn existing_dir(path: &Path) -> Result<PathBuf, String> {
         return Err(format!("não é um diretório: {}", canonical.display()));
     }
     Ok(canonical)
+}
+
+/// Nome do grupo das conversas soltas.
+const TALKS_NAME: &str = "Conversas";
+
+/// Pasta das conversas soltas: `<pasta do CLT>/conversas`.
+pub(super) fn talks_dir(worktrees_dir: &Path) -> PathBuf {
+    let home = worktrees_dir.parent().unwrap_or(worktrees_dir);
+    std::fs::canonicalize(home)
+        .unwrap_or_else(|_| home.to_path_buf())
+        .join("conversas")
 }
 
 /// Nome de uma sessão criada sem nome: o da pasta do projeto.

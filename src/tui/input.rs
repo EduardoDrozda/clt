@@ -114,6 +114,7 @@ fn navigation_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('n') => Action::OpenLauncher,
         KeyCode::Char('c') => Action::NewChat,
         KeyCode::Char('S') => Action::NewSession,
+        KeyCode::Char('C') => Action::NewTalk,
         KeyCode::Char('r') => Action::Rename,
         KeyCode::Char('d') => Action::Remove,
         KeyCode::Char('b') => Action::ToggleSidebar,

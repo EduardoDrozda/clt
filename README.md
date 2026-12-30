@@ -256,7 +256,7 @@ binário pronto da versão publicada:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EduardoDrozda/clt/main/install.sh | sh
 curl -fsSL …/install.sh | sh -s -- --prefix /opt/clt     # outro lugar
-curl -fsSL …/install.sh | sh -s -- --version v0.3.0      # uma versão específica
+curl -fsSL …/install.sh | sh -s -- --version v0.4.0      # uma versão específica
 curl -fsSL …/install.sh | sh -s -- --from-source         # baixa o código e compila
 curl -fsSL …/install.sh | sh -s -- --uninstall           # remove o binário
 ```
@@ -476,6 +476,7 @@ formulário.
 | `/create-session [nome]` | nova sessão (o formulário pede o nome e o diretório; em branco, o diretório é o em que o `clt` foi aberto) |
 | `/rename-session [nome]`, `/remove-session [sessão]` | renomeia a selecionada; remove, com confirmação |
 | `/create-chat [nome]` | novo chat; sem nome, o formulário com branch e worktree |
+| `/conversa [nome]` (tecla `C`) | conversa solta, fora de qualquer sessão, no grupo Conversas |
 | `/rename-chat [nome]`, `/remove-chat [número]` | renomeia o selecionado; remove, com confirmação |
 | `/create-agent [nome]`, `/edit-agent [perfil]`, `/remove-agent [perfil]` | perfis de agentes |
 | `/add-agent [perfil]` | abre um agente no chat |
@@ -533,7 +534,11 @@ não é repassado: o erro lembra o `//`
 ([ADR-045](docs/DECISIONS.md#adr-045)).
 
 **Nome dos chats.** Um chat criado sem nome acompanha o título da primeira
-aba. `r` ou `/rename-chat` dão um nome fixo; renomear para vazio devolve o
+aba.
+
+Para conversar sem um projeto, `C` ou `/conversa` cria uma **conversa solta**,
+no grupo Conversas, no fim da barra lateral. Os agentes dela rodam em
+`~/.clt/conversas`. `r` ou `/rename-chat` dão um nome fixo; renomear para vazio devolve o
 chat ao nome automático.
 
 ### Fechar e reabrir

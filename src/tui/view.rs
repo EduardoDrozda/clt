@@ -423,6 +423,7 @@ fn footer(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
             theme::BLUE,
             &[
                 ("S", "Nova sessão"),
+                ("C", "Conversa"),
                 ("?", "Ajuda"),
                 ("/", "Comandos"),
                 ("q", "Sair"),
@@ -460,6 +461,7 @@ fn footer(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
                 ("r", "Renomear"),
                 ("d", "Remover"),
                 ("S", "Nova sessão"),
+                ("C", "Conversa"),
             ],
         ),
     };
@@ -739,6 +741,7 @@ const HELP_LEFT: &[HelpSection] = &[
         &[
             ("c", "novo chat"),
             ("S", "nova sessão"),
+            ("C", "conversa solta"),
             ("r", "renomear"),
             ("d", "remover"),
         ],

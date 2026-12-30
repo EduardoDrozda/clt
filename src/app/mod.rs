@@ -392,6 +392,8 @@ pub enum Action {
     NewChat,
     /// Abre o formulário de uma sessão nova.
     NewSession,
+    /// Conversa solta: um chat que não é de nenhum projeto.
+    NewTalk,
     /// Abre o formulário de renomeação da sessão ou do chat selecionado.
     Rename,
     /// Pede a remoção da sessão ou do chat selecionado.
@@ -516,6 +518,9 @@ pub struct App {
     chats: Vec<Chat>,
     selection: Option<Selection>,
     start_dir: PathBuf,
+    /// Pasta em que trabalham as conversas soltas, e que identifica a sessão
+    /// que as guarda.
+    talks_dir: PathBuf,
     worktrees_dir: PathBuf,
     jobs: UnboundedSender<JobDone>,
     /// Operação do Git em andamento (no máximo uma).
@@ -637,6 +642,7 @@ impl App {
             chats,
             selection: None,
             start_dir: setup.start_dir,
+            talks_dir: workspace::talks_dir(&setup.worktrees_dir),
             worktrees_dir: setup.worktrees_dir,
             agent_path: setup.agent_path,
             agent_home: setup.agent_home,
@@ -1024,6 +1030,12 @@ impl App {
             }
             Action::NewChat => self.open_chat_form(),
             Action::NewSession => self.open_session_form(None),
+            Action::NewTalk => {
+                if let Err(message) = self.new_talk(None) {
+                    self.notify(message, NoticeLevel::Error);
+                }
+                true
+            }
             Action::Rename => self.open_rename_form(),
             Action::Remove => self.request_remove(),
             Action::NextTab => self.step_tab(1),

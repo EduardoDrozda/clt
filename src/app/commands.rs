@@ -248,6 +248,20 @@ fn library() -> Vec<Command<Handler>> {
             handler: create_chat,
         },
         Command {
+            name: "conversa",
+            aliases: &[],
+            summary: "Cria uma conversa fora das sessões",
+            details: &[
+                "A conversa fica no grupo Conversas, no fim da barra lateral.",
+                "Não é de nenhum projeto: os agentes rodam em ~/.clt/conversas.",
+                "Sem nome, ela usa o primeiro prompt como nome.",
+            ],
+            args: ARG_CHAT_NAME,
+            context: Context::Any,
+            availability: READY,
+            handler: new_talk,
+        },
+        Command {
             name: "rename-chat",
             aliases: &[],
             summary: "Renomeia o chat selecionado",
@@ -629,6 +643,7 @@ fn create_session(app: &mut App, args: &[String]) -> Result<(), String> {
 fn rename_session(app: &mut App, args: &[String]) -> Result<(), String> {
     let session = app
         .selected_session()
+        .filter(|session| !app.is_talks(session.id))
         .ok_or("selecione a sessão a renomear")?;
     let id = session.id;
     match args.first() {
@@ -653,6 +668,9 @@ fn remove_session(app: &mut App, args: &[String]) -> Result<(), String> {
             .map(|session| session.id)
             .ok_or("nenhuma sessão selecionada: /remove-session <sessão>")?,
     };
+    if app.is_talks(id) {
+        return Err("selecione a sessão a remover".into());
+    }
     app.set_overlay(Overlay::Confirm(Confirm::RemoveSession(id)));
     Ok(())
 }
@@ -673,6 +691,15 @@ fn create_chat(app: &mut App, args: &[String]) -> Result<(), String> {
         app.notify(text, NoticeLevel::Info);
     }
     Ok(())
+}
+
+fn new_talk(app: &mut App, args: &[String]) -> Result<(), String> {
+    let name = args
+        .first()
+        .map(|name| validate_name(name))
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    app.new_talk(name)
 }
 
 fn rename_chat(app: &mut App, args: &[String]) -> Result<(), String> {
@@ -1400,7 +1427,7 @@ impl App {
     }
 
     fn session_named(&self, name: &str) -> Result<SessionId, String> {
-        let sessions = self.sessions.iter().map(|s| (s.id, s.name.clone()));
+        let sessions = self.projects().map(|s| (s.id, s.name.clone()));
         pick_by_name(sessions, name).map_err(|ambiguous| {
             if ambiguous {
                 format!(
@@ -1886,6 +1913,7 @@ mod tests {
                 "rename-session",
                 "remove-session",
                 "create-chat",
+                "conversa",
                 "rename-chat",
                 "remove-chat",
                 "create-agent",
