@@ -1160,7 +1160,7 @@ impl Store {
     pub fn settings(&self) -> Result<Vec<(String, String)>, StoreError> {
         let mut statement = self
             .conn
-            .prepare("SELECT key, value FROM settings ORDER BY key")?;
+            .prepare("SELECT key, value FROM settings WHERE key NOT LIKE 'seen:%' ORDER BY key")?;
         let mut rows = statement.query([])?;
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
@@ -1170,6 +1170,16 @@ impl Store {
             }
         }
         Ok(found)
+    }
+
+    /// O que os agentes informaram (chaves `seen:`), que não são
+    /// configurações.
+    pub fn seen(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT key, value FROM settings WHERE key LIKE 'seen:%'")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn set_setting(

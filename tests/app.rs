@@ -639,7 +639,7 @@ fn keys_typed_for_a_program_that_just_exited_are_not_commands() {
     h.type_line("/exit 0");
     h.pump_until("modo Navegação", |app| app.mode() == Mode::Navigation);
     // A barra, que abriria a biblioteca de comandos, também não vale.
-    for c in "does this work? quit yes /fire".chars() {
+    for c in "does this work? quit yes /stop-agent".chars() {
         let action = key(&h.app, c);
         assert_eq!(action, Some(Action::TypeAhead), "tecla {c:?}");
         h.app.apply(Action::TypeAhead);
@@ -2932,15 +2932,11 @@ fn typing_narrows_the_list_and_the_help_follows_what_is_typed() {
         Some("Tecle Enter para confirmar.")
     );
 
-    // Um apelido aparece quando é ele que está sendo digitado.
+    // O começo do nome basta para achar o comando.
     h.app.apply(Action::OverlayCancel);
     h.app.apply(Action::OpenCommands);
-    h.type_command("hi");
-    assert_eq!(h.options(), ["/hire [perfil]"]);
-    assert_eq!(
-        h.palette().items[0].detail,
-        "= /add-agent · Abre um agente no chat selecionado"
-    );
+    h.type_command("add-a");
+    assert_eq!(h.options(), ["/add-agent [perfil]"]);
     // Nada que combine: a janela diz o que fazer.
     h.type_command("zz");
     assert!(h.options().is_empty());
@@ -2948,7 +2944,7 @@ fn typing_narrows_the_list_and_the_help_follows_what_is_typed() {
     h.app.apply(Action::OverlayAccept);
     assert_eq!(
         h.refusal(),
-        "comando desconhecido: /hizz — parecidos: /hire (ao agente: //hizz)"
+        "comando desconhecido: /add-azz (para enviar ao agente: //add-azz)"
     );
 }
 
@@ -2971,7 +2967,7 @@ fn chats_are_created_and_removed_by_command() {
     h.command("/create-chat \"Com aspas\"");
     assert_eq!(h.chat().name(), "Com aspas");
     // O apelido faz o mesmo.
-    h.command("/meeting Reunião");
+    h.command("/create-chat Reunião");
     assert_eq!(h.chat().name(), "Reunião");
     assert_eq!(h.app.chats().len(), 4);
 
@@ -3243,7 +3239,7 @@ fn sessions_are_created_and_removed_by_command() {
 
     // Sem nome, o formulário começa pelo nome: digita-se, Enter leva ao
     // diretório, e outro Enter cria a sessão. O apelido abre o mesmo.
-    h.command("/department");
+    h.command("/create-session");
     assert_eq!(h.form().view().title, "Nova sessão");
     let third = std::fs::canonicalize(temp_dir("app-terceira-sessao")).unwrap();
     h.type_form("Financeiro");
@@ -3340,7 +3336,7 @@ fn agents_are_opened_by_command_with_completion() {
     h.wait_agent();
     assert_eq!(h.app.tabs()[1].label, "Codex Backend Developer 2");
     // Pelo apelido, e sem diferenciar maiúsculas.
-    h.command("/hire codex backend developer");
+    h.command("/add-agent codex backend developer");
     h.wait_agent();
     assert_eq!(h.app.tabs().len(), 3);
     assert_eq!(fake.launches(), 3);
@@ -3395,7 +3391,7 @@ fn stopping_an_agent_ends_the_process_and_keeps_the_tab() {
     assert!(h.app.terminal(id).unwrap().is_running(), "nada sem o sim");
 
     // Pelo apelido e pela posição da aba.
-    h.command("/fire 1");
+    h.command("/stop-agent 1");
     assert_eq!(*h.app.overlay(), Overlay::Confirm(Confirm::StopAgent(id)));
     h.app.apply(Action::OverlayAccept);
     // (O processo encerra antes de a aplicação receber o aviso do fim: é o
@@ -3423,7 +3419,7 @@ fn stopping_an_agent_ends_the_process_and_keeps_the_tab() {
     h.command("/stop-agent");
     assert_eq!(
         h.refusal(),
-        "clt não é um agente; para fechar a aba: /close-terminal"
+        "clt não é um agente; para fechar a aba: /close-tab"
     );
     h.app.apply(Action::OverlayCancel);
     h.command("/stop-agent 7");
@@ -3477,17 +3473,17 @@ fn stopping_an_agent_ends_the_process_and_keeps_the_tab() {
     );
 
     // Fechar uma aba: com o processo vivo, confirmação; encerrado, direto.
-    h.command("/fire 3");
+    h.command("/stop-agent 3");
     h.app.apply(Action::OverlayAccept);
     h.pump_until("aviso do encerramento", |app| {
         app.notice()
             .is_some_and(|notice| notice.text.contains("encerrado"))
     });
-    h.command("/close-terminal 3");
+    h.command("/close-tab 3");
     assert_eq!(*h.app.overlay(), Overlay::None);
     assert_eq!(h.app.tabs().len(), 2);
     let running = h.app.tabs()[0].terminal;
-    h.command("/close-terminal 1");
+    h.command("/close-tab 1");
     assert_eq!(
         *h.app.overlay(),
         Overlay::Confirm(Confirm::CloseTab(running))
@@ -3592,30 +3588,30 @@ fn help_lists_the_library_and_details_a_command() {
         lines[0],
         "/help [comando] | Lista os comandos ou detalha um"
     );
-    assert!(lines.contains(
-        &"/create-chat [nome] | Cria um chat na sessão selecionada · /meeting".to_string()
-    ));
     assert!(
-        lines.contains(
-            &"/add-agent [perfil] | Abre um agente no chat selecionado · /hire".to_string()
-        )
+        lines.contains(&"/create-chat [nome] | Cria um chat na sessão selecionada".to_string())
     );
-    assert!(lines.contains(&"/usage | Mostra o uso dos agentes · /payroll".to_string()));
+    assert!(
+        lines.contains(&"/add-agent [perfil] | Abre um agente no chat selecionado".to_string())
+    );
+    assert!(lines.contains(&"/usage | Mostra o uso e o contexto dos agentes".to_string()));
     assert!(lines.contains(
         &"/settings [chave] [valor] | Mostra ou muda as configurações do CLT".to_string()
     ));
     assert!(
         lines.contains(&"/memory [ação] [texto] | Memória compartilhada do projeto".to_string())
     );
-    assert!(lines.contains(&"/context | Contexto do agente da aba ativa (apagado)".to_string()));
-    // O que pede uma aba de agente também, enquanto não há uma.
-    assert!(lines.contains(
-        &"/model [modelo] [esforço] | Escolhe o modelo e o esforço do agente (apagado)".to_string()
-    ));
+    // O modelo se escolhe já num chat sem abas, com o agente da tela inicial.
+    assert!(
+        lines.contains(
+            &"/model [modelo] [esforço] | Escolhe o modelo e o esforço do agente".to_string()
+        ),
+        "{lines:#?}"
+    );
     // E o que pede outra seleção também (aqui, um chat sem abas).
-    assert!(lines.contains(
-        &"/stop-agent [aba] | Encerra o agente de uma aba · /fire (apagado)".to_string()
-    ));
+    assert!(
+        lines.contains(&"/stop-agent [aba] | Encerra o agente de uma aba (apagado)".to_string())
+    );
     assert!(
         lines
             .iter()
@@ -3652,7 +3648,7 @@ fn help_lists_the_library_and_details_a_command() {
     assert_eq!(*h.app.overlay(), Overlay::None);
 
     // O detalhe de um comando, pedido pelo nome ou por um apelido.
-    for asked in ["/help add-agent", "/help hire", "/help /HIRE"] {
+    for asked in ["/help add-agent", "/help /ADD-AGENT"] {
         h.command(asked);
         let (title, lines) = h.info();
         assert_eq!(title, "/add-agent", "{asked}");
@@ -3663,7 +3659,6 @@ fn help_lists_the_library_and_details_a_command() {
                 "Abre um agente no chat selecionado.",
                 "",
                 "perfil | perfil a abrir; sem ele, mostra o seletor",
-                "apelido | /hire",
                 "contexto | requer um chat selecionado",
                 "",
                 "O mesmo perfil pode ser aberto mais de uma vez no chat.",
@@ -3770,8 +3765,8 @@ fn a_command_that_needs_another_selection_says_so() {
             "/stop-agent requer uma aba aberta no chat selecionado",
         ),
         (
-            "/close-terminal",
-            "/close-terminal requer uma aba aberta no chat selecionado",
+            "/close-tab",
+            "/close-tab requer uma aba aberta no chat selecionado",
         ),
     ] {
         h.command(line);
@@ -3982,15 +3977,12 @@ fn enter_runs_the_command_that_is_written_wherever_the_cursor_is() {
     h.app.apply(Action::OverlayCancel);
     assert_eq!(h.app.sessions()[0].name, session);
 
-    // Do começo da linha, com um apelido que a lista nem mostra ali: nada
-    // fica marcado, a ajuda é a do apelido, e é ele que é executado.
+    // Do começo da linha, o comando escrito é o que vale e o que se executa.
     h.app.apply(Action::OpenCommands);
-    h.type_command("meeting Reunião");
+    h.type_command("create-chat Reunião");
     h.app.apply(Action::Edit(EditOp::Home));
     assert_eq!(h.palette().cursor, 1);
-    assert_eq!(h.options()[0], "/help [comando]");
-    assert_eq!(h.palette().selected, None);
-    assert_eq!(h.palette().headline, "/meeting [nome]");
+    assert_eq!(h.palette().headline, "/create-chat [nome]");
     h.app.apply(Action::OverlayAccept);
     assert_eq!(*h.app.overlay(), Overlay::None);
     assert_eq!(h.chat().name(), "Reunião");
@@ -5493,14 +5485,6 @@ fn without_a_list_from_the_cli_the_model_is_taken_as_written() {
     h.command("/model");
     h.pump_until("a segunda falha", |_| codex.questions().len() == 2);
     h.app.apply(Action::OverlayCancel);
-
-    // Os comandos pedem uma aba de agente.
-    h.new_chat();
-    h.command("/model gpt-a");
-    assert_eq!(
-        h.refusal(),
-        "/model requer que a aba ativa seja de um agente"
-    );
 }
 
 /// Uma contagem de tokens no formato do arquivo de sessão do Codex, com os
@@ -5536,7 +5520,7 @@ fn the_usage_window_keeps_tokens_limits_billing_and_local_use_apart() {
     let id = h.open_fake(Provider::Codex, "Codex Dev", &fake);
     h.set_title(&codex_title(12, "Corrigir o login"));
     // Pelo apelido.
-    h.command("/payroll");
+    h.command("/usage");
     let (title, lines) = h.info();
     assert_eq!(title, "Uso — Codex Dev");
     let headings = [
@@ -7725,7 +7709,7 @@ fn an_agent_is_told_where_the_memory_is_and_never_what_it_says() {
         "{text}"
     );
 
-    // Desligado, nada é acrescentado — e /context diz por quê.
+    // Desligado, nada é acrescentado — e /usage diz por quê.
     let said = h.command_notice("/settings memory.notice não");
     assert_eq!(
         said,
@@ -7734,10 +7718,9 @@ fn an_agent_is_told_where_the_memory_is_and_never_what_it_says() {
     let claude = FakeCli::new("claude");
     h.open_fake(Provider::Claude, "Claude Sem Aviso", &claude);
     assert_eq!(Harness::delivered(&claude, 0), None);
-    h.command("/context");
+    h.command("/usage");
     let (title, lines) = h.info();
-    assert_eq!(title, "Contexto do agente");
-    assert_eq!(lines[0], "Claude Sem Aviso · Anthropic Claude Code");
+    assert_eq!(title, "Uso — Claude Sem Aviso");
     assert!(lines.contains(&"Aviso da memória | não enviado (apagado)".to_string()));
     assert!(lines.contains(&"  Motivo: desligado na configuração memory.notice.".to_string()));
 }
@@ -7805,14 +7788,6 @@ fn a_memory_folder_that_is_a_link_is_refused_everywhere() {
 fn context_shows_what_the_cli_informs_and_what_clt_asked_of_it() {
     let mut h = Harness::new();
     h.seed_memory();
-    // Sem um agente na aba ativa, o comando diz o que falta.
-    h.command("/context");
-    assert_eq!(
-        h.refusal(),
-        "/context requer que a aba ativa seja de um agente"
-    );
-    h.app.apply(Action::OverlayCancel);
-
     let claude = FakeCli::new("claude");
     h.create_profile(
         Provider::Claude,
@@ -7834,21 +7809,24 @@ fn context_shows_what_the_cli_informs_and_what_clt_asked_of_it() {
     );
     let notice_bytes = sent.len() - own.len() - 2;
 
-    h.command("/context");
+    h.command("/usage");
     let (_, lines) = h.info();
-    assert_eq!(lines[0], "Claude Dev · Anthropic Claude Code");
+    let at = lines
+        .iter()
+        .position(|line| line == "O que o CLT pediu ao CLI ao abrir")
+        .expect("o que o CLT pediu");
+    let lines = &lines[at..];
     // O CLI falso não informa o contexto: N/D, nunca um número inventado.
-    assert_eq!(lines[1], "Contexto | N/D (apagado)");
-    assert_eq!(lines[3], "O que o CLT pediu ao CLI ao abrir");
-    assert_eq!(lines[4], "Instruções do perfil | 31 B · ≈ 9 tokens");
+    assert_eq!(lines[0], "O que o CLT pediu ao CLI ao abrir");
+    assert_eq!(lines[1], "Instruções do perfil | 31 B · ≈ 9 tokens");
     let size = clt::memory::notice::size_text(notice_bytes as u64);
     let tokens = clt::memory::estimate_tokens(notice_bytes as u64);
     assert_eq!(
-        lines[5],
+        lines[2],
         format!("Aviso da memória | {size} · ≈ {tokens} tokens · fala de 2 arquivos")
     );
     assert_eq!(
-        lines[6],
+        lines[3],
         "  Como vão: acrescentadas ao prompt de sistema do CLI."
     );
     // O CLT diz o que pediu, e não o que o CLI fez com o pedido.
@@ -7940,7 +7918,7 @@ fn clear_restarts_the_agent_in_the_same_tab_with_a_new_conversation() {
     // que terminou não é conhecido: N/D, não "nenhuma".
     let mut h = h.restart();
     assert!(h.app.active_is_saved());
-    h.command("/context");
+    h.command("/usage");
     let (_, lines) = h.info();
     let at = lines
         .iter()
@@ -7961,7 +7939,7 @@ fn clear_restarts_the_agent_in_the_same_tab_with_a_new_conversation() {
     h.wait_agent();
     assert_eq!(claude.launches(), 3);
     assert!(Harness::delivered(&claude, 2).is_some());
-    h.command("/context");
+    h.command("/usage");
     let (_, lines) = h.info();
     assert!(
         lines
@@ -8001,7 +7979,7 @@ fn context_does_not_claim_that_a_resumed_conversation_took_the_notice() {
     assert!(Harness::delivered(&fake, 1).is_some());
     // …e a janela diz o que o CLT pediu, não que o CLI o aplicou: uma
     // conversa retomada pode manter as instruções com que começou.
-    h.command("/context");
+    h.command("/usage");
     let text = h.info_flat();
     assert!(
         text.contains(
@@ -9381,8 +9359,8 @@ fn the_theme_window_previews_and_the_choice_is_stored() {
     assert!(h.app.settings().theme_chosen());
     assert!(!h.app.offer_theme());
 
-    // /theme abre a mesma janela; Enter adota o marcado.
-    h.command("/theme");
+    // /settings theme abre a mesma janela; Enter adota o marcado.
+    h.command("/settings theme");
     assert_eq!(*h.app.overlay(), Overlay::Themes { selected: 0 });
     h.app.apply(Action::OverlayPick(4));
     h.app.apply(Action::OverlayAccept);
@@ -9391,11 +9369,11 @@ fn the_theme_window_previews_and_the_choice_is_stored() {
     assert_eq!(h.app.theme_name(), "dracula");
 
     // Pelo nome, direto; um nome que não existe diz quais existem.
-    let notice = h.command_notice("/theme azul");
+    let notice = h.command_notice("/settings theme azul");
     assert_eq!(notice, "interface.theme: azul");
     assert_eq!(h.app.theme_name(), "azul");
     // O erro aparece na própria biblioteca, que fica aberta.
-    h.command("/theme rosa");
+    h.command("/settings theme rosa");
     let shown = format!("{:?}", h.app.overlay());
     assert!(shown.contains("clt, roxo, verde, azul, dracula"), "{shown}");
     h.app.apply(Action::OverlayCancel);
@@ -9894,9 +9872,9 @@ fn model_effort_and_mode_are_changed_in_the_running_chat() {
         // O nome que o agente mostra também serve; "atual" mantém o modelo.
         h.command("/model atual Low");
         h.command(if codex {
-            "/mode workspace-write"
+            "/modo workspace-write"
         } else {
-            "/mode plan"
+            "/modo plan"
         });
         let mode = if codex { "workspace-write" } else { "plan" };
         assert_eq!(
@@ -9934,7 +9912,7 @@ fn model_effort_and_mode_are_changed_in_the_running_chat() {
         h.app.apply(Action::OverlayCancel);
         if codex {
             // O acesso total não é proposto pelo CLT.
-            h.command("/mode danger-full-access");
+            h.command("/modo danger-full-access");
             assert!(h.refusal().contains("não está entre as escolhas"));
             h.app.apply(Action::OverlayCancel);
         }
@@ -9966,7 +9944,7 @@ fn a_setting_waits_for_the_agent_to_finish_and_mode_is_only_for_chats() {
     h.pick("Term");
     h.app.apply(Action::OverlayAccept);
     assert!(h.app.active_talk().is_none());
-    h.command("/mode plan");
+    h.command("/modo plan");
     let said = h.refusal();
     assert!(said.contains("só no chat do CLT"), "{said}");
 }
@@ -10374,4 +10352,113 @@ fn the_voice_model_is_only_downloaded_after_a_yes() {
     assert_eq!(h.app.voice_status(), Some(VoiceStatus::Downloading(0)));
     h.pump_until("o download", |app| app.voice_status().is_none());
     assert!(!voice.missing.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+// -- tela inicial e conversa -------------------------------------------------
+
+#[test]
+fn model_and_permission_work_on_the_home_screen() {
+    for command in ["/model", "/modo plan"] {
+        let mut h = Harness::persistent_chat();
+        assert!(h.app.is_home());
+        h.command(command);
+        // O agente da tela inicial abre, e o comando vale quando a conversa
+        // abrir.
+        let id = h.app.active_tab().expect("o agente abriu").terminal;
+        h.wait_state(id, AgentState::Idle);
+        if command == "/model" {
+            let view = h.palette();
+            assert!(view.line.starts_with("/model"), "{}", view.line);
+            assert!(!view.items.is_empty());
+        } else {
+            h.pump_until("o modo", |app| {
+                app.active_talk()
+                    .is_some_and(|talk| talk.current(clt::acp::chat::SettingKind::Mode).is_some())
+            });
+        }
+    }
+}
+
+#[test]
+fn a_mode_picked_in_the_list_is_the_one_applied() {
+    use clt::acp::chat::SettingKind;
+    let mut h = Harness::persistent_chat();
+    h.open_chat_agent(Provider::Codex, "Meu Codex");
+    h.command("/modo");
+    assert!(h.palette().line.starts_with("/modo "));
+    // A lista abre com o modo em uso marcado: um passo vai ao seguinte.
+    assert_eq!(h.palette().selected, Some(0));
+    h.app.apply(Action::OverlayDown);
+    h.app.apply(Action::OverlayAccept);
+    h.pump_until("o modo", |app| {
+        app.active_talk()
+            .is_some_and(|talk| talk.current(SettingKind::Mode) == Some("Escrever no projeto"))
+    });
+}
+
+#[test]
+fn a_chat_takes_its_name_from_the_first_prompt_and_an_agent_rings_when_unseen() {
+    let mut h = Harness::persistent_chat();
+    h.open_chat_agent(Provider::Codex, "Meu Codex");
+    assert!(!h.app.take_ring());
+    // O usuário está em outra janela.
+    h.app.apply(Action::HostFocus(false));
+    h.send_prompt("arrumar o login da tela");
+    let mut rang = false;
+    wait_until("a campainha no fim do turno", || {
+        h.pump();
+        rang |= h.app.take_ring();
+        rang
+    });
+    assert!(!h.app.take_ring(), "toca uma vez");
+    let chat = h.app.selected_chat().expect("chat");
+    assert!(chat.name().contains("login"), "{}", chat.name());
+}
+
+#[test]
+fn the_agents_answer_goes_to_the_clipboard() {
+    let mut h = Harness::persistent_chat();
+    h.open_chat_agent(Provider::Codex, "Meu Codex");
+    assert!(h.app.apply(Action::CopyAnswer));
+    assert_eq!(h.app.take_clipboard(), None, "ainda não há resposta");
+    h.send_prompt("oi");
+    wait_until("a resposta", || {
+        h.pump();
+        h.app.apply(Action::CopyAnswer);
+        h.app.take_clipboard().is_some_and(|sequence| {
+            sequence.starts_with("\x1b]52;c;") && sequence.ends_with('\x07')
+        })
+    });
+}
+
+#[test]
+fn diff_shows_what_changed_in_the_folder_of_the_chat() {
+    let mut h = Harness::persistent_chat();
+    let dir = h
+        .app
+        .selected_chat()
+        .expect("chat")
+        .work_dir()
+        .to_path_buf();
+    let git = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["init", "-q"])
+        .status()
+        .expect("git");
+    assert!(git.success());
+    std::fs::write(dir.join("nota.txt"), "um\ndois\n").unwrap();
+    h.command("/diff");
+    let (title, lines) = h.info();
+    assert!(title.starts_with("Mudanças — chat "), "{title}");
+    assert!(
+        lines.contains(&"? +2 −0 | nota.txt".to_string()),
+        "{lines:?}"
+    );
+    h.app.apply(Action::OverlayCancel);
+
+    h.command("/diff nota");
+    let (title, lines) = h.info();
+    assert_eq!(title, "Mudanças — nota.txt");
+    assert_eq!(lines, ["? +2 −0", "+um", "+dois"]);
 }

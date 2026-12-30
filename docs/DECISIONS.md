@@ -5829,7 +5829,7 @@ sem enviar prompt, 2026-12-29):
 - **Ao abrir, o perfil é aplicado**: o modelo e o esforço dele são pedidos
   ao agente antes do primeiro prompt. O que o agente não oferece é dito na
   conversa, que segue com o que ele tem.
-- **`/mode`, só no chat e só a pedido.** Troca o modo de trabalho entre os
+- **`/modo`, só no chat e só a pedido.** Troca o modo de trabalho entre os
   que o agente anuncia. **O CLT nunca muda o modo por conta própria e não
   o guarda**: os ajustes de permissão do perfil não são traduzidos em modo,
   e cada conversa abre no modo que o usuário tem configurado no CLI. É a
@@ -6271,3 +6271,42 @@ API e dependência fora do Rust.
 processador (a placa de vídeo exigiria o CUDA). Palavras em inglês no meio
 da frase saem com erro ("rode o cargo clippy" virou "ru do cargo clipe" com
 voz sintética). Carregado, o modelo ocupa alguns GB.
+
+## ADR-130 — Ajustes do chat: tela inicial, argumentos, recolhimento e campainha
+
+**Contexto.** Do uso: não dava para trocar modelo, esforço ou modo num chat
+vazio; a tela inicial mostrava `default`; o modo escolhido na lista não era o
+aplicado; a conversa não rolava com o mouse; raciocínio e ferramentas
+ocupavam várias linhas; o chat ficava como "Novo chat"; os argumentos do
+perfil eram ignorados no chat; nada avisava quem estava em outra janela.
+
+**Decisão.**
+
+- `/model` e `/modo` num chat sem abas abrem o agente da tela inicial e
+  rodam quando a conversa abre.
+- O que o agente informa (modelo e esforço) é guardado por perfil na tabela
+  `settings`, com chaves `seen:`, que não são configurações. Sem esquema novo.
+- A lista de um ajuste abre com o valor em uso marcado.
+- `acp::options` traduz permissões e argumentos do perfil para cada servidor;
+  o que ele não aceita, ou muda a cobrança, é recusado, nunca ignorado.
+- Raciocínio e ferramentas recolhidos são uma linha; o pedido de aprovação
+  continua aberto.
+- O nome automático do chat vem do primeiro prompt, já que não há título de
+  janela.
+- O aviso fora do CLT é o caractere de campainha (`BEL`): o terminal decide
+  como mostrá-lo. O CLT não usa notificação do sistema.
+
+- `Ctrl+C` interrompe o turno como nos CLIs: com rascunho, limpa o rascunho;
+  em Navegação, interrompe em vez de sair enquanto o agente responde.
+
+- Ao interromper com a área de entrada vazia, o último prompt volta para ela.
+- Um comando, um nome: os apelidos (`/hire`, `/fire`, `/meeting`,
+  `/department`, `/payroll`, `/imagem`) saíram; `/close-terminal` virou
+  `/close-tab`; `/context` entrou em `/usage`; `/theme` virou
+  `/settings theme`, que abre a mesma janela.
+- `/diff` mostra o que mudou na pasta do chat (`git status` e `diff`, sem
+  diff externo nem textconv, sem travar o índice). Só lê.
+
+**Limites.** O uso de contexto continua `N/D` até o agente informá-lo, o que
+os CLIs fazem depois do primeiro turno.
+

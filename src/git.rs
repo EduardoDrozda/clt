@@ -72,6 +72,127 @@ pub fn repository_root(dir: &Path) -> Result<Option<PathBuf>, GitError> {
     Ok((!root.is_empty()).then(|| PathBuf::from(root)))
 }
 
+/// Um arquivo mudado em relação ao último commit.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Change {
+    pub path: String,
+    /// `M` modificado, `A` novo no índice, `D` apagado, `?` não rastreado.
+    pub status: char,
+    /// Linhas acrescentadas e tiradas; `None` em um arquivo binário (ou
+    /// grande demais para contar).
+    pub lines: Option<(u64, u64)>,
+}
+
+/// Até quanto de um arquivo não rastreado é lido.
+const UNTRACKED_LIMIT: u64 = 1_000_000;
+
+/// O que só lê o repositório, sem travar o índice.
+fn reading(dir: &Path) -> Command {
+    let mut command = git(dir);
+    command.args(["--no-optional-locks", "-c", "core.quotepath=false"]);
+    command
+}
+
+/// Com o que comparar: o último commit ou, num repositório sem nenhum, a
+/// árvore vazia.
+fn base(dir: &Path) -> &'static str {
+    let head = run(reading(dir).args(["rev-parse", "--verify", "--quiet", "HEAD"]));
+    match head {
+        Ok(_) => "HEAD",
+        Err(_) => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    }
+}
+
+/// O conteúdo de um arquivo não rastreado, se é texto de tamanho razoável.
+fn untracked_text(path: &Path) -> Option<String> {
+    let about = fs::symlink_metadata(path).ok()?;
+    if !about.is_file() || about.len() > UNTRACKED_LIMIT {
+        return None;
+    }
+    let text = fs::read_to_string(path).ok()?;
+    (!text.contains('\0')).then_some(text)
+}
+
+/// Os arquivos mudados no repositório de `dir`, com caminhos a partir da
+/// raiz. `None`: `dir` não está em um repositório.
+pub fn changes(dir: &Path) -> Result<Option<Vec<Change>>, GitError> {
+    let Some(root) = repository_root(dir)? else {
+        return Ok(None);
+    };
+    let status = run(reading(&root).args([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--no-renames",
+    ]))?;
+    let counts = run(reading(&root).args([
+        "diff",
+        "--numstat",
+        "-z",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        base(&root),
+        "--",
+    ]))?;
+    let counts: std::collections::HashMap<&str, (u64, u64)> = counts
+        .split('\0')
+        .filter_map(|entry| {
+            let mut fields = entry.splitn(3, '\t');
+            let added = fields.next()?.parse().ok()?;
+            let removed = fields.next()?.parse().ok()?;
+            Some((fields.next()?, (added, removed)))
+        })
+        .collect();
+    let found = status
+        .split('\0')
+        .filter_map(|entry| {
+            let (code, path) = (entry.get(..2)?, entry.get(3..)?);
+            let status = match code {
+                "??" => '?',
+                code if code.contains('D') => 'D',
+                code if code.contains('A') => 'A',
+                _ => 'M',
+            };
+            let lines = match status {
+                '?' => {
+                    untracked_text(&root.join(path)).map(|text| (text.lines().count() as u64, 0))
+                }
+                _ => counts.get(path).copied(),
+            };
+            Some(Change {
+                path: path.to_string(),
+                status,
+                lines,
+            })
+        })
+        .collect();
+    Ok(Some(found))
+}
+
+/// As linhas do diff de um arquivo, `change.path` a partir da raiz.
+pub fn file_diff(dir: &Path, change: &Change) -> Result<String, GitError> {
+    let Some(root) = repository_root(dir)? else {
+        return Ok(String::new());
+    };
+    if change.status == '?' {
+        let text = untracked_text(&root.join(&change.path)).unwrap_or_default();
+        return Ok(text.lines().map(|line| format!("+{line}\n")).collect());
+    }
+    run(reading(&root)
+        .args([
+            "--literal-pathspecs",
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            base(&root),
+            "--",
+        ])
+        .arg(&change.path))
+}
+
 /// Branches locais do repositório, em ordem alfabética.
 pub fn branches(dir: &Path) -> Result<Vec<String>, GitError> {
     // `lstrip=2` tira só o `refs/heads/`. A forma `short` devolveria
@@ -417,6 +538,28 @@ mod tests {
             "início",
         ]);
         root
+    }
+
+    #[test]
+    fn changed_files_are_listed_with_their_line_counts() {
+        let root = temp_repo("changes");
+        assert_eq!(changes(&root).unwrap(), Some(Vec::new()));
+        fs::write(root.join("novo arquivo.txt"), "um\ndois\n").unwrap();
+        fs::write(root.join("b.bin"), [0u8, 1, 2]).unwrap();
+        let found = changes(&root).unwrap().unwrap();
+        let new = found.iter().find(|c| c.path == "novo arquivo.txt").unwrap();
+        assert_eq!((new.status, new.lines), ('?', Some((2, 0))));
+        assert_eq!(file_diff(&root, new).unwrap(), "+um\n+dois\n");
+        let binary = found.iter().find(|c| c.path == "b.bin").unwrap();
+        assert_eq!(binary.lines, None);
+
+        let added = git(&root).args(["add", "."]).status().unwrap();
+        assert!(added.success());
+        fs::write(root.join("novo arquivo.txt"), "um\ntrês\n").unwrap();
+        let found = changes(&root).unwrap().unwrap();
+        let new = found.iter().find(|c| c.path == "novo arquivo.txt").unwrap();
+        assert_eq!((new.status, new.lines), ('A', Some((2, 0))));
+        assert!(file_diff(&root, new).unwrap().contains("+três"));
     }
 
     #[test]

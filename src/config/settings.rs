@@ -319,7 +319,11 @@ impl Key {
 
     /// A chave de nome `name` (`terminal.scrollback`).
     pub fn named(name: &str) -> Option<Key> {
-        let wanted = name.trim().to_lowercase();
+        let mut wanted = name.trim().to_lowercase();
+        // O tema tem um nome curto: é a configuração que mais se troca.
+        if wanted == "theme" {
+            wanted = "interface.theme".to_string();
+        }
         SPECS
             .iter()
             .find(|spec| spec.name == wanted)

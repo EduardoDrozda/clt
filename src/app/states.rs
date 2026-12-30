@@ -315,6 +315,9 @@ impl App {
         }
 
         let shown = self.is_shown(id);
+        if state.needs_user() || before == AgentState::Working {
+            self.call_user(shown);
+        }
         let level = match state {
             _ if state.needs_user() && !self.is_watched(id) => NoticeLevel::Attention,
             AgentState::Completed if !shown => NoticeLevel::Info,

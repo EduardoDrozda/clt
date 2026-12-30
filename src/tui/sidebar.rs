@@ -71,17 +71,27 @@ pub fn render(
     }
     let selected_line = selected.and_then(|s| shown.iter().position(|line| *line == Some(s)));
 
-    // A lista rola o mínimo necessário para manter a seleção à vista.
+    // A roda do mouse move a lista; ela só volta à seleção quando a seleção
+    // (ou a altura) muda.
+    let wheel = app.sidebar_wheel();
+    let turned = wheel - std::mem::replace(&mut state.sidebar_wheel, wheel);
+    let most = shown.len().saturating_sub(visible);
     let mut offset = state
         .sidebar_offset
-        .min(shown.len().saturating_sub(visible));
-    if let Some(line) = selected_line {
+        .min(most)
+        .saturating_add_signed(turned)
+        .min(most);
+    let followed = (selected_line, visible);
+    if state.sidebar_followed != followed
+        && let Some(line) = selected_line
+    {
         if line < offset {
             offset = line;
         } else if visible > 0 && line >= offset + visible {
             offset = line + 1 - visible;
         }
     }
+    state.sidebar_followed = followed;
     state.sidebar_offset = offset;
 
     // Título e, quando a lista não cabe, a posição dentro dela.

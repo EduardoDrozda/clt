@@ -15,6 +15,8 @@
 
 pub mod attach;
 pub mod commands;
+mod copy;
+mod diff;
 pub mod form;
 mod home;
 pub mod memory;
@@ -414,6 +416,10 @@ pub enum Action {
     Approve(crate::acp::chat::Choice),
     /// Interrompe o turno da aba de chat ativa.
     CancelTurn,
+    /// Copia o que o agente respondeu (ver `/copiar`).
+    CopyAnswer,
+    /// A roda do mouse sobre a barra lateral, em linhas.
+    ScrollSidebar(isize),
     /// Abre ou recolhe as saídas e os diffs da aba de chat ativa.
     ToggleDetails,
     /// Envia o rascunho ao terminal da aba ativa.
@@ -572,6 +578,10 @@ pub struct App {
     /// Quantos ditados já começaram: separa o que um deles ainda diz.
     voice_count: u64,
     voice_download: Option<u8>,
+    /// Um comando à espera de a conversa da aba abrir.
+    after_ready: Option<(TerminalId, String)>,
+    /// O modelo e o esforço que cada perfil usou por último.
+    seen_settings: std::collections::HashMap<String, String>,
     /// Quando ler os arquivos de sessão que ficaram para depois.
     usage_wake: Option<Instant>,
     /// Linha com que a biblioteca de comandos reabre depois do comando em
@@ -583,6 +593,12 @@ pub struct App {
     branch: BranchView,
     notice: Option<Notice>,
     host_focused: bool,
+    /// Um agente chamou e o usuário não está olhando: falta tocar a campainha.
+    ring: bool,
+    /// Texto a mandar para a área de transferência do terminal.
+    clipboard: Option<String>,
+    /// Quanto a roda do mouse já andou sobre a barra lateral.
+    sidebar_wheel: isize,
     /// Terminal que recebeu o último aviso de "foco ganho".
     focused: Option<TerminalId>,
     /// Quando a janela sobreposta atual foi aberta.
@@ -607,6 +623,7 @@ impl App {
         let sessions = setup.store.sessions()?;
         let chats = setup.store.chats()?.into_iter().map(Chat::new).collect();
         let (profiles, unreadable) = setup.store.load_profiles()?;
+        let seen_settings = setup.store.seen().unwrap_or_default().into_iter().collect();
         let voice_home = setup
             .worktrees_dir
             .parent()
@@ -647,6 +664,8 @@ impl App {
             dictation: None,
             voice_count: 0,
             voice_download: None,
+            after_ready: None,
+            seen_settings,
             usage_wake: None,
             palette_reopen: None,
             memory_found: memory::Search::default(),
@@ -667,6 +686,9 @@ impl App {
             },
             notice: None,
             host_focused: true,
+            ring: false,
+            clipboard: None,
+            sidebar_wheel: 0,
             focused: None,
             overlay_since: Instant::now(),
             typeahead_until: None,
@@ -1029,6 +1051,16 @@ impl App {
             }
             Action::Approve(choice) => self.approve(choice),
             Action::CancelTurn => self.cancel_turn(),
+            Action::ScrollSidebar(lines) => {
+                self.sidebar_wheel = self.sidebar_wheel.saturating_add(lines);
+                true
+            }
+            Action::CopyAnswer => {
+                if let Err(message) = self.copy_answer(None) {
+                    self.notify(message, NoticeLevel::Info);
+                }
+                true
+            }
             Action::ToggleDetails => self.toggle_details(),
             Action::FocusNavigation => self.set_mode(Mode::Navigation),
             Action::FocusInput => self.set_mode(Mode::Input),
@@ -1266,6 +1298,7 @@ impl App {
                     }
                     return false;
                 }
+                self.call_user(Some(id) == active);
                 self.mark_tab(id, |tab| !std::mem::replace(&mut tab.bell, true))
             }
             TerminalEvent::PromptHeld(id, why, seq) => {
@@ -1911,6 +1944,22 @@ impl App {
     /// quando o CLT termina.
     pub fn report_startup_failure(&mut self, text: &str) {
         self.notify(text, NoticeLevel::Error);
+    }
+
+    /// Um agente precisa do usuário. A campainha do terminal (que faz a aba
+    /// dele piscar) só toca se o usuário não está vendo: outra aba do CLT, ou
+    /// outra janela.
+    fn call_user(&mut self, shown: bool) {
+        self.ring |= !shown || !self.host_focused;
+    }
+
+    pub fn sidebar_wheel(&self) -> isize {
+        self.sidebar_wheel
+    }
+
+    /// Há uma campainha por tocar? Perguntar a dá por tocada.
+    pub fn take_ring(&mut self) -> bool {
+        std::mem::take(&mut self.ring)
     }
 
     fn notify(&mut self, text: impl Into<String>, level: NoticeLevel) {

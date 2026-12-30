@@ -749,7 +749,11 @@ impl App {
         let Some(chat) = self.chats.get(index).filter(|chat| chat.record.auto_name) else {
             return false;
         };
-        let title = chat.tabs.first().and_then(|tab| self.tab_title(tab));
+        // No chat não há título de janela: vale o primeiro prompt.
+        let title = chat.tabs.first().and_then(|tab| match self.talk_of(tab) {
+            Some(talk) => talk.first_prompt(),
+            None => self.tab_title(tab),
+        });
         let Some(title) = title else {
             return false;
         };

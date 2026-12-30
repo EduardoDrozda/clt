@@ -81,6 +81,43 @@ impl App {
             .or_else(|| self.default_agent())
     }
 
+    /// Um comando sobre o agente, dado na tela inicial: abre o agente dela e
+    /// roda `line` quando a conversa estiver aberta (é o agente que diz os
+    /// modelos, os esforços e os modos que oferece).
+    pub(super) fn open_home_agent_then(&mut self, line: String) -> Result<(), String> {
+        let index = self.chat_index().ok_or("selecione um chat")?;
+        let profile = self
+            .home_agent()
+            .cloned()
+            .ok_or("nenhum perfil de agente")?;
+        let terminal = self.launch_profile(index, &profile, LaunchMode::New, true)?;
+        let line = line.trim().to_string();
+        if self.talks.contains_key(&terminal) {
+            self.after_ready = Some((terminal, line));
+            return Ok(());
+        }
+        self.run_command_line(&line)
+    }
+
+    /// O modelo, o esforço e o resto do perfil, como a tela inicial os
+    /// mostra: sem `default` — no lugar dele, o que o agente informou na
+    /// última conversa deste perfil, se informou.
+    pub fn home_summary(&self, profile: &Profile) -> Vec<String> {
+        let settings = &profile.settings;
+        let set = |value: &str| !value.is_empty() && value != "default";
+        let mut parts = Vec::new();
+        for (asked, what) in [(&settings.model, "model"), (&settings.effort, "effort")] {
+            if set(asked) {
+                parts.push(asked.clone());
+            } else if let Some(seen) = self.seen_settings.get(&seen_key(profile.id, what)) {
+                parts.push(seen.clone());
+            }
+        }
+        let permissions = settings.permissions.iter().map(|(_, value)| value);
+        parts.extend(permissions.filter(|value| set(value)).cloned());
+        parts
+    }
+
     /// Passa ao perfil seguinte (ou anterior) na tela inicial. A escolha
     /// vale até o CLT ser fechado; o padrão não muda.
     pub(super) fn cycle_home_agent(&mut self, delta: isize) -> bool {
@@ -299,7 +336,7 @@ impl App {
             // Se não der para gravar, a janela volta na próxima abertura.
             let _ = self.change_setting(Key::Theme, kept);
             self.notify(
-                "tema: fica o padrão — /theme muda quando quiser",
+                "tema: fica o padrão — /settings theme muda quando quiser",
                 NoticeLevel::Info,
             );
         }
@@ -308,4 +345,9 @@ impl App {
         }
         true
     }
+}
+
+/// A chave com que o que um agente informou é guardado.
+pub(super) fn seen_key(profile: ProfileId, what: &str) -> String {
+    format!("seen:{}:{what}", profile.0)
 }

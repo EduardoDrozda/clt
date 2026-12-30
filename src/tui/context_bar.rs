@@ -221,6 +221,11 @@ fn talk_bar(
             spans.push(Span::styled(format!("{percent}%"), on(color)));
             spans.push(Span::styled(format!(" de {} mil", window / 1000), bar));
         }
+        // Sem a janela, o que o agente contou.
+        (Some(used), _) => spans.push(Span::styled(
+            format!("{} mil tokens", used / 1000),
+            on(theme::TEXT),
+        )),
         _ => spans.push(Span::styled(UNAVAILABLE, bar)),
     }
     // Os limites da assinatura, da última leitura (sem leitura, nada).

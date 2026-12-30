@@ -56,7 +56,17 @@ fn map_key(key: KeyEvent, app: &App) -> Option<Action> {
     match app.overlay() {
         Overlay::None => match app.mode() {
             Mode::Terminal => terminal_key(key),
-            Mode::Navigation => pressed.then(|| navigation_key(key)).flatten(),
+            // Com o agente respondendo, o Ctrl+C o interrompe em vez de sair.
+            Mode::Navigation => pressed
+                .then(|| match navigation_key(key) {
+                    Some(Action::Quit)
+                        if app.turn_running() && key.modifiers.contains(KeyModifiers::CONTROL) =>
+                    {
+                        Some(Action::CancelTurn)
+                    }
+                    other => other,
+                })
+                .flatten(),
             Mode::Input => pressed
                 .then(|| talk_key(key, app).unwrap_or_else(|| input_key(key)))
                 .flatten(),
@@ -146,8 +156,20 @@ fn talk_key(key: KeyEvent, app: &App) -> Option<Option<Action>> {
                 .map(Action::Approve);
             Some(answer)
         }
-        // Como nos CLIs: Esc interrompe o agente que está respondendo.
+        // Como nos CLIs: Esc ou Ctrl+C interrompem o agente que está
+        // respondendo. Com um rascunho, o Ctrl+C primeiro o limpa.
         KeyCode::Esc if app.turn_running() => Some(Some(Action::CancelTurn)),
+        KeyCode::Char('c' | 'C')
+            if ctrl
+                && !alt
+                && app.turn_running()
+                && app.draft().is_none_or(|draft| draft.is_blank()) =>
+        {
+            Some(Some(Action::CancelTurn))
+        }
+        KeyCode::Char('y') if ctrl && !alt && app.active_talk().is_some() => {
+            Some(Some(Action::CopyAnswer))
+        }
         KeyCode::Char('o') if ctrl && !alt && app.active_talk().is_some() => {
             Some(Some(Action::ToggleDetails))
         }
@@ -193,6 +215,8 @@ fn input_key(key: KeyEvent) -> Option<Action> {
         KeyCode::PageDown => Some(Action::Scroll(ScrollTarget::PageDown)),
         KeyCode::Char(c) if ctrl && !alt => match c.to_ascii_lowercase() {
             'j' => edit(EditOp::Newline),
+            // Aba nova, sem sair da área de entrada.
+            't' => Some(Action::OpenLauncher),
             'a' => edit(EditOp::Home),
             'e' => edit(EditOp::End),
             // Terminais sem o protocolo kitty enviam Ctrl+H para Ctrl+Backspace;
@@ -365,6 +389,11 @@ fn map_mouse(mouse: MouseEvent, app: &App, view: &ViewState) -> Option<Action> {
 
     let left_press = matches!(mouse.kind, MouseEventKind::Down(HostButton::Left));
     if regions.sidebar.contains(position) || regions.divider.contains(position) {
+        match mouse.kind {
+            MouseEventKind::ScrollUp => return Some(Action::ScrollSidebar(-3)),
+            MouseEventKind::ScrollDown => return Some(Action::ScrollSidebar(3)),
+            _ => {}
+        }
         if !left_press {
             return None;
         }
@@ -394,6 +423,14 @@ fn map_mouse(mouse: MouseEvent, app: &App, view: &ViewState) -> Option<Action> {
 
     if !regions.panel.contains(position) {
         return None;
+    }
+    // Numa aba de chat a conversa é do CLT: a roda a rola, três linhas por vez.
+    if app.active_talk().is_some() {
+        return match mouse.kind {
+            MouseEventKind::ScrollUp => Some(Action::Scroll(ScrollTarget::Lines(3))),
+            MouseEventKind::ScrollDown => Some(Action::Scroll(ScrollTarget::Lines(-3))),
+            _ => None,
+        };
     }
     let button = |b: HostButton| match b {
         HostButton::Left => MouseButton::Left,

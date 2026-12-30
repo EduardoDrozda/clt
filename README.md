@@ -69,7 +69,7 @@ que ele abre (o padrão, ou outro com `Tab`):
 
 ![Tela inicial com o prompt e o agente padrão](docs/img/inicio.svg)
 
-**A escolha do tema**, oferecida na primeira abertura (`/theme` depois):
+**A escolha do tema**, oferecida na primeira abertura (`/settings theme` depois):
 
 ![Janela de temas](docs/img/temas.svg)
 
@@ -113,7 +113,7 @@ relatório gravado:
   **O CLT não despeja a memória nos prompts**: ao abrir um agente, avisa onde
   ela está e o que cada arquivo guarda — algumas centenas de tokens, uma vez
   por conversa — e o agente lê só o que precisar. `/memory search` procura
-  nas seções, `/memory cite` põe no prompt a referência ao trecho, `/context`
+  nas seções, `/memory cite` põe no prompt a referência ao trecho, `/usage`
   mostra o que o agente recebeu e `/clear` recomeça a conversa
   ([memória](#memória-do-projeto)).
 - **Planos de equipe** (`/team`): um arquivo com as tarefas, o perfil de
@@ -138,9 +138,8 @@ relatório gravado:
 - **Comandos `/`**: `/` abre a biblioteca, com lista filtrada enquanto se
   digita, autocompletar (`Tab`) de nomes e de argumentos, e a explicação do
   comando marcado. Criar, renomear e remover sessões, chats e perfis, abrir,
-  encerrar e continuar agentes, abrir e fechar abas: tudo tem um comando, e os
-  apelidos da casa também — `/hire`, `/fire`, `/meeting`, `/department`
-  ([comandos](#comandos)).
+  encerrar e continuar agentes, abrir e fechar abas: tudo tem um comando, e um
+  nome só ([comandos](#comandos)).
 - **O chat se chama como a primeira aba se intitula**: enquanto você não der um
   nome, o chat usa o título que o agente dá ao terminal (o assunto da
   conversa, no Codex). Renomear fixa o nome
@@ -325,8 +324,22 @@ clt remove-agent QA --yes
   interface do perfil ([ADR-119](docs/DECISIONS.md#adr-119)).
 
 No chat, cada ferramenta que o agente usa aparece em uma linha, com o
-estado; a saída do comando e o diff da alteração ficam recolhidos, e
-`Ctrl+O` os abre e recolhe (`o`, em Navegação). O que você vai aprovar
+estado; a saída do comando, o diff da alteração e o raciocínio do agente
+ficam recolhidos em uma linha, e `Ctrl+O` os abre e recolhe (`o`, em
+Navegação). A conversa rola com a roda do mouse ou com `PgUp`/`PgDn`. `Ctrl+C` ou `Esc`
+interrompem o agente que está respondendo; com a caixa vazia, o último prompt
+volta para ela, para corrigir e reenviar.
+
+Na barra lateral, a roda do mouse rola a lista sem trocar a seleção.
+
+**Aba nova.** `Ctrl+T`, enquanto escreve, ou `n` na Navegação.
+
+**Copiar.** O CLT usa o mouse, então arrastar não seleciona. `Ctrl+Y` (ou
+`/copiar`) copia o último bloco de código da resposta, sem a quebra final,
+para colar e conferir antes de executar; `/copiar tudo` copia a resposta e
+`/copiar 2`, o segundo bloco. A cópia usa a sequência OSC 52, que o terminal
+precisa aceitar (o Windows Terminal aceita). Para selecionar à mão, segure
+`Shift` enquanto arrasta. O que você vai aprovar
 aparece aberto sozinho: o diff fica à vista antes da resposta. As respostas
 têm o markdown mais comum desenhado (títulos, listas, blocos de código,
 negrito).
@@ -337,13 +350,27 @@ quantos tokens no contexto.
 
 O modelo e o esforço do perfil são aplicados quando a conversa abre, e no
 chat o modelo e o esforço escolhidos com `/model` **valem na hora**, na
-conversa em andamento (e ficam no perfil). `/mode` troca o modo de trabalho do agente — quanto ele
+conversa em andamento (e ficam no perfil). `/modo` troca o modo de trabalho do agente — quanto ele
 pergunta antes de agir, ou só planejar — entre os que ele oferece; vale só
 para aquela conversa, e o CLT nunca muda o modo sozinho. A barra de
 contexto mostra o modelo, o esforço e o modo em uso.
 
-Por enquanto, no chat: os ajustes de permissão do perfil não se aplicam (o
-modo se escolhe com `/mode`), e a conversa não é guardada ao fechar o CLT.
+Num chat ainda sem abas, `/model` e `/modo` abrem o agente da tela inicial
+e valem nele. A linha sob a caixa mostra o modelo e o esforço que o agente
+informou na última conversa, quando o perfil não escolhe um.
+
+**Argumentos e permissões do perfil** valem também no chat, na forma que o
+servidor de cada agente aceita. No Claude, as opções do próprio `claude`
+(menos as que mudam o protocolo, a conversa ou o login); no Codex, `-c
+chave=valor`, `--enable` e `--disable` (menos chaves de provedor, endereço ou
+login); no Antigravity, `--sandbox`, `--add-dir`, `--agent` e
+`--dangerously-skip-permissions`. Uma opção fora disso impede a abertura e o
+CLT diz qual é.
+
+O chat sem nome passa a se chamar como o primeiro prompt. Quando um agente
+para e você não está olhando (outra aba do CLT ou outra janela), o CLT toca a
+campainha do terminal, que marca a aba dele; o efeito depende da configuração
+de campainha do seu terminal.
 
 `-p`/`--provider` é `codex`, `claude` ou `antigravity`. Os campos:
 `--model` (`-m`), `--effort`, `--role`, `--prompt` ou `--prompt-file`,
@@ -446,27 +473,28 @@ formulário.
 | Comando | O que faz |
 |---|---|
 | `/help [comando]` | lista os comandos ou detalha um |
-| `/create-session [nome]` · `/department` | nova sessão (o formulário pede o nome e o diretório; em branco, o diretório é o em que o `clt` foi aberto) |
+| `/create-session [nome]` | nova sessão (o formulário pede o nome e o diretório; em branco, o diretório é o em que o `clt` foi aberto) |
 | `/rename-session [nome]`, `/remove-session [sessão]` | renomeia a selecionada; remove, com confirmação |
-| `/create-chat [nome]` · `/meeting` | novo chat; sem nome, o formulário com branch e worktree |
+| `/create-chat [nome]` | novo chat; sem nome, o formulário com branch e worktree |
 | `/rename-chat [nome]`, `/remove-chat [número]` | renomeia o selecionado; remove, com confirmação |
 | `/create-agent [nome]`, `/edit-agent [perfil]`, `/remove-agent [perfil]` | perfis de agentes |
-| `/add-agent [perfil]` · `/hire` | abre um agente no chat |
-| `/stop-agent [aba]` · `/fire` | encerra o processo do agente e deixa a aba, com confirmação |
-| `/image <caminho>` | anexa uma imagem ao prompt: põe `[imagem: caminho]` na área de entrada (ver abaixo); também `/imagem` |
+| `/add-agent [perfil]` | abre um agente no chat |
+| `/stop-agent [aba]` | encerra o processo do agente e deixa a aba, com confirmação |
+| `/image <caminho>` | anexa uma imagem ao prompt: põe `[imagem: caminho]` na área de entrada (ver abaixo) |
 | `/resume-agent [perfil]` | em uma aba guardada ou encerrada, sem argumento: retoma a conversa dela, no lugar; com um perfil (ou em uma aba em execução): abre outra aba e pede ao CLI a conversa mais recente |
 | `/list-agents` | os agentes abertos, com o estado de cada um, os perfis e a legenda dos indicadores |
-| `/create-terminal`, `/close-terminal [aba]` | abre um shell; fecha uma aba |
+| `/create-terminal`, `/close-tab [aba]` | abre um shell; fecha uma aba |
 | `/model [modelo] [esforço]` | modelo e, em seguida, esforço do agente da aba ativa; sem argumento, a lista do CLI. `/model atual <nível>` muda só o esforço. No chat do CLT, valem na hora |
-| `/mode [modo]` | no chat do CLT, o modo de trabalho do agente nesta conversa; sem argumento, os que ele oferece |
-| `/usage` · `/payroll` | o uso do agente da aba ativa e um resumo dos demais |
+| `/diff [arquivo]` | arquivos mudados na pasta do chat, com as linhas; com o arquivo, o diff |
+| `/copiar [tudo\|n]` | copia o bloco de código (ou a resposta) do agente |
+| `/modo [modo]` | no chat do CLT, o modo de trabalho do agente nesta conversa; sem argumento, os que ele oferece |
+| `/usage` | o uso do agente da aba ativa e um resumo dos demais |
 | `/settings [chave] [valor]` | mostra as configurações e de onde vem cada valor; com chave e valor, guarda a mudança; `padrão` desfaz |
 | `/quit` | sai do CLT |
 | `/memory` | a memória do projeto: os arquivos, o tamanho e o que os agentes recebem |
 | `/memory init`, `/memory add <texto>` | cria os arquivos iniciais que faltam; acrescenta uma nota datada a `KNOWLEDGE.md` |
 | `/memory search <termos>`, `/memory cite <n>` | procura nas seções da memória; põe no prompt a referência ao resultado `n` |
 | `/memory consolidate` | põe no prompt o pedido para o agente registrar na memória o que o chat produziu — você revisa e envia |
-| `/context` | o contexto do agente da aba ativa: o que o CLI informa e o que o CLT pediu a ele ao abrir |
 | `/clear` | recomeça a conversa do agente da aba: encerra o processo e abre outro, no mesmo lugar, com confirmação |
 | `/team` | o plano de equipe do chat: as tarefas, o que há de errado nele e a execução em andamento |
 | `/team init`, `/team plan <objetivo>` | cria o arquivo do plano com um modelo; põe no prompt o pedido para um agente escrevê-lo — você revisa e envia |
@@ -599,7 +627,7 @@ da sessão.
   você completar e enviar. A busca compara palavras (sem acentos, no
   singular, pelo começo de cada uma), não o sentido: "banco" não acha
   "PostgreSQL". Uma busca vale para o projeto em que foi feita.
-- **`/context`** mostra, do agente da aba ativa, o contexto e os tokens que
+- **`/usage`** mostra, do agente da aba ativa, o contexto e os tokens que
   o CLI informa (ou N/D) e o que o CLT pediu ao CLI ao abri-lo: o tamanho
   das instruções do perfil e o aviso da memória — ou por que ele não foi. É
   o que o CLT pôs na linha de comando: em uma conversa retomada, ou com um
@@ -618,7 +646,7 @@ Limites que convém saber:
 - **Antigravity**: esse CLI só aceita texto a mais como primeira mensagem
   da conversa, que custa uma resposta do modelo. O aviso só vai junto de um
   perfil que já tenha instruções, e nunca ao continuar uma conversa.
-  `/context` diz quando ele não foi.
+  `/usage` diz quando ele não foi.
 - **Chats em worktree**: o agente trabalha em outra pasta, e o aviso leva o
   caminho inteiro da memória do projeto. Ler fora da pasta de trabalho
   depende das permissões de cada CLI — ele pode perguntar a você.
@@ -799,8 +827,8 @@ muda no arquivo. Um arquivo com erro de sintaxe é ignorado inteiro, com um
 aviso que diz a linha; uma chave desconhecida, só ela
 ([ADR-079](docs/DECISIONS.md#adr-079)).
 
-**Tema e barra lateral.** `/theme` abre a janela de temas (o marcado já
-aparece na tela; Enter adota); `/theme roxo` muda direto, e `clt --theme
+**Tema e barra lateral.** `/settings theme` abre a janela de temas (o marcado já
+aparece na tela; Enter adota); `/settings theme roxo` muda direto, e `clt --theme
 verde` vale só naquela execução. Na primeira abertura o CLT oferece essa
 escolha. `/settings interface.sidebar_side direita` leva a barra lateral
 para a direita, e `/settings interface.sidebar_width 30` define a largura

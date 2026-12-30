@@ -135,6 +135,21 @@ impl Ui {
         let _ = disable_raw_mode();
     }
 
+    /// Manda uma sequência de controle ao terminal hospedeiro.
+    pub fn send(&mut self, sequence: &str) -> io::Result<()> {
+        let output = self.terminal.backend_mut();
+        output.write_all(sequence.as_bytes())?;
+        io::Write::flush(output)
+    }
+
+    /// Toca a campainha do terminal hospedeiro: é o que faz a aba dele
+    /// piscar ou ganhar o sino.
+    pub fn ring(&mut self) -> io::Result<()> {
+        let output = self.terminal.backend_mut();
+        output.write_all(b"\x07")?;
+        io::Write::flush(output)
+    }
+
     /// Tamanho do terminal (PTY) para a janela atual, com ou sem a barra
     /// lateral.
     pub fn panel_size(&self, sidebar: impl Into<layout::Side>) -> io::Result<TermSize> {

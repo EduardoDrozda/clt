@@ -201,7 +201,14 @@ impl App {
             Stage::Argument { spec, .. } => {
                 let typed = completion.typed.trim().to_lowercase();
                 if typed.is_empty() {
-                    return None;
+                    // Num ajuste, a marca começa no valor em uso: `↓` vai ao
+                    // seguinte, e `Enter` sem mais nada não troca nada.
+                    let setting =
+                        matches!(spec.kind, ArgKind::Mode | ArgKind::Model | ArgKind::Effort);
+                    return completion
+                        .items
+                        .iter()
+                        .position(|item| setting && item.detail.starts_with("em uso"));
                 }
                 let exact = |item: &Suggestion| item.label.to_lowercase() == typed;
                 match completion.items.iter().position(exact) {
@@ -372,7 +379,7 @@ impl App {
     /// casos: o usuário a escolheu com as setas, ou o cursor está no fim do
     /// trecho — ele ainda o estava digitando. Aí o nome vale pela opção
     /// marcada (`/he` executa `/help`), e um argumento que não existe, pela
-    /// opção que o completa (`/hire co` abre o Codex). Com o cursor no meio
+    /// opção que o completa (`/add-agent co` abre o Codex). Com o cursor no meio
     /// do trecho, a linha é executada como está escrita: nunca um comando
     /// diferente do que se lê nela. Um número também nunca é completado: `0`
     /// não vira `10`.
@@ -386,9 +393,12 @@ impl App {
             Stage::Name => true,
             Stage::Argument { spec, .. } => {
                 let typed = completion.typed.trim();
-                !matches!(spec.kind, ArgKind::Chat | ArgKind::Tab)
-                    && !typed.is_empty()
-                    && self.check(spec.kind, typed).is_err()
+                // Sem nada escrito, só há marca no valor em uso de um
+                // ajuste: `Enter` o confirma.
+                typed.is_empty() && palette.selected.is_some()
+                    || !matches!(spec.kind, ArgKind::Chat | ArgKind::Tab)
+                        && !typed.is_empty()
+                        && self.check(spec.kind, typed).is_err()
             }
             Stage::Beyond => false,
         };

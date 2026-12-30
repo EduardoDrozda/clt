@@ -754,6 +754,10 @@ impl App {
                 "Selecione uma aba de agente para ver o uso dela em detalhe.",
             ),
         }
+        if let Some(id) = of {
+            lines.push(InfoLine::Blank);
+            lines.extend(self.asked_lines(id));
+        }
         lines.push(InfoLine::Blank);
         self.subscription_lines(&mut lines);
         lines.push(InfoLine::Blank);

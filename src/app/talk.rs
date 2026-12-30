@@ -847,6 +847,14 @@ impl Talk {
         })
     }
 
+    /// A primeira linha do primeiro prompt da conversa.
+    pub(super) fn first_prompt(&self) -> Option<String> {
+        self.entries.iter().find_map(|entry| match entry {
+            Entry::User(text) => text.trim().lines().next().map(str::to_string),
+            _ => None,
+        })
+    }
+
     /// A conversa em linhas de até `width` colunas. `label` é o nome do
     /// agente; `typing`, se há um rascunho na área de entrada (as teclas de
     /// aprovação só valem com ela vazia).
@@ -887,6 +895,12 @@ impl Talk {
             {
                 rows.push(Row::new(Tone::Blank, ""));
             }
+            // Um pedido de aprovação tem uma linha livre em volta dele.
+            if matches!(entry, Entry::Approval { .. })
+                && rows.last().is_some_and(|row: &Row| row.tone != Tone::Blank)
+            {
+                rows.push(Row::new(Tone::Blank, ""));
+            }
             working = work.or(working);
             match entry {
                 Entry::User(text) => {
@@ -899,11 +913,23 @@ impl Talk {
                 }
                 Entry::Agent(text) => rows.extend(markdown(text, width)),
                 Entry::Thought(text) => {
-                    rows.extend(
-                        wrap(text, width)
-                            .into_iter()
-                            .map(|line| Row::new(Tone::Thought, line)),
-                    );
+                    let lines = wrap(text.trim(), width.saturating_sub(2));
+                    let long = lines.len() > 1;
+                    if long && !self.expanded {
+                        // Recolhido: a primeira linha, e que há mais.
+                        let first = lines.first().map_or("", String::as_str);
+                        let text = format!("▸ {}…", clip(first, width.saturating_sub(3)));
+                        rows.push(Row::new(Tone::Thought, text));
+                    } else {
+                        let mark = if long { "▾ " } else { "" };
+                        rows.extend(lines.into_iter().enumerate().map(|(at, line)| {
+                            let indent = match at {
+                                0 => mark,
+                                _ => "  ",
+                            };
+                            Row::new(Tone::Thought, format!("{indent}{line}"))
+                        }));
+                    }
                 }
                 Entry::Tool {
                     title,
@@ -924,19 +950,25 @@ impl Talk {
                         ToolStatus::Done => "concluído",
                         ToolStatus::Failed => "falhou",
                     };
+                    // Fechada, é uma linha só: de um diff fica o que mudou.
+                    let changed: Vec<String> = detail
+                        .iter()
+                        .filter(|detail| matches!(detail, Detail::Diff { .. }))
+                        .map(changes)
+                        .collect();
+                    let state = match changed.as_slice() {
+                        [] => state.to_string(),
+                        changed => format!("{} · {state}", changed.join(" ")),
+                    };
                     let room = width.saturating_sub(state.chars().count() + 4);
                     rows.push(Row {
                         tone: Tone::Tool(*status),
                         text: format!("{} {}", if open { "▾" } else { "▸" }, clip(title, room)),
-                        right: Some(state.to_string()),
+                        right: Some(state),
                         marks: Vec::new(),
                     });
                     if open {
                         rows.extend(detail.iter().flat_map(|detail| detail_rows(detail, width)));
-                    } else if !detail.is_empty() {
-                        let brief: Vec<String> = detail.iter().map(summary).collect();
-                        let text = format!("  {} · Ctrl+O abre", brief.join(" · "));
-                        rows.push(Row::new(Tone::Note, clip(&text, width)));
                     }
                 }
                 Entry::Approval {
@@ -959,10 +991,14 @@ impl Talk {
                                 .collect::<Vec<_>>()
                                 .join("  ")
                         };
+                        // Uma folga entre o que se pede e as teclas, e outra
+                        // depois do bloco.
+                        rows.push(Row::new(Tone::Asking, "▌"));
                         rows.push(Row::new(
                             Tone::Keys,
                             format!("▌ {}", clip(&keys, width.saturating_sub(2))),
                         ));
+                        rows.push(Row::new(Tone::Blank, ""));
                     }
                     Some(outcome) => {
                         let what = match outcome {
@@ -1008,10 +1044,11 @@ impl Talk {
     /// Abre ou recolhe as saídas e os diffs das ferramentas. Devolve se há
     /// algum para mostrar.
     pub fn toggle_details(&mut self) -> bool {
-        let any = self
-            .entries
-            .iter()
-            .any(|entry| matches!(entry, Entry::Tool { detail, .. } if !detail.is_empty()));
+        let any = self.entries.iter().any(|entry| match entry {
+            Entry::Tool { detail, .. } => !detail.is_empty(),
+            Entry::Thought(_) => true,
+            _ => false,
+        });
         if any {
             self.expanded = !self.expanded;
         }
@@ -1028,26 +1065,27 @@ impl Talk {
             ScrollTarget::PageDown => self.scroll.saturating_sub(step),
             ScrollTarget::Top => most,
             ScrollTarget::Bottom => 0,
-            _ => self.scroll.min(most),
+            ScrollTarget::Lines(lines) if lines >= 0 => {
+                (self.scroll.min(most) + lines.unsigned_abs() as usize).min(most)
+            }
+            ScrollTarget::Lines(lines) => self
+                .scroll
+                .min(most)
+                .saturating_sub(lines.unsigned_abs() as usize),
         };
     }
 }
 
 /// Linhas de uma saída ou de um diff mostradas quando abertos.
-const DETAIL_ROWS: usize = 30;
+const DETAIL_ROWS: usize = 1000;
 
-/// O resumo de um detalhe recolhido.
-fn summary(detail: &Detail) -> String {
-    match detail {
-        Detail::Output(text) => match text.lines().count() {
-            1 => "1 linha de saída".to_string(),
-            count => format!("{count} linhas de saída"),
-        },
-        Detail::Diff { path, lines } => {
-            let count = |sign| lines.iter().filter(|(known, _)| *known == sign).count();
-            format!("{path} +{} −{}", count(Sign::Added), count(Sign::Removed))
-        }
-    }
+/// Quantas linhas um diff acrescentou e tirou.
+fn changes(detail: &Detail) -> String {
+    let Detail::Diff { lines, .. } = detail else {
+        return String::new();
+    };
+    let count = |sign| lines.iter().filter(|(known, _)| *known == sign).count();
+    format!("+{} −{}", count(Sign::Added), count(Sign::Removed))
 }
 
 /// Um detalhe aberto: a saída, ou o diff com o arquivo em cima.
@@ -1448,6 +1486,13 @@ impl App {
         // As variáveis do perfil vão junto; as de cobrança são recusadas
         // por quem abre o processo.
         found.env.extend(settings.env_vars().unwrap_or_default());
+        let options = crate::acp::options::chat_options(
+            settings.provider,
+            &settings.permissions,
+            &settings.extra_args().unwrap_or_default(),
+        )
+        .map_err(|reason| format!("{}: {reason}", settings.name))?;
+        found.args.extend(options.args);
         let events = self.talk_events.clone();
         let resumed = resume.is_some();
         let conversation = Conversation::open(
@@ -1481,6 +1526,9 @@ impl App {
         .filter(|(_, value)| !value.is_empty() && !resumed)
         .map(|(kind, value)| (kind, value.to_string()))
         .collect();
+        if let Some(mode) = options.mode.filter(|_| !resumed) {
+            talk.wanted.push((SettingKind::Mode, mode));
+        }
         Ok((talk, memory))
     }
 
@@ -1639,6 +1687,53 @@ impl App {
         }
     }
 
+    fn run_after_ready(&mut self, line: &str) {
+        if let Err(message) = self.run_command_line(line) {
+            self.notify(message, NoticeLevel::Error);
+            return;
+        }
+        // O comando pediu para o argumento ser escolhido na lista.
+        if let Some(next) = self.palette_reopen.take() {
+            let origin = self.selected_chat().map(super::Chat::id);
+            self.open_palette_with(origin, &next);
+        }
+    }
+
+    /// Anota o modelo e o esforço que o agente diz usar, para a tela inicial.
+    fn note_seen_settings(&mut self, id: TerminalId) {
+        let Some(profile) = self
+            .chats
+            .iter()
+            .flat_map(|chat| chat.tabs.iter())
+            .find(|tab| tab.terminal == id)
+            .and_then(|tab| tab.agent.as_ref())
+            .map(|agent| agent.profile)
+        else {
+            return;
+        };
+        let Some(talk) = self.talks.get(&id) else {
+            return;
+        };
+        let told: Vec<(String, String)> = [
+            (SettingKind::Model, "model"),
+            (SettingKind::Effort, "effort"),
+        ]
+        .into_iter()
+        .filter_map(|(kind, what)| {
+            let value = talk.current(kind)?;
+            Some((super::home::seen_key(profile, what), value.to_string()))
+        })
+        .collect();
+        for (key, value) in told {
+            if self.seen_settings.get(&key) != Some(&value) {
+                if let Err(error) = self.store.set_setting(&key, &value, Timestamp::now()) {
+                    tracing::warn!(%error, "o modelo do agente não foi anotado");
+                }
+                self.seen_settings.insert(key, value);
+            }
+        }
+    }
+
     /// Guarda a conversa da aba de chat `id`, como está na tela. `from`: a
     /// execução de que ela veio, quando acaba de ser retomada. Uma falha
     /// do banco não atrapalha a conversa: fica no log.
@@ -1721,6 +1816,15 @@ impl App {
         if opened || rested {
             self.want_plan_limits();
         }
+        self.note_seen_settings(id);
+        // O chat ainda sem nome passa a se chamar como a conversa dele.
+        self.follow_title(id);
+        if opened
+            && let Some((_, line)) = self.after_ready.take_if(|(waiting, _)| *waiting == id)
+            && self.active_tab().is_some_and(|tab| tab.terminal == id)
+        {
+            self.run_after_ready(&line);
+        }
         self.talk_changed(id);
         true
     }
@@ -1746,6 +1850,9 @@ impl App {
             true
         });
         let shown = self.active_tab().is_some_and(|tab| tab.terminal == id);
+        if state.needs_user() || before == AgentState::Working {
+            self.call_user(shown);
+        }
         let Some(label) = self.qualified_label(id) else {
             return;
         };
@@ -1874,9 +1981,26 @@ impl App {
     }
 
     /// Interrompe o turno da aba ativa.
+    /// Interrompe o turno. Com a área de entrada vazia, o último prompt
+    /// volta para ela, para ser corrigido e reenviado.
     pub(super) fn cancel_turn(&mut self) -> bool {
-        self.active_talk_mut()
-            .is_some_and(|(_, talk)| talk.cancel())
+        let Some((_, talk)) = self.active_talk_mut() else {
+            return false;
+        };
+        if !talk.cancel() {
+            return false;
+        }
+        let last = talk.entries.iter().rev().find_map(|entry| match entry {
+            Entry::User(text) => Some(text.clone()),
+            _ => None,
+        });
+        if let Some(text) = last
+            && self.draft().is_some_and(|draft| draft.is_blank())
+            && let Err(message) = self.offer_in_prompt(&text)
+        {
+            self.notify(message, NoticeLevel::Info);
+        }
+        true
     }
 
     /// Troca um ajuste da conversa da aba ativa. Devolve o valor escolhido.
@@ -2049,14 +2173,8 @@ mod tests {
             true,
             now(),
         );
-        // Recolhida, a ferramenta diz o que tem; aberta, mostra.
-        assert_eq!(
-            texts(&talk, 60)[4..],
-            [
-                "▸ cargo test --lib | concluído",
-                "  2 linhas de saída · Ctrl+O abre"
-            ]
-        );
+        // Recolhida, é uma linha; aberta, mostra o que tem.
+        assert_eq!(texts(&talk, 60)[4..], ["▸ cargo test --lib | concluído"]);
         assert!(talk.toggle_details());
         assert_eq!(
             texts(&talk, 60)[4..],
@@ -2169,10 +2287,7 @@ mod tests {
         talk.apply(edit(1), true, now());
         assert_eq!(
             texts(&talk, 60)[4..],
-            [
-                "▸ alterar nota.txt | em execução",
-                "  nota.txt +1 −1 · Ctrl+O abre"
-            ]
+            ["▸ alterar nota.txt | +1 −1 · em execução"]
         );
         talk.toggle_details();
         let rows = talk.rows(60, "Tech Lead", false);
@@ -2193,7 +2308,7 @@ mod tests {
         // Um diff longo mostra o começo e diz quanto ficou de fora.
         let mut long = talking();
         long.prompt("edite").expect("enviar");
-        long.apply(edit(40), true, now());
+        long.apply(edit(DETAIL_ROWS + 10), true, now());
         long.toggle_details();
         let shown = texts(&long, 60);
         assert_eq!(shown.len(), 5 + 1 + DETAIL_ROWS + 1);
@@ -2331,6 +2446,35 @@ mod tests {
     }
 
     #[test]
+    fn a_long_thought_is_one_line_until_it_is_opened_and_the_wheel_scrolls() {
+        let mut talk = talking();
+        talk.prompt("oi").expect("enviar");
+        let thought = "uma frase comprida do raciocínio ".repeat(8);
+        talk.apply(Event::Thought(thought), true, now());
+        let thoughts = |talk: &Talk| {
+            talk.rows(40, "Dev", false)
+                .into_iter()
+                .filter(|row| row.tone == Tone::Thought)
+                .map(|row| row.text)
+                .collect::<Vec<_>>()
+        };
+        let closed = thoughts(&talk);
+        assert_eq!(closed.len(), 1);
+        assert!(closed[0].starts_with("▸ uma frase"), "{closed:?}");
+        assert!(talk.toggle_details());
+        let open = thoughts(&talk);
+        assert!(open.len() > 3 && open[0].starts_with("▾ "), "{open:?}");
+
+        let total = talk.rows(40, "Dev", false).len();
+        talk.scroll_to(ScrollTarget::Lines(3), total, 4);
+        assert_eq!(talk.scroll, 3);
+        talk.scroll_to(ScrollTarget::Lines(-2), total, 4);
+        assert_eq!(talk.scroll, 1);
+        talk.scroll_to(ScrollTarget::Lines(1000), total, 4);
+        assert_eq!(talk.scroll, total - 4);
+    }
+
+    #[test]
     fn while_the_agent_works_the_conversation_says_what_it_is_doing() {
         let mut talk = talking();
         assert_eq!(talk.activity(), None, "parada, nada a dizer");
@@ -2406,10 +2550,7 @@ mod tests {
         assert!(talk.answer(Choice::Deny));
         let shown = texts(&talk, 60);
         assert!(!shown.contains(&"  - dois".to_string()), "{shown:#?}");
-        assert!(
-            shown.contains(&"  nota.txt +1 −1 · Ctrl+O abre".to_string()),
-            "{shown:#?}"
-        );
+        assert!(shown.iter().any(|row| row.contains("+1 −1")), "{shown:#?}");
     }
 
     fn said(text: &str, width: usize) -> Vec<Row> {
@@ -2490,19 +2631,20 @@ mod tests {
         assert!(talk.approval_ready(asked + APPROVAL_GRACE));
         let shown = texts(&talk, 60);
         assert_eq!(
-            shown[shown.len() - 3..],
+            shown[shown.len() - 5..],
             [
                 "▌ Aprovação",
                 "▌ git push origin main",
-                "▌ [p] permitir  [r] recusar"
+                "▌",
+                "▌ [p] permitir  [r] recusar",
+                ""
             ]
         );
         // Com um rascunho na área de entrada, as teclas são dele.
         let typing = talk.rows(60, "Tech Lead", true);
         assert!(
-            typing
-                .last()
-                .is_some_and(|row| row.text.contains("apague o rascunho"))
+            typing[typing.len() - 2].text.contains("apague o rascunho"),
+            "{typing:?}"
         );
 
         assert!(!talk.answer(Choice::AllowAlways), "não foi oferecida");

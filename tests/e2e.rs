@@ -1171,7 +1171,7 @@ fn a_session_created_without_a_directory_stays_where_clt_was_opened() {
         // O comando traz o nome; o diretório, em branco, mostra o que vale.
         host.press(Key::Char('/'));
         host.expect(" COMANDOS ");
-        host.type_text("department Scalare");
+        host.type_text("create-session Scalare");
         host.press(Key::Enter);
         let text = host.expect("em branco: ");
         assert!(text.contains("> Scalare"), "{text}");
@@ -1517,7 +1517,7 @@ fn the_command_library_opens_with_a_slash_and_runs_commands() {
         "╭ Comandos ",
         "/help [comando]",
         "/create-session [nome]",
-        "Cria uma sessão para um projeto · /department",
+        "Cria uma sessão para um projeto",
         "↓ +18",
         "Lista os comandos ou detalha um.",
     ] {
@@ -1541,7 +1541,7 @@ fn the_command_library_opens_with_a_slash_and_runs_commands() {
     // Um apelido faz o mesmo que o comando convencional.
     host.press(Key::Char('/'));
     host.expect(" COMANDOS ");
-    host.type_text("meeting Reunião de equipe");
+    host.type_text("create-chat Reunião de equipe");
     host.press(Key::Enter);
     host.expect_row(5, "linha do chat 03", |row| {
         row.contains("03 Reunião de equipe")
@@ -1666,7 +1666,7 @@ fn a_chat_is_named_by_its_first_tab_and_renamed_by_command() {
 
         // O agente (simulado) dá um título ao terminal, com o indicador
         // animado na frente: o chat passa a se chamar como ele.
-        command(&host, "hire co");
+        command(&host, "add-agent co");
         host.expect("✦ agente simulado pronto");
         host.type_text("/title ⠋ Corrigir o login");
         host.press(Key::Enter);
@@ -1702,7 +1702,7 @@ fn a_chat_is_named_by_its_first_tab_and_renamed_by_command() {
         host.expect("em branco: o nome que a primeira aba der");
         host.press(Key::Enter);
         host.expect_row(4, "chat 02", |row| row.starts_with("▌○ 02 Novo chat"));
-        command(&host, "hire co");
+        command(&host, "add-agent co");
         host.expect("✦ agente simulado pronto");
         host.type_text("/title Segundo assunto");
         host.press(Key::Enter);
@@ -1738,21 +1738,21 @@ fn an_agent_is_hired_fired_and_resumed_by_command() {
     let host = Host::launch_with(&[], &[("PATH", fake_agents_path())], TermSize::new(120, 30));
     host.expect("nenhum terminal aberto");
 
-    // /hire, com o nome do perfil completado pela lista.
+    // /add-agent, com o nome do perfil completado pela lista.
     host.press(Key::Char('/'));
     host.expect(" COMANDOS ");
-    host.type_text("hire co");
+    host.type_text("add-agent co");
     host.expect("OpenAI Codex CLI");
     host.press(Key::Enter);
     host.expect("✦ agente simulado pronto");
     let text = host.expect("TERMINAL");
     assert!(text.contains("● ⌘ Codex"), "{text}");
 
-    // /fire encerra o processo, com confirmação, e deixa a aba.
+    // /stop-agent encerra o processo, com confirmação, e deixa a aba.
     host.leave_terminal_mode();
     host.press(Key::Char('/'));
     host.expect(" COMANDOS ");
-    host.type_text("fire");
+    host.type_text("stop-agent");
     host.press(Key::Enter);
     let text = host.expect("Encerrar agente");
     assert!(
@@ -1994,7 +1994,7 @@ fn model_tokens_and_usage_come_from_what_the_cli_reports() {
     host.leave_terminal_mode();
     host.press(Key::Char('/'));
     host.expect(" COMANDOS ");
-    host.type_text("payroll");
+    host.type_text("usage");
     host.press(Key::Enter);
     let text = host.expect("╭ Uso — Codex ");
     for expected in [
@@ -2237,7 +2237,7 @@ fn the_project_memory_reaches_the_agent_as_a_pointer_and_clear_restarts_it() {
     );
 
     // O agente aberto agora recebe onde a memória está — não o que ela diz.
-    command(&host, "hire co");
+    command(&host, "add-agent co");
     host.expect("✦ agente simulado pronto");
     let first = host.inner_pid();
     let args = fake.args(0);
@@ -2276,11 +2276,15 @@ fn the_project_memory_reaches_the_agent_as_a_pointer_and_clear_restarts_it() {
     assert!(!text.contains("resposta: "), "nada foi ao agente: {text}");
 
     // O que o agente recebeu ao abrir.
-    command(&host, "context");
-    let text = host.expect("O que o CLT pediu ao CLI ao abrir");
-    assert!(text.contains("Aviso da memória"), "{text}");
+    command(&host, "usage");
+    let opening = host.expect("╭ Uso — ");
+    // A janela é longa: desce-se até o bloco aparecer inteiro.
+    for _ in 0..30 {
+        host.press(Key::Down);
+    }
+    let text = host.expect("Aviso da memória");
     assert!(text.contains("fala de 1 arquivo"), "{text}");
-    let row = text
+    let row = opening
         .lines()
         .find(|line| line.contains("│  Contexto "))
         .expect("a linha do contexto");
@@ -2288,13 +2292,15 @@ fn the_project_memory_reaches_the_agent_as_a_pointer_and_clear_restarts_it() {
     host.press(Key::Esc);
 
     // Limpar o contexto: outro processo na mesma aba, com o aviso de novo.
+    // As consultas do `/usage` também executam o CLI falso.
+    let before = fake.launches();
     command(&host, "clear");
     host.expect("Limpar o contexto");
     host.confirm();
     host.expect("agente reiniciado, com uma conversa nova");
-    wait_until("o agente novo", || fake.launches() == 2);
+    wait_until("o agente novo", || fake.launches() > before);
     wait_until("o processo anterior terminar", || !process_alive(first));
-    let again = fake.args(1);
+    let again = fake.args(before);
     assert!(
         again
             .iter()
@@ -2433,7 +2439,9 @@ fn the_first_run_offers_a_theme_and_the_choice_is_kept() {
         host.expect(" COMANDOS ");
         host.type_text("settings interface.theme");
         host.press(Key::Enter);
-        host.expect("interface.theme: roxo");
+        // A mesma janela da primeira abertura.
+        host.expect("Tema de cores");
+        host.press(Key::Esc);
         host.quit_idle();
     }
 }

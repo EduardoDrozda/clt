@@ -1906,9 +1906,9 @@ fn command_library_fits_a_standard_window() {
         "╭ Comandos ",
         "│  /                ",
         "/help [comando]           Lista os comandos ou detalha um",
-        "/create-session [nome]    Cria uma sessão para um projeto · /department",
+        "/create-session [nome]    Cria uma sessão para um projeto",
         "/rename-session [nome]    Renomeia a sessão selecionada",
-        "/create-chat [nome]       Cria um chat na sessão selecionada · /meeting",
+        "/create-chat [nome]       Cria um chat na sessão selecionada",
         "/rename-chat [nome]       Renomeia o chat selecionado",
         "/remove-agent [perfil]    Remove um perfil de agente",
         "↓ +18",
@@ -2137,7 +2137,6 @@ fn information_window_lists_the_commands_and_scrolls() {
         "│  /stop-agent [aba]",
         "│  Encerra o agente de uma aba.",
         "aba       posição da aba; sem ela, a ativa",
-        "apelido   /fire",
         "contexto  requer uma aba aberta no chat selecionado",
         "O processo é encerrado e a aba fica aberta, com o que já estava na tela.",
     ] {
@@ -2168,7 +2167,7 @@ fn stopping_an_agent_says_that_the_tab_stays() {
     add_profile(&mut app, "Codex Dev", &[("Executável", &sim_script())]);
     run_command(&mut app, "/add-agent Codex Dev");
     wait_for_text(app.active_terminal().unwrap(), "sim>");
-    run_command(&mut app, "/fire");
+    run_command(&mut app, "/stop-agent");
     let id = app.tabs()[0].terminal;
     assert_eq!(*app.overlay(), Overlay::Confirm(Confirm::StopAgent(id)));
     let (buffer, _) = render(&app, 100, 34);
@@ -3296,12 +3295,27 @@ fn the_context_window_and_the_clear_confirmation_fit_and_have_no_white() {
     wait_for_text(app.active_terminal().unwrap(), "sim>");
     app.apply(Action::FocusNavigation);
 
-    run_command(&mut app, "/context");
+    run_command(&mut app, "/usage");
+    let (first, _) = render(&app, 100, 30);
+    let opening = text(&first);
+    assert!(opening.contains("╭ Uso — "), "{opening}");
+    assert!(
+        opening.contains("Codex Dev · OpenAI Codex CLI"),
+        "{opening}"
+    );
+    // O que o CLT pediu ao CLI vem depois do uso: rola-se até lá.
+    for _ in 0..60 {
+        if text(&render(&app, 100, 30).0).contains("Para liberar contexto") {
+            break;
+        }
+        app.apply(Action::OverlayDown);
+    }
+    for _ in 0..6 {
+        app.apply(Action::OverlayDown);
+    }
     let (buffer, _) = render(&app, 100, 30);
     let screen = text(&buffer);
     for expected in [
-        "╭ Contexto do agente ",
-        "Codex Dev · OpenAI Codex CLI",
         "O que o CLT pediu ao CLI ao abrir",
         "Como vão: acrescentadas como mensagem de desenvolvedor.",
         "Para liberar contexto",
@@ -3310,11 +3324,11 @@ fn the_context_window_and_the_clear_confirmation_fit_and_have_no_white() {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
     }
     // O que o CLI não informa fica N/D, apagado.
-    let row = line_with(&screen, "│  Contexto  ");
+    let row = line_with(&opening, "│  Contexto  ");
     assert!(row.contains("N/D"), "{row}");
-    let y = screen.lines().position(|line| line == row).unwrap() as u16;
+    let y = opening.lines().position(|line| line == row).unwrap() as u16;
     let x = row.chars().position(|c| c == 'N').unwrap() as u16;
-    assert_eq!(buffer[(x, y)].fg, theme.color(theme::TEXT_DIM));
+    assert_eq!(first[(x, y)].fg, theme.color(theme::TEXT_DIM));
     // O aviso entregue tem tamanho e estimativa.
     let row = line_with(&screen, "Aviso da memória");
     assert!(row.contains(" tokens · fala de 1 arquivo"), "{row}");
@@ -3659,7 +3673,7 @@ fn a_theme_changes_every_color_of_the_interface() {
     let mut app = app(100, 30);
     open_agent(&mut app);
     for name in ["roxo", "verde", "azul", "dracula"] {
-        command(&mut app, &format!("theme {name}"));
+        command(&mut app, &format!("settings theme {name}"));
         assert_eq!(app.theme_name(), name);
         let (buffer, state) = render_themed(&app, 100, 30);
         assert_no_white(&buffer, name);
@@ -3700,7 +3714,7 @@ fn the_theme_window_lists_the_themes_with_a_sample_of_each() {
         "3 Verde",
         "4 Azul",
         "5 Drácula",
-        "Enter usa o tema · /theme muda depois",
+        "Enter usa o tema · /settings muda depois",
         " TEMA  ↑↓ Experimentar",
     ] {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
@@ -4066,7 +4080,7 @@ fn an_edit_is_drawn_closed_then_open_with_its_colours() {
     let (buffer, state) = render(&app, 100, 30);
     let panel = region_text(&buffer, state.regions.panel).join("\n");
     assert!(panel.contains("▸ alterar nota.txt"), "{panel}");
-    assert!(panel.contains("nota.txt +1 −1 · Ctrl+O abre"), "{panel}");
+    assert!(panel.contains("+1 −1 · "), "{panel}");
     assert!(!panel.contains("- dois"), "recolhido: {panel}");
     let footer = region_text(&buffer, state.regions.footer).join("");
     assert!(footer.contains("Ctrl+O Detalhes"), "{footer}");
@@ -4132,4 +4146,96 @@ fn the_bar_of_a_chat_tab_shows_the_limits_of_the_subscription() {
     let text = bar(&app);
     assert!(text.contains("Uso: sem "), "{text}");
     assert!(text.contains('%'), "{text}");
+}
+
+#[test]
+fn ctrl_c_interrupts_the_agent_that_is_answering() {
+    use crossterm::event::{KeyCode, KeyEvent};
+    let (mut app, mut events) = chat_app(100, 30);
+    let (_, state) = render(&app, 100, 30);
+    let ctrl_c = || Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    let ctrl_t = Event::Key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+    assert_eq!(map_event(ctrl_t, &app, &state), Some(Action::OpenLauncher));
+    // Em repouso, na entrada ele só limpa o rascunho.
+    assert_ne!(map_event(ctrl_c(), &app, &state), Some(Action::CancelTurn));
+    // "demorar" deixa o agente fictício respondendo.
+    send_prompt(&mut app, "demorar");
+    talk_until(&mut app, &mut events, "o turno começar", |app| {
+        app.turn_running()
+    });
+    assert_eq!(map_event(ctrl_c(), &app, &state), Some(Action::CancelTurn));
+    app.apply(Action::FocusNavigation);
+    assert_eq!(map_event(ctrl_c(), &app, &state), Some(Action::CancelTurn));
+    app.apply(Action::CancelTurn);
+    talk_until(&mut app, &mut events, "a interrupção", |app| {
+        active_state(app) == AgentState::Idle
+    });
+    assert_eq!(map_event(ctrl_c(), &app, &state), Some(Action::Quit));
+}
+
+#[test]
+fn the_wheel_scrolls_the_sidebar_without_changing_the_selection() {
+    let mut app = app(100, 30);
+    for _ in 0..19 {
+        new_chat(&mut app);
+    }
+    app.apply(Action::SelectRow(1));
+    let mut state = ViewState::default();
+    let draw = |app: &App, state: &mut ViewState| {
+        let mut terminal = Terminal::new(TestBackend::new(100, 14)).unwrap();
+        let theme = Theme::new(ColorDepth::TrueColor);
+        terminal
+            .draw(|frame| view::render(frame, app, &theme, state))
+            .unwrap();
+        region_text(terminal.backend().buffer(), state.regions.sidebar)
+    };
+    let first = draw(&app, &mut state);
+    assert!(first[2].starts_with("▌○ 01"), "{first:?}");
+
+    // A roda desce a lista sem trocar a seleção, até o último chat.
+    let over = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: state.regions.sidebar.x + 2,
+        row: state.regions.sidebar.y + 3,
+        modifiers: KeyModifiers::NONE,
+    });
+    let turn = map_event(over, &app, &state).expect("a roda rola a barra");
+    assert_eq!(turn, Action::ScrollSidebar(3));
+    for _ in 0..20 {
+        app.apply(Action::ScrollSidebar(3));
+        draw(&app, &mut state);
+    }
+    let last = draw(&app, &mut state);
+    assert!(last.last().unwrap().contains(" 20 "), "{last:?}");
+    assert!(!last.iter().any(|row| row.contains(" 01 ")), "{last:?}");
+    // Voltar a subir responde na hora.
+    app.apply(Action::ScrollSidebar(-3));
+    assert_ne!(draw(&app, &mut state), last);
+    // Mudar a seleção traz a lista até ela.
+    app.apply(Action::NextRow);
+    let back = draw(&app, &mut state);
+    assert!(back.iter().any(|row| row.starts_with("▌○ 02")), "{back:?}");
+}
+
+#[test]
+fn interrupting_brings_the_last_prompt_back_to_an_empty_input() {
+    let (mut app, mut events) = chat_app(100, 30);
+    let interrupt = |app: &mut App, events: &mut clt::app::Events| {
+        assert!(app.apply(Action::CancelTurn));
+        talk_until(app, events, "a interrupção", |app| {
+            active_state(app) == AgentState::Idle
+        });
+    };
+    let draft = |app: &App| app.draft().expect("chat").text().to_string();
+    send_prompt(&mut app, "demorar muito");
+    assert_eq!(draft(&app), "");
+    interrupt(&mut app, &mut events);
+    assert_eq!(draft(&app), "demorar muito");
+
+    // Com algo já escrito, o rascunho é do usuário.
+    app.apply(Action::Edit(EditOp::Clear));
+    send_prompt(&mut app, "demorar outra vez");
+    type_prompt(&mut app, "novo texto");
+    interrupt(&mut app, &mut events);
+    assert_eq!(draft(&app), "novo texto");
 }

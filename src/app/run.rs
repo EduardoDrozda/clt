@@ -67,6 +67,12 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
             last_frame = Some(Instant::now());
             redraw = false;
         }
+        if let Some(sequence) = app.take_clipboard() {
+            ui.send(&sequence).context("copiar para o terminal")?;
+        }
+        if app.take_ring() {
+            ui.ring().context("avisar o terminal")?;
+        }
         if app.should_quit() {
             return Ok(());
         }

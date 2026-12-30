@@ -115,6 +115,9 @@ pub enum Context {
     Tab,
     /// Um chat cuja aba ativa é de um agente.
     AgentTab,
+    /// Como [`Context::AgentTab`], ou um chat sem abas: ali o comando abre
+    /// antes o agente da tela inicial.
+    Agent,
 }
 
 impl Context {
@@ -125,7 +128,7 @@ impl Context {
             Context::Session => Some("requer uma sessão selecionada"),
             Context::Chat => Some("requer um chat selecionado"),
             Context::Tab => Some("requer uma aba aberta no chat selecionado"),
-            Context::AgentTab => Some("requer que a aba ativa seja de um agente"),
+            Context::AgentTab | Context::Agent => Some("requer que a aba ativa seja de um agente"),
         }
     }
 }

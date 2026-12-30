@@ -870,6 +870,8 @@ pub struct CodexDialect {
     /// O que foi escolhido e ainda não foi dito ao Codex: vai com o
     /// próximo turno, e vale dali em diante.
     changed: Vec<SettingKind>,
+    /// Pediu-se para interromper um turno que o Codex ainda não identificou.
+    interrupt: bool,
 }
 
 /// Um modelo da lista do Codex.
@@ -917,6 +919,7 @@ impl CodexDialect {
             model: String::new(),
             effort: String::new(),
             sandbox: String::new(),
+            interrupt: false,
             changed: Vec::new(),
         }
     }
@@ -1013,6 +1016,16 @@ impl CodexDialect {
         }
         self.changed.push(kind);
         out.event(Event::Settings(self.settings()));
+    }
+
+    /// Interrompe o turno que acaba de ganhar identificador, se foi pedido.
+    fn interrupt_if_asked(&mut self, out: &mut Out) {
+        if let Phase::Turn(Some(turn)) = &self.core.phase
+            && std::mem::take(&mut self.interrupt)
+        {
+            let params = json!({"threadId": self.core.session, "turnId": turn});
+            self.core.ask(Asked::Other, "turn/interrupt", params, out);
+        }
     }
 
     /// A conversa está aberta: os ajustes e, depois, o aviso.
@@ -1212,6 +1225,7 @@ impl Dialect for CodexDialect {
                         (&mut self.core.phase, result["turn"]["id"].as_str())
                     {
                         *turn = Some(id.to_string());
+                        self.interrupt_if_asked(out);
                     }
                 }
                 (Asked::Other | Asked::Set, _) => {}
@@ -1257,6 +1271,7 @@ impl Dialect for CodexDialect {
                     (&mut self.core.phase, params["turn"]["id"].as_str())
                 {
                     *turn = Some(id.to_string());
+                    self.interrupt_if_asked(out);
                 }
             }
             "item/agentMessage/delta" => out
@@ -1311,6 +1326,7 @@ impl Dialect for CodexDialect {
             Command::Prompt(prompt) => {
                 if self.core.may_prompt(out) {
                     self.core.phase = Phase::Turn(None);
+                    self.interrupt = false;
                     let mut content = vec![json!({"type": "text", "text": prompt.text})];
                     content.extend(
                         prompt
@@ -1351,9 +1367,8 @@ impl Dialect for CodexDialect {
                         let params = json!({"threadId": self.core.session, "turnId": turn});
                         self.core.ask(Asked::Other, "turn/interrupt", params, out);
                     }
-                    None => out.event(Event::Rejected(
-                        "o turno ainda não começou; tente de novo".to_string(),
-                    )),
+                    // Vai assim que o Codex disser qual é o turno.
+                    None => self.interrupt = true,
                 }
             }
             Command::Set { id, value } => {
@@ -1574,15 +1589,14 @@ mod tests {
         assert_eq!(out.send[0]["method"], "turn/start");
         assert_eq!(out.send[0]["params"]["input"][0]["text"], "oi");
 
-        // Antes de o Codex dizer qual é o turno, não há o que interromper.
+        // Antes de o Codex dizer qual é o turno, o pedido fica guardado.
         let mut early = Out::default();
         dialect.on_command(Command::Cancel, &mut early);
-        assert!(early.send.is_empty());
-        assert!(matches!(early.events.as_slice(), [Event::Rejected(_)]));
+        assert!(early.send.is_empty() && early.events.is_empty());
 
+        // Dito o turno, a interrupção segue sozinha.
         let mut out = Out::default();
         dialect.on_agent(&reply(4, json!({"turn": {"id": "turno-9"}})), &mut out);
-        dialect.on_command(Command::Cancel, &mut out);
         assert_eq!(out.send[0]["method"], "turn/interrupt");
         assert_eq!(
             out.send[0]["params"],

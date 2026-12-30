@@ -52,6 +52,10 @@ pub struct ViewState {
     pub regions: Regions,
     pub tab_hits: Vec<TabHit>,
     pub row_hits: Vec<RowHit>,
+    /// Quanto da roda sobre a barra lateral já foi aplicado.
+    pub sidebar_wheel: isize,
+    /// A seleção e a altura que a barra lateral já acompanhou.
+    pub sidebar_followed: (Option<usize>, usize),
     /// Primeira linha visível da barra lateral.
     pub sidebar_offset: usize,
     /// Primeira linha visual do rascunho visível na área de entrada.
@@ -384,9 +388,18 @@ fn footer(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
             &[
                 ("Enter", "Enviar"),
                 ("Alt+Enter", "Nova linha"),
-                ("Esc", "Navegação"),
+                (
+                    "Esc",
+                    if app.turn_running() {
+                        "Interromper"
+                    } else {
+                        "Navegação"
+                    },
+                ),
                 ("PgUp PgDn", "Rolar"),
                 ("Ctrl+O", "Detalhes"),
+                ("Ctrl+Y", "Copiar"),
+                ("Ctrl+T", "Nova aba"),
                 ("/", "Comandos"),
                 ("↑↓", "Histórico"),
             ],
@@ -575,7 +588,10 @@ fn themes(frame: &mut Frame, theme: &Theme, area: Rect, selected: usize) {
     let foot = inner.y + schemes.len() as u16 + 1;
     if foot < inner.y + inner.height {
         frame.render_widget(
-            Paragraph::new(Span::styled(" Enter usa o tema · /theme muda depois", dim)),
+            Paragraph::new(Span::styled(
+                " Enter usa o tema · /settings muda depois",
+                dim,
+            )),
             Rect::new(inner.x, foot, inner.width, 1),
         );
     }

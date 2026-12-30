@@ -13,6 +13,7 @@ pub mod chat;
 pub mod claude;
 pub mod fake;
 pub mod launch;
+pub mod options;
 pub mod usage;
 
 use std::ffi::OsString;

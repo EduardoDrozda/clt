@@ -114,7 +114,7 @@ pub fn below(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
             ));
             let installed = app.profile_installed(profile);
             let mut parts = vec![settings.provider.adapter().display_name().to_string()];
-            parts.extend(settings.summary());
+            parts.extend(app.home_summary(profile));
             if app
                 .chosen_default_agent()
                 .is_some_and(|chosen| chosen.id == profile.id)

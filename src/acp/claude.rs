@@ -122,6 +122,18 @@ impl ClaudeDialect {
             .or_else(|| self.models.iter().find(|model| model.value == "default"))
     }
 
+    /// O nome de um modelo. O `default` é um apelido do CLI: aparece como o
+    /// modelo que ele é.
+    fn shown_name(&self, model: &Model) -> String {
+        if model.value != "default" || model.resolved.is_empty() {
+            return model.name.clone();
+        }
+        self.models
+            .iter()
+            .find(|other| other.value != "default" && other.resolved == model.resolved)
+            .map_or_else(|| model.resolved.clone(), |other| other.name.clone())
+    }
+
     fn settings(&self) -> Vec<Setting> {
         let mut settings = Vec::new();
         if !self.models.is_empty() {
@@ -133,7 +145,7 @@ impl ClaudeDialect {
                 choices: self
                     .models
                     .iter()
-                    .map(|model| (model.value.clone(), model.name.clone()))
+                    .map(|model| (model.value.clone(), self.shown_name(model)))
                     .collect(),
             });
         }

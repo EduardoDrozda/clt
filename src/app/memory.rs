@@ -2,7 +2,7 @@
 //!
 //! O que é a memória e como ela é lida está em [`crate::memory`]. Aqui fica
 //! o que a aplicação faz com ela: o aviso entregue a cada agente aberto, as
-//! janelas `/memory` e `/context`, a busca e as referências que vão para a
+//! janelas `/memory` e de contexto em `/usage`, a busca e as referências que vão para a
 //! área de entrada.
 //!
 //! Nada daqui envia a um agente o conteúdo de um arquivo de memória. O
@@ -15,7 +15,7 @@ use std::process::Command;
 use std::time::SystemTime;
 
 use super::palette::InfoLine;
-use super::usage::{context_rows, muted, note, paragraph, row};
+use super::usage::{muted, note, paragraph, row};
 use super::{App, NoticeLevel};
 use crate::agents::LaunchMode;
 use crate::agents::profile::{MemoryNotice, ProfileSettings, secret_shape};
@@ -26,6 +26,7 @@ use crate::config::settings::Key;
 use crate::memory::notice::{self, size_text};
 use crate::memory::{self, Index, Matching, estimate_tokens, plain_line};
 use crate::sessions::Timestamp;
+use crate::terminal::TerminalId;
 
 /// Quantos resultados uma busca mostra.
 pub const MAX_RESULTS: usize = 8;
@@ -265,7 +266,7 @@ impl App {
         note(
             &mut lines,
             "O aviso vai pelo canal das instruções do perfil. Onde elas são a 1ª mensagem da \
-             conversa (Antigravity), ele só vai com um perfil que tenha instruções. /context \
+             conversa (Antigravity), ele só vai com um perfil que tenha instruções. /usage \
              mostra o que o CLT pediu ao CLI do agente da aba ativa.",
         );
         lines.push(InfoLine::Blank);
@@ -521,32 +522,18 @@ impl App {
         Ok(())
     }
 
-    // -- /context ----------------------------------------------------------------
+    // -- contexto ---------------------------------------------------------------
 
-    /// `/context`: o que ocupa o contexto do agente da aba ativa, até onde
-    /// o CLI informa, e o que o CLT entregou a ele ao abri-lo.
-    pub(super) fn show_context(&mut self) -> Result<(), String> {
-        let lines = self.context_lines()?;
-        self.show_info("Contexto do agente".to_string(), lines);
-        Ok(())
-    }
-
-    fn context_lines(&self) -> Result<Vec<InfoLine>, String> {
-        let tab = self
-            .active_tab()
-            .ok_or_else(|| "nenhuma aba aberta".to_string())?;
-        let agent = tab
-            .agent
-            .as_ref()
-            .ok_or_else(|| format!("{} não é um agente", tab.label))?;
+    /// O que o CLT entregou ao agente ao abri-lo, para a janela de `/usage`.
+    pub(super) fn asked_lines(&self, id: TerminalId) -> Vec<InfoLine> {
+        let Some((_, tab)) = self.find_tab(id) else {
+            return Vec::new();
+        };
+        let Some(agent) = tab.agent.as_ref() else {
+            return Vec::new();
+        };
         let adapter = agent.provider.adapter();
-        let mut lines = vec![InfoLine::Heading(format!(
-            "{} · {}",
-            tab.label,
-            adapter.display_name()
-        ))];
-        context_rows(&agent.tracking, &mut lines);
-
+        let mut lines = Vec::new();
         lines.push(InfoLine::Blank);
         lines.push(InfoLine::Heading(
             "O que o CLT pediu ao CLI ao abrir".to_string(),
@@ -639,7 +626,7 @@ impl App {
             "/memory consolidate prepara o pedido para o agente registrar na memória do \
              projeto o que vale para depois — antes de limpar.",
         );
-        Ok(lines)
+        lines
     }
 }
 
