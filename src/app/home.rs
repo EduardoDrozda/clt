@@ -85,11 +85,13 @@ impl App {
     /// roda `line` quando a conversa estiver aberta (é o agente que diz os
     /// modelos, os esforços e os modos que oferece).
     pub(super) fn open_home_agent_then(&mut self, line: String) -> Result<(), String> {
-        let index = self.chat_index().ok_or("selecione um chat")?;
+        let index = self
+            .chat_index()
+            .ok_or(crate::tr!("select a chat", "selecione um chat"))?;
         let profile = self
             .home_agent()
             .cloned()
-            .ok_or("nenhum perfil de agente")?;
+            .ok_or(crate::tr!("no agent profile", "nenhum perfil de agente"))?;
         let terminal = self.launch_profile(index, &profile, LaunchMode::New, true)?;
         let line = line.trim().to_string();
         if self.talks.contains_key(&terminal) {
@@ -143,17 +145,31 @@ impl App {
                 .set_setting(DEFAULT_AGENT, &id.0.to_string(), Timestamp::now()),
             None => self.store.unset_setting(DEFAULT_AGENT),
         };
-        saved.map_err(|error| format!("agente padrão: não foi gravado — {error}"))?;
+        saved.map_err(|error| {
+            crate::trf!(
+                "default agent: not saved — {error}",
+                "agente padrão: não foi gravado — {error}"
+            )
+        })?;
         self.settings.set_default_agent(id.map(|id| id.0));
         // A escolha feita na tela inicial dá lugar ao padrão novo.
         self.home_choice = None;
         let said = match self.default_agent() {
-            Some(profile) if id.is_some() => format!("agente padrão: {}", profile.settings.name),
-            Some(profile) => format!(
+            Some(profile) if id.is_some() => crate::trf!(
+                "default agent: {}",
+                "agente padrão: {}",
+                profile.settings.name
+            ),
+            Some(profile) => crate::trf!(
+                "default agent: the first installed ({})",
                 "agente padrão: o primeiro instalado ({})",
                 profile.settings.name
             ),
-            None => "agente padrão: nenhum perfil existe".to_string(),
+            None => crate::tr!(
+                "default agent: no profile exists",
+                "agente padrão: nenhum perfil existe"
+            )
+            .to_string(),
         };
         self.notify(said, NoticeLevel::Info);
         Ok(())
@@ -164,7 +180,10 @@ impl App {
     pub(super) fn submit_home(&mut self, index: usize, text: String, typed: &str) -> bool {
         let Some(profile) = self.home_agent().cloned() else {
             self.notify(
-                "nenhum perfil de agente: crie um no seletor (Esc, n, a)",
+                crate::tr!(
+                    "no agent profile: create one in the picker (Esc, n, a)",
+                    "nenhum perfil de agente: crie um no seletor (Esc, n, a)"
+                ),
                 NoticeLevel::Info,
             );
             return true;
@@ -194,7 +213,10 @@ impl App {
                 });
                 self.first_wake = Some(Instant::now() + FIRST_TICK);
                 self.notify(
-                    format!("{name}: abrindo — o prompt segue quando o agente estiver pronto"),
+                    crate::trf!(
+                        "{name}: opening — the prompt is sent when the agent is ready",
+                        "{name}: abrindo — o prompt segue quando o agente estiver pronto"
+                    ),
                     NoticeLevel::Info,
                 );
             }
@@ -221,14 +243,20 @@ impl App {
         for pending in std::mem::take(&mut self.first_prompts) {
             let label = self
                 .tab_label(pending.terminal)
-                .unwrap_or("agente")
+                .unwrap_or(crate::tr!("agent", "agente"))
                 .to_string();
             let terminal = self
                 .manager
                 .get(pending.terminal)
                 .filter(|terminal| terminal.is_running());
             let failure = match terminal {
-                None => Some("o agente encerrou antes de receber o prompt".to_string()),
+                None => Some(
+                    crate::tr!(
+                        "the agent exited before receiving the prompt",
+                        "o agente encerrou antes de receber o prompt"
+                    )
+                    .to_string(),
+                ),
                 Some(terminal) => {
                     // Pronto por indício: já escreveu algo e a tela parou.
                     // Um prompt de várias linhas espera a colagem
@@ -240,7 +268,13 @@ impl App {
                     if ready {
                         terminal.submit(&pending.text).err().map(|e| e.to_string())
                     } else if now.duration_since(pending.opened) >= FIRST_LIMIT {
-                        Some("o agente não ficou pronto para receber o prompt".to_string())
+                        Some(
+                            crate::tr!(
+                                "the agent did not become ready to receive the prompt",
+                                "o agente não ficou pronto para receber o prompt"
+                            )
+                            .to_string(),
+                        )
                     } else {
                         self.first_prompts.push(pending);
                         continue;
@@ -260,7 +294,10 @@ impl App {
                     chat.draft.set_text(&pending.typed);
                 }
                 self.notify(
-                    format!("{label}: {why} — ele voltou para a área de entrada"),
+                    crate::trf!(
+                        "{label}: {why} — it went back to the input area",
+                        "{label}: {why} — ele voltou para a área de entrada"
+                    ),
                     NoticeLevel::Error,
                 );
             }
@@ -323,6 +360,7 @@ impl App {
         if let Err(message) = self.change_setting(Key::Theme, name) {
             self.notify(message, NoticeLevel::Error);
         }
+        self.offer_team();
         true
     }
 
@@ -336,13 +374,17 @@ impl App {
             // Se não der para gravar, a janela volta na próxima abertura.
             let _ = self.change_setting(Key::Theme, kept);
             self.notify(
-                "tema: fica o padrão — /settings theme muda quando quiser",
+                crate::tr!(
+                    "theme: keeping the default — /settings theme changes it anytime",
+                    "tema: fica o padrão — /settings theme muda quando quiser"
+                ),
                 NoticeLevel::Info,
             );
         }
         if self.mode == Mode::Terminal && !self.can_focus_terminal() {
             self.mode = Mode::Navigation;
         }
+        self.offer_team();
         true
     }
 }

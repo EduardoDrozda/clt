@@ -12,12 +12,15 @@ use crate::agents::catalog::{EffortEntry, MAX_EFFORTS, MAX_MODELS, ModelEntry};
 use crate::agents::usage::{MAX_DESCRIPTION, MAX_NAME, clean};
 
 pub fn parse(output: &str) -> Result<Vec<ModelEntry>, String> {
-    let value: Value =
-        serde_json::from_str(output).map_err(|_| "a resposta não é JSON".to_string())?;
+    let value: Value = serde_json::from_str(output)
+        .map_err(|_| crate::tr!("the answer is not JSON", "a resposta não é JSON").to_string())?;
     let models = value
         .get("models")
         .and_then(Value::as_array)
-        .ok_or("a resposta não tem a lista de modelos")?;
+        .ok_or(crate::tr!(
+            "the answer has no model list",
+            "a resposta não tem a lista de modelos"
+        ))?;
     let text = |value: &Value, key: &str, max: usize| {
         value
             .get(key)
@@ -59,7 +62,9 @@ pub fn parse(output: &str) -> Result<Vec<ModelEntry>, String> {
         .take(MAX_MODELS)
         .collect();
     if entries.is_empty() {
-        return Err("a lista de modelos veio vazia".to_string());
+        return Err(
+            crate::tr!("the model list came empty", "a lista de modelos veio vazia").to_string(),
+        );
     }
     Ok(entries)
 }

@@ -19,7 +19,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::palette::InfoLine;
 use super::persist::HISTORY_SHOWN;
-use super::{App, Overlay, Tab, UNAVAILABLE};
+use super::{App, Overlay, Tab, unavailable};
 use crate::acp::usage::{Level, Snapshot, Sources};
 use crate::agents::catalog::ModelEntry;
 use crate::agents::usage::{Limit, grouped, percent, span};
@@ -91,7 +91,11 @@ pub(super) enum Answer {
 /// ela a pergunta ficaria "em andamento" para sempre, e ninguém a repetiria.
 fn guarded(limits: bool, ask: impl FnOnce() -> Answer) -> Answer {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask)).unwrap_or_else(|_| {
-        let why = "falha interna ao perguntar ao CLI".to_string();
+        let why = crate::tr!(
+            "internal failure while asking the CLI",
+            "falha interna ao perguntar ao CLI"
+        )
+        .to_string();
         if limits {
             Answer::Limits(Err(why))
         } else {
@@ -433,6 +437,59 @@ impl App {
         self.start_query(target, false);
     }
 
+    /// Dá ao formulário de perfil aberto a lista de modelos do CLI escolhido
+    /// nele, perguntando-a se ninguém perguntou. Nenhum prompt é enviado.
+    pub(super) fn feed_profile_form(&mut self) {
+        let Overlay::Form(form) = &mut self.overlay else {
+            return;
+        };
+        let Some(form) = form.profile_mut() else {
+            return;
+        };
+        form.set_roles(self.roles.iter().map(|role| role.name.clone()).collect());
+        let settings = form.settings();
+        let wanted = form.wants_models();
+        let adapter = settings.provider.adapter();
+        if adapter.models_query().is_none() {
+            return;
+        }
+        let path = self.agent_search_path();
+        let home = std::env::var_os("HOME");
+        let Ok(executable) = settings.resolve_executable(path.as_deref(), home.as_deref()) else {
+            return;
+        };
+        let key = QueryKey {
+            provider: settings.provider,
+            executable,
+            env: settings.env_vars().unwrap_or_default(),
+        };
+        if wanted && !self.catalogs.contains_key(&key) {
+            self.catalogs.insert(key.clone(), Lookup::Loading);
+            let target = Target {
+                key: key.clone(),
+                cwd: self.start_dir.clone(),
+            };
+            self.start_query(target, false);
+        }
+        let (models, status) = match self.catalogs.get(&key) {
+            Some(Lookup::Ready(models)) => (models.clone(), None),
+            Some(Lookup::Loading) => (
+                Vec::new(),
+                Some(crate::tr!("reading the models…", "lendo os modelos…").to_string()),
+            ),
+            Some(Lookup::Failed(_)) => (
+                Vec::new(),
+                Some(crate::tr!("the CLI did not list them", "o CLI não listou").to_string()),
+            ),
+            None => (Vec::new(), None),
+        };
+        if let Overlay::Form(form) = &mut self.overlay
+            && let Some(form) = form.profile_mut()
+        {
+            form.set_models(models, status);
+        }
+    }
+
     /// Pede ao CLI da aba ativa os limites da conta, se ele tem um comando
     /// para isso e a última resposta já não é recente.
     fn want_limits(&mut self) {
@@ -469,7 +526,11 @@ impl App {
             home.as_ref().map(|home| home.join("usage-probe")),
         );
         if sources.codex.is_none() && sources.claude.is_none() && sources.antigravity.is_none() {
-            let why = "nenhum adaptador ACP nem o agy foram encontrados no PATH".to_string();
+            let why = crate::tr!(
+                "neither an ACP adapter nor agy was found in PATH",
+                "nenhum adaptador ACP nem o agy foram encontrados no PATH"
+            )
+            .to_string();
             self.subscriptions = Some((Lookup::Failed(why), Instant::now()));
             return;
         }
@@ -495,7 +556,10 @@ impl App {
                 });
             });
         if let Err(error) = spawned {
-            let why = format!("não foi possível ler as assinaturas: {error}");
+            let why = crate::trf!(
+                "could not read the subscriptions: {error}",
+                "não foi possível ler as assinaturas: {error}"
+            );
             self.subscriptions = Some((Lookup::Failed(why), Instant::now()));
         }
     }
@@ -533,8 +597,8 @@ impl App {
                 let used = window.used_permille?;
                 let kind = if window.label.contains("5 h") {
                     "5h".to_string()
-                } else if window.label.contains("semanal") {
-                    "sem".to_string()
+                } else if window.label.contains("semanal") || window.label.contains("weekly") {
+                    crate::tr!("wk", "sem").to_string()
                 } else {
                     window.label.chars().take(12).collect()
                 };
@@ -542,6 +606,7 @@ impl App {
                 let group = window.group.trim();
                 let general = group.is_empty()
                     || group == "Plano"
+                    || group == "Plan"
                     || group.eq_ignore_ascii_case(provider.key());
                 let name = if general {
                     kind
@@ -557,15 +622,23 @@ impl App {
 
     /// As assinaturas na janela de uso: uma barra por limite.
     fn subscription_lines(&self, lines: &mut Vec<InfoLine>) {
-        lines.push(InfoLine::Heading("Assinaturas".to_string()));
+        lines.push(InfoLine::Heading(
+            crate::tr!("Subscriptions", "Assinaturas").to_string(),
+        ));
         let snapshot = match &self.subscriptions {
             Some((Lookup::Ready(snapshot), _)) => snapshot,
             Some((Lookup::Failed(why), _)) => {
-                note(lines, &format!("{UNAVAILABLE}: {why}"));
+                note(lines, &format!("{nd}: {why}", nd = unavailable()));
                 return;
             }
             _ => {
-                note(lines, "lendo o uso das assinaturas…");
+                note(
+                    lines,
+                    crate::tr!(
+                        "reading subscription usage…",
+                        "lendo o uso das assinaturas…"
+                    ),
+                );
                 return;
             }
         };
@@ -575,7 +648,7 @@ impl App {
                 agent
                     .plan
                     .clone()
-                    .unwrap_or_else(|| UNAVAILABLE.to_string()),
+                    .unwrap_or_else(|| unavailable().to_string()),
             ));
             for window in &agent.windows {
                 // O aviso vem primeiro: numa janela estreita, é o fim da
@@ -586,7 +659,11 @@ impl App {
                     .into_iter()
                     .collect();
                 if let Some(at) = window.resets_at {
-                    said.push(format!("volta em {}", span(at - snapshot.read_at)));
+                    said.push(crate::trf!(
+                        "resets in {}",
+                        "volta em {}",
+                        span(at - snapshot.read_at)
+                    ));
                 }
                 lines.push(InfoLine::Meter {
                     label: format!("  {}", window.name()),
@@ -595,13 +672,19 @@ impl App {
                 });
             }
             if let Some(credits) = &agent.credits {
-                lines.push(muted("  créditos", credits.clone()));
+                lines.push(muted(
+                    crate::tr!("  credits", "  créditos"),
+                    credits.clone(),
+                ));
             }
             if let Some(extra) = &agent.extra_usage {
-                lines.push(muted("  uso extra", extra.clone()));
+                lines.push(muted(
+                    crate::tr!("  extra usage", "  uso extra"),
+                    extra.clone(),
+                ));
             }
             if let Some(why) = &agent.note {
-                note(lines, &format!("{UNAVAILABLE}: {why}"));
+                note(lines, &format!("{nd}: {why}", nd = unavailable()));
             }
         }
     }
@@ -641,7 +724,10 @@ impl App {
                 });
             });
         if let Err(error) = spawned {
-            let why = format!("não foi possível perguntar ao CLI: {error}");
+            let why = crate::trf!(
+                "could not ask the CLI: {error}",
+                "não foi possível perguntar ao CLI: {error}"
+            );
             if limits {
                 self.limits
                     .insert(key, (Lookup::Failed(why), Instant::now()));
@@ -690,6 +776,7 @@ impl App {
         // comandos e a janela de uso.
         self.palette_refreshed(picked);
         self.refresh_usage_window();
+        self.feed_profile_form();
         true
     }
 
@@ -718,8 +805,8 @@ impl App {
         self.want_limits();
         self.want_subscriptions();
         let title = match &active {
-            Some((_, label)) => format!("Uso — {label}"),
-            None => "Uso".to_string(),
+            Some((_, label)) => crate::trf!("Usage — {label}", "Uso — {label}"),
+            None => crate::tr!("Usage", "Uso").to_string(),
         };
         let lines = self.usage_lines(active.as_ref().map(|(id, _)| *id));
         self.show_info(title, lines);
@@ -751,7 +838,10 @@ impl App {
             Some((_, tab)) => self.tab_usage(tab, &mut lines),
             None => paragraph(
                 &mut lines,
-                "Selecione uma aba de agente para ver o uso dela em detalhe.",
+                crate::tr!(
+                    "Select an agent tab to see its usage in detail.",
+                    "Selecione uma aba de agente para ver o uso dela em detalhe."
+                ),
             ),
         }
         if let Some(id) = of {
@@ -761,7 +851,9 @@ impl App {
         lines.push(InfoLine::Blank);
         self.subscription_lines(&mut lines);
         lines.push(InfoLine::Blank);
-        lines.push(InfoLine::Heading("Agentes abertos".to_string()));
+        lines.push(InfoLine::Heading(
+            crate::tr!("Open agents", "Agentes abertos").to_string(),
+        ));
         let mut any = false;
         for chat in &self.chats {
             for tab in chat.tabs.iter().filter(|tab| tab.agent.is_some()) {
@@ -771,12 +863,13 @@ impl App {
                 };
                 let model = agent
                     .model_shown()
-                    .map_or_else(|| UNAVAILABLE.to_string(), |(model, _)| model);
-                let brief = |text: Option<String>| text.unwrap_or_else(|| UNAVAILABLE.to_string());
+                    .map_or_else(|| unavailable().to_string(), |(model, _)| model);
+                let brief =
+                    |text: Option<String>| text.unwrap_or_else(|| unavailable().to_string());
                 // Uma aba guardada não tem processo: os números dela estão
                 // nas execuções anteriores do chat.
                 let saved = if tab.saved.is_some() {
-                    " (guardada)"
+                    crate::tr!(" (saved)", " (guardada)")
                 } else {
                     ""
                 };
@@ -786,7 +879,8 @@ impl App {
                 ));
                 lines.push(row(
                     String::new(),
-                    format!(
+                    crate::trf!(
+                        "context {} · {}",
                         "contexto {} · {}",
                         brief(agent.tracking.context_brief()),
                         brief(agent.tracking.tokens_brief())
@@ -795,14 +889,20 @@ impl App {
             }
         }
         if !any {
-            paragraph(&mut lines, "Nenhum agente aberto.");
+            paragraph(
+                &mut lines,
+                crate::tr!("No open agent.", "Nenhum agente aberto."),
+            );
         }
         self.history_lines(&mut lines);
         lines.push(InfoLine::Blank);
         paragraph(
             &mut lines,
-            "Valores de quando esta janela foi aberta. Cada execução anterior traz o que o \
-             CLI informou até ela terminar; nada é somado entre execuções nem entre provedores.",
+            crate::tr!(
+                "Values from when this window was opened. Each earlier run carries what the CLI reported until it ended; nothing is summed across runs or providers.",
+                "Valores de quando esta janela foi aberta. Cada execução anterior traz o que o \
+             CLI informou até ela terminar; nada é somado entre execuções nem entre provedores."
+            ),
         );
         lines
     }
@@ -836,35 +936,41 @@ impl App {
             .filter(|record| !running.contains(&record.id))
             .collect();
         lines.push(InfoLine::Blank);
-        lines.push(InfoLine::Heading(format!(
+        lines.push(InfoLine::Heading(crate::trf!(
+            "Earlier runs — chat {:02}",
             "Execuções anteriores — chat {:02}",
             chat.id()
         )));
         if ended.is_empty() {
-            paragraph(lines, "Nenhuma execução de agente terminou neste chat.");
+            paragraph(
+                lines,
+                crate::tr!(
+                    "No agent run has ended in this chat.",
+                    "Nenhuma execução de agente terminou neste chat."
+                ),
+            );
             return;
         }
         let now = Timestamp::now();
         for record in ended.iter().take(HISTORY_SHOWN) {
             let model = match record.model_shown() {
                 Some((model, true)) => model.to_string(),
-                Some((model, false)) => format!("{model} (perfil)"),
-                None => format!("modelo {UNAVAILABLE}"),
+                Some((model, false)) => crate::trf!("{model} (profile)", "{model} (perfil)"),
+                None => crate::trf!("model {nd}", "modelo {nd}", nd = unavailable()),
             };
-            let tokens = record
-                .seen
-                .tokens
-                .as_ref()
-                .map_or_else(|| format!("tokens {UNAVAILABLE}"), |tokens| tokens.brief());
+            let tokens = record.seen.tokens.as_ref().map_or_else(
+                || format!("tokens {nd}", nd = unavailable()),
+                |tokens| tokens.brief(),
+            );
             lines.push(row(record.label.clone(), format!("{model} · {tokens}")));
             // Duas linhas curtas: a janela não quebra linhas sozinha, e uma
             // só não caberia ao lado de um rótulo comprido.
             let mut about = vec![record.started_at.ago(now)];
             if let Some(seconds) = record.seconds() {
-                about.push(format!("durou {}", span(seconds)));
+                about.push(crate::trf!("lasted {}", "durou {}", span(seconds)));
             }
             if let Some(session) = record.session_short() {
-                about.push(format!("conversa {session}"));
+                about.push(crate::trf!("conversation {session}", "conversa {session}"));
             }
             lines.push(muted("", about.join(" · ")));
             if let Some(ending) = &record.ending {
@@ -874,7 +980,10 @@ impl App {
         if ended.len() > HISTORY_SHOWN {
             paragraph(
                 lines,
-                &format!("São mostradas as {HISTORY_SHOWN} execuções mais recentes."),
+                &crate::trf!(
+                    "The {HISTORY_SHOWN} most recent runs are shown.",
+                    "São mostradas as {HISTORY_SHOWN} execuções mais recentes."
+                ),
             );
         }
     }
@@ -890,19 +999,22 @@ impl App {
         let terminal = self.manager.get(tab.terminal);
         let running = terminal.is_some_and(Terminal::is_running);
         let now = Timestamp::now();
-        let nd = || UNAVAILABLE.to_string();
+        let nd = || unavailable().to_string();
         let sourced = |shown: Option<(String, Source)>| match shown {
             Some((value, source)) => format!("{} ({})", plain_effort(&value), source.label()),
-            None => UNAVAILABLE.to_string(),
+            None => unavailable().to_string(),
         };
 
         // -- o agente
-        lines.push(InfoLine::Heading("Agente".to_string()));
+        lines.push(InfoLine::Heading(crate::tr!("Agent", "Agente").to_string()));
         lines.push(row(
-            "Perfil",
+            crate::tr!("Profile", "Perfil"),
             format!("{} · {}", agent.profile_name, adapter.display_name()),
         ));
-        lines.push(row("Modelo", sourced(agent.model_shown())));
+        lines.push(row(
+            crate::tr!("Model", "Modelo"),
+            sourced(agent.model_shown()),
+        ));
         // O identificador exato do modelo, quando o título só traz o nome.
         let exact = tracking
             .usage
@@ -914,106 +1026,160 @@ impl App {
                 format!("{exact} ({})", Source::SessionFile.label()),
             ));
         }
-        lines.push(row("Esforço", sourced(agent.effort_shown())));
+        lines.push(row(
+            crate::tr!("Effort", "Esforço"),
+            sourced(agent.effort_shown()),
+        ));
         let session = match (&tracking.session, tracking.session_whole) {
             (Some(id), true) => id.clone(),
-            (Some(id), false) => format!("{id}… (só o começo)"),
+            (Some(id), false) => crate::trf!("{id}… (start only)", "{id}… (só o começo)"),
             (None, _) => nd(),
         };
-        lines.push(row("Sessão nativa", session));
+        lines.push(row(crate::tr!("Native session", "Sessão nativa"), session));
         let since = |from: Timestamp, to: Timestamp| span(to.0.saturating_sub(from.0) / 1000);
         let time = match (running, tab.meter.ended_at) {
-            (true, _) => format!("em execução há {}", since(agent.started_at, now)),
-            (false, Some(ended)) => format!(
+            (true, _) => crate::trf!(
+                "running for {}",
+                "em execução há {}",
+                since(agent.started_at, now)
+            ),
+            (false, Some(ended)) => crate::trf!(
+                "ran for {}; ended {} ago",
                 "executou por {}; encerrou há {}",
                 since(agent.started_at, ended),
                 since(ended, now)
             ),
-            (false, None) => format!("aberto há {}; encerrado", since(agent.started_at, now)),
+            (false, None) => crate::trf!(
+                "opened {} ago; ended",
+                "aberto há {}; encerrado",
+                since(agent.started_at, now)
+            ),
         };
-        lines.push(row("Tempo", time));
+        lines.push(row(crate::tr!("Time", "Tempo"), time));
 
         // -- tokens
         lines.push(InfoLine::Blank);
-        lines.push(InfoLine::Heading("Consumo de tokens".to_string()));
+        lines.push(InfoLine::Heading(
+            crate::tr!("Token consumption", "Consumo de tokens").to_string(),
+        ));
         paragraph(
             lines,
-            "Contagens feitas pelo próprio CLI. Não são, por si, um valor cobrado: \
-             em uma assinatura, contam para os limites dela.",
+            crate::tr!(
+                "Counts made by the CLI itself. They are not, by themselves, a charged amount: on a subscription, they count toward its limits.",
+                "Contagens feitas pelo próprio CLI. Não são, por si, um valor cobrado: \
+             em uma assinatura, contam para os limites dela."
+            ),
         );
         let usage = tracking.usage.as_ref().filter(|usage| usage.counted);
         let reported = tracking.reported.as_ref();
         if let Some(usage) = usage {
             let tokens = &usage.tokens;
-            lines.push(row("Entrada", grouped(tokens.input)));
+            lines.push(row(crate::tr!("Input", "Entrada"), grouped(tokens.input)));
             if let Some(read) = tokens.cache_read {
-                lines.push(row("  lidos do cache", grouped(read)));
+                lines.push(row(
+                    crate::tr!("  read from cache", "  lidos do cache"),
+                    grouped(read),
+                ));
             }
             if let Some(written) = tokens.cache_write {
-                lines.push(row("  gravados no cache", grouped(written)));
+                lines.push(row(
+                    crate::tr!("  written to cache", "  gravados no cache"),
+                    grouped(written),
+                ));
             }
-            lines.push(row("Saída", grouped(tokens.output)));
+            lines.push(row(crate::tr!("Output", "Saída"), grouped(tokens.output)));
             if let Some(reasoning) = tokens.reasoning {
-                lines.push(row("  de raciocínio", grouped(reasoning)));
+                lines.push(row(
+                    crate::tr!("  reasoning", "  de raciocínio"),
+                    grouped(reasoning),
+                ));
             }
             if usage.responses > 0 {
-                lines.push(row("Respostas contadas", grouped(usage.responses)));
+                lines.push(row(
+                    crate::tr!("Responses counted", "Respostas contadas"),
+                    grouped(usage.responses),
+                ));
             }
         } else if let Some((input, output)) =
             reported.and_then(|r| Some((r.tokens_in.as_ref()?, r.tokens_out.as_ref()?)))
         {
-            let rounded = |text: &str| format!("{text} (arredondado pelo CLI)");
-            lines.push(row("Entrada", rounded(input)));
-            lines.push(row("Saída", rounded(output)));
+            let rounded = |text: &str| {
+                crate::trf!(
+                    "{text} (rounded by the CLI)",
+                    "{text} (arredondado pelo CLI)"
+                )
+            };
+            lines.push(row(crate::tr!("Input", "Entrada"), rounded(input)));
+            lines.push(row(crate::tr!("Output", "Saída"), rounded(output)));
             // O total que o Codex chama de "usado": entrada que não veio do
             // cache, mais a saída.
             if let Some(used) = reported.and_then(|r| r.tokens_used.as_ref()) {
-                lines.push(row("Entrada sem cache + saída", rounded(used)));
+                lines.push(row(
+                    crate::tr!("Uncached input + output", "Entrada sem cache + saída"),
+                    rounded(used),
+                ));
             }
         } else {
-            lines.push(muted("Entrada", nd()));
-            lines.push(muted("Saída", nd()));
+            lines.push(muted(crate::tr!("Input", "Entrada"), nd()));
+            lines.push(muted(crate::tr!("Output", "Saída"), nd()));
         }
         context_rows(tracking, lines);
         if let Some(why) = self.why_no_numbers(tab) {
-            paragraph(lines, &format!("{UNAVAILABLE}: {why}."));
+            paragraph(lines, &format!("{nd}: {why}.", nd = unavailable()));
         } else if tab.meter.cursor.behind {
             paragraph(
                 lines,
-                "O arquivo desta sessão cresceu e ainda está sendo lido: os números acima \
-                 são da leitura anterior.",
+                crate::tr!(
+                    "This session's file grew and is still being read: the numbers above are from the previous read.",
+                    "O arquivo desta sessão cresceu e ainda está sendo lido: os números acima \
+                 são da leitura anterior."
+                ),
             );
         }
 
         // -- limites
         lines.push(InfoLine::Blank);
-        lines.push(InfoLine::Heading("Limites da assinatura".to_string()));
+        lines.push(InfoLine::Heading(
+            crate::tr!("Subscription limits", "Limites da assinatura").to_string(),
+        ));
         self.limit_lines(tab, lines, now);
 
         // -- cobrança e estimativas
         lines.push(InfoLine::Blank);
-        lines.push(InfoLine::Heading("Consumo faturado por API".to_string()));
+        lines.push(InfoLine::Heading(
+            crate::tr!("API-billed consumption", "Consumo faturado por API").to_string(),
+        ));
         paragraph(
             lines,
-            &format!(
-                "{UNAVAILABLE}: nenhuma fonte lida pelo CLT informa valores cobrados. Com \
-                 uma chave de API, quem informa a cobrança é o provedor."
+            &crate::trf!(
+                "{nd}: no source CLT reads reports charged amounts. With an API key, the provider is the one that reports billing.",
+                "{nd}: nenhuma fonte lida pelo CLT informa valores cobrados. Com \
+                 uma chave de API, quem informa a cobrança é o provedor.",
+                nd = unavailable()
             ),
         );
         lines.push(InfoLine::Blank);
-        lines.push(InfoLine::Heading("Estimativa de custo".to_string()));
+        lines.push(InfoLine::Heading(
+            crate::tr!("Cost estimate", "Estimativa de custo").to_string(),
+        ));
         paragraph(
             lines,
-            &format!(
-                "{UNAVAILABLE}: o CLT não estima custo. Nenhuma fonte que ele lê informa \
-                 preços, e tokens consumidos não são necessariamente um valor cobrado."
+            &crate::trf!(
+                "{nd}: CLT does not estimate cost. No source it reads reports prices, and consumed tokens are not necessarily a charged amount.",
+                "{nd}: o CLT não estima custo. Nenhuma fonte que ele lê informa \
+                 preços, e tokens consumidos não são necessariamente um valor cobrado.",
+                nd = unavailable()
             ),
         );
 
         // -- esta máquina
         lines.push(InfoLine::Blank);
         lines.push(InfoLine::Heading(
-            "Uso local (medido nesta máquina)".to_string(),
+            crate::tr!(
+                "Local usage (measured on this machine)",
+                "Uso local (medido nesta máquina)"
+            )
+            .to_string(),
         ));
         let local = terminal
             .filter(|_| running)
@@ -1021,49 +1187,87 @@ impl App {
             .and_then(local_use::tree_use);
         match local {
             Some(local) => {
-                lines.push(row("Processos", local.processes.to_string()));
                 lines.push(row(
-                    "Memória residente",
+                    crate::tr!("Processes", "Processos"),
+                    local.processes.to_string(),
+                ));
+                lines.push(row(
+                    crate::tr!("Resident memory", "Memória residente"),
                     format!("{} MiB", tenths(local.rss_bytes, 1024 * 1024)),
                 ));
                 lines.push(row(
-                    "Processador",
-                    format!("{} s desde a abertura", tenths(local.cpu_millis, 1000)),
+                    crate::tr!("Processor", "Processador"),
+                    crate::trf!(
+                        "{} s since opening",
+                        "{} s desde a abertura",
+                        tenths(local.cpu_millis, 1000)
+                    ),
                 ));
             }
             None if running => paragraph(
                 lines,
-                &format!("{UNAVAILABLE}: não foi possível ler os processos desta aba."),
+                &crate::trf!(
+                    "{nd}: could not read this tab's processes.",
+                    "{nd}: não foi possível ler os processos desta aba.",
+                    nd = unavailable()
+                ),
             ),
-            None => paragraph(lines, &format!("{UNAVAILABLE}: o processo encerrou.")),
+            None => paragraph(
+                lines,
+                &crate::trf!(
+                    "{nd}: the process has ended.",
+                    "{nd}: o processo encerrou.",
+                    nd = unavailable()
+                ),
+            ),
         }
 
         // -- de onde veio
         lines.push(InfoLine::Blank);
-        lines.push(InfoLine::Heading("Fontes".to_string()));
+        lines.push(InfoLine::Heading(
+            crate::tr!("Sources", "Fontes").to_string(),
+        ));
         match &tracking.channel {
             Channel::Title => paragraph(
                 lines,
-                "Título do terminal, que o CLT pede ao abrir o CLI: modelo, esforço, \
-                 contexto, tokens arredondados e limites.",
+                crate::tr!(
+                    "Terminal title, which CLT requests when opening the CLI: model, effort, context, rounded tokens and limits.",
+                    "Título do terminal, que o CLT pede ao abrir o CLI: modelo, esforço, \
+                 contexto, tokens arredondados e limites."
+                ),
             ),
             Channel::SessionFile => paragraph(
                 lines,
-                "Arquivo de sessão do CLI, localizado pelo identificador de sessão que \
-                 o CLT escolheu ao abri-lo.",
+                crate::tr!(
+                    "CLI session file, located by the session identifier CLT chose when opening it.",
+                    "Arquivo de sessão do CLI, localizado pelo identificador de sessão que \
+                 o CLT escolheu ao abri-lo."
+                ),
             ),
-            Channel::None(why) => paragraph(lines, &format!("Nenhuma para esta aba: {why}.")),
+            Channel::None(why) => paragraph(
+                lines,
+                &crate::trf!("None for this tab: {why}.", "Nenhuma para esta aba: {why}."),
+            ),
         }
         if let Some(path) = tab.meter.session_file() {
             if tracking.channel == Channel::Title {
                 paragraph(
                     lines,
-                    "Arquivo de sessão do CLI, lido ao abrir esta janela: totais exatos, \
-                     cache, janela de contexto e quando os limites voltam.",
+                    crate::tr!(
+                        "CLI session file, read when this window opened: exact totals, cache, context window and when the limits reset.",
+                        "Arquivo de sessão do CLI, lido ao abrir esta janela: totais exatos, \
+                     cache, janela de contexto e quando os limites voltam."
+                    ),
                 );
             }
             // A pasta e o nome em linhas separadas: juntos não cabem.
-            lines.push(InfoLine::Text("Arquivo lido (pasta e nome):".to_string()));
+            lines.push(InfoLine::Text(
+                crate::tr!(
+                    "File read (folder and name):",
+                    "Arquivo lido (pasta e nome):"
+                )
+                .to_string(),
+            ));
             if let Some(folder) = path.parent() {
                 lines.push(InfoLine::Text(display_path(folder)));
             }
@@ -1072,16 +1276,27 @@ impl App {
             }
         }
         if let Some(args) = adapter.limits_query() {
-            let command = adapter.executables().first().copied().unwrap_or("o CLI");
+            let command = adapter
+                .executables()
+                .first()
+                .copied()
+                .unwrap_or(crate::tr!("the CLI", "o CLI"));
             paragraph(
                 lines,
-                &format!(
+                &crate::trf!(
+                    "Account limits: output of `{command} {}`, requested when this window opened.",
                     "Limites da conta: resposta de `{command} {}`, pedida ao abrir esta janela.",
                     args.join(" ")
                 ),
             );
         }
-        paragraph(lines, "Uso local: /proc, para os processos desta aba.");
+        paragraph(
+            lines,
+            crate::tr!(
+                "Local usage: /proc, for this tab's processes.",
+                "Uso local: /proc, para os processos desta aba."
+            ),
+        );
     }
 
     /// Por que os números de consumo de `tab` não estão disponíveis. `None`
@@ -1091,19 +1306,19 @@ impl App {
         match &tracking.channel {
             Channel::None(why) => Some(why.clone()),
             Channel::Title if tracking.reported.is_none() => {
-                Some("o CLI não escreveu o título no formato pedido".to_string())
+                Some(crate::tr!("the CLI did not write the title in the requested format", "o CLI não escreveu o título no formato pedido").to_string())
             }
             Channel::SessionFile if tab.meter.data_dir.is_none() => {
-                Some("a pasta de dados do CLI não é conhecida".to_string())
+                Some(crate::tr!("the CLI data folder is unknown", "a pasta de dados do CLI não é conhecida").to_string())
             }
             Channel::SessionFile if tracking.usage.is_none() && tab.meter.cursor.behind => Some(
-                "o arquivo desta sessão é grande e ainda está sendo lido; os números \
-                 aparecem ao fim da leitura"
+                crate::tr!("this session's file is large and still being read; the numbers appear when the read finishes", "o arquivo desta sessão é grande e ainda está sendo lido; os números \
+                 aparecem ao fim da leitura")
                     .to_string(),
             ),
             Channel::SessionFile if tracking.usage.is_none() => Some(
-                "o CLI ainda não gravou o arquivo desta sessão (ele o faz depois da \
-                 primeira mensagem)"
+                crate::tr!("the CLI has not written this session's file yet (it does so after the first message)", "o CLI ainda não gravou o arquivo desta sessão (ele o faz depois da \
+                 primeira mensagem)")
                     .to_string(),
             ),
             Channel::Title | Channel::SessionFile => None,
@@ -1118,12 +1333,16 @@ impl App {
         let tracking = &agent.tracking;
         let shown = |limit: &Limit| {
             let left = limit.left_permille.map_or_else(
-                || UNAVAILABLE.to_string(),
-                |left| format!("{} restante", percent(left)),
+                || unavailable().to_string(),
+                |left| crate::trf!("{} left", "{} restante", percent(left)),
             );
             match limit.resets_at {
                 Some(at) if at > now.0 / 1000 => {
-                    format!("{left} · volta em {}", span(at - now.0 / 1000))
+                    crate::trf!(
+                        "{left} · resets in {}",
+                        "{left} · volta em {}",
+                        span(at - now.0 / 1000)
+                    )
                 }
                 _ => left,
             }
@@ -1136,17 +1355,23 @@ impl App {
                 lines.push(row(capitalized(&limit.label), shown(limit)));
             }
             if let Some(plan) = &usage.plan {
-                lines.push(row("Plano", plan.clone()));
+                lines.push(row(crate::tr!("Plan", "Plano"), plan.clone()));
             }
             if let Some(credits) = &usage.credits {
-                lines.push(row("Créditos da conta", credits.clone()));
+                lines.push(row(
+                    crate::tr!("Account credits", "Créditos da conta"),
+                    credits.clone(),
+                ));
             }
         }
         // Do título: o rótulo e o percentual que o CLI escreve.
         if let (false, Some(reported)) = (any, tracking.reported.as_ref()) {
             for (label, left) in &reported.limits {
                 any = true;
-                lines.push(row(label.clone(), format!("{left} % restante")));
+                lines.push(row(
+                    label.clone(),
+                    crate::trf!("{left}% left", "{left} % restante"),
+                ));
             }
         }
         // Da conta, perguntados ao CLI.
@@ -1161,31 +1386,47 @@ impl App {
                         lines.push(row(format!("  {}", limit.label), shown(limit)));
                     }
                 }
-                paragraph(lines, "São limites da conta, e não desta conversa.");
+                paragraph(
+                    lines,
+                    crate::tr!(
+                        "These are account limits, not this conversation's.",
+                        "São limites da conta, e não desta conversa."
+                    ),
+                );
             }
             Some((Lookup::Loading, _)) => {
                 any = true;
-                paragraph(lines, "Perguntando ao CLI…");
+                paragraph(lines, crate::tr!("Asking the CLI…", "Perguntando ao CLI…"));
             }
             Some((Lookup::Failed(error), _)) => {
                 any = true;
-                paragraph(lines, &format!("{UNAVAILABLE}: {error}."));
+                paragraph(lines, &format!("{nd}: {error}.", nd = unavailable()));
             }
             None if asked && !any => {
                 any = true;
                 paragraph(
                     lines,
-                    &format!("{UNAVAILABLE}: o CLI desta aba não pôde ser consultado."),
+                    &crate::trf!(
+                        "{nd}: this tab's CLI could not be queried.",
+                        "{nd}: o CLI desta aba não pôde ser consultado.",
+                        nd = unavailable()
+                    ),
                 );
             }
             None => {}
         }
         if !any {
             let why = match &tracking.channel {
-                Channel::Title => "o CLI ainda não informou os limites",
-                _ => "este CLI não informa limites em nenhuma fonte que o CLT lê",
+                Channel::Title => crate::tr!(
+                    "the CLI has not reported the limits yet",
+                    "o CLI ainda não informou os limites"
+                ),
+                _ => crate::tr!(
+                    "this CLI does not report limits in any source CLT reads",
+                    "este CLI não informa limites em nenhuma fonte que o CLT lê"
+                ),
             };
-            paragraph(lines, &format!("{UNAVAILABLE}: {why}."));
+            paragraph(lines, &format!("{nd}: {why}.", nd = unavailable()));
         }
     }
 }
@@ -1194,7 +1435,7 @@ impl App {
 /// de um nível escolhido.
 pub fn plain_effort(effort: &str) -> &str {
     if effort == "default" {
-        "padrão do modelo"
+        crate::tr!("model default", "padrão do modelo")
     } else {
         effort
     }
@@ -1206,18 +1447,36 @@ pub(super) fn context_rows(tracking: &Tracking, lines: &mut Vec<InfoLine>) {
     let in_context = tracking.usage.as_ref().and_then(|usage| {
         let tokens = grouped(usage.context_tokens?);
         Some(match usage.context_window {
-            Some(window) => format!("{tokens} de {} tokens", grouped(window)),
+            Some(window) => crate::trf!(
+                "{tokens} of {} tokens",
+                "{tokens} de {} tokens",
+                grouped(window)
+            ),
             None => format!("{tokens} tokens"),
         })
     });
     let reported = tracking.reported.as_ref();
     match reported.and_then(|reported| reported.context_used) {
-        Some(used) => lines.push(row("Contexto", format!("{used} % em uso (conta do CLI)"))),
-        None if in_context.is_none() => lines.push(muted("Contexto", UNAVAILABLE)),
-        None => lines.push(muted("Contexto em uso (%)", UNAVAILABLE)),
+        Some(used) => lines.push(row(
+            crate::tr!("Context", "Contexto"),
+            crate::trf!(
+                "{used}% in use (CLI's count)",
+                "{used} % em uso (conta do CLI)"
+            ),
+        )),
+        None if in_context.is_none() => {
+            lines.push(muted(crate::tr!("Context", "Contexto"), unavailable()))
+        }
+        None => lines.push(muted(
+            crate::tr!("Context in use (%)", "Contexto em uso (%)"),
+            unavailable(),
+        )),
     }
     if let Some(in_context) = in_context {
-        lines.push(row("  na última resposta", in_context));
+        lines.push(row(
+            crate::tr!("  in the last response", "  na última resposta"),
+            in_context,
+        ));
     }
 }
 
@@ -1275,7 +1534,7 @@ fn wrapped(text: &str, width: usize) -> Vec<String> {
 /// `value / unit` com uma casa decimal, com vírgula.
 fn tenths(value: u64, unit: u64) -> String {
     let scaled = value.saturating_mul(10) / unit.max(1);
-    format!("{},{}", scaled / 10, scaled % 10)
+    crate::trf!("{}.{}", "{},{}", scaled / 10, scaled % 10)
 }
 
 /// A primeira letra em maiúscula, para começar uma linha.

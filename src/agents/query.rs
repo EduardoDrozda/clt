@@ -50,9 +50,12 @@ pub fn run(
     for (name, value) in env {
         command.env(name, value);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("não foi possível executar o CLI: {error}"))?;
+    let mut child = command.spawn().map_err(|error| {
+        crate::trf!(
+            "could not run the CLI: {error}",
+            "não foi possível executar o CLI: {error}"
+        )
+    })?;
     // As duas saídas são lidas em paralelo: um comando que enche uma delas
     // enquanto a outra espera ficaria parado.
     let stdout = Reading::of(child.stdout.take().map(|pipe| Box::new(pipe) as _));
@@ -68,13 +71,19 @@ pub fn run(
                 }
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!(
+                return Err(crate::trf!(
+                    "the CLI did not answer within {} s",
                     "o CLI não respondeu em {} s",
                     timeout.as_secs().max(1)
                 ));
             }
             Ok(None) => thread::sleep(POLL),
-            Err(error) => return Err(format!("não foi possível esperar o CLI: {error}")),
+            Err(error) => {
+                return Err(crate::trf!(
+                    "could not wait for the CLI: {error}",
+                    "não foi possível esperar o CLI: {error}"
+                ));
+            }
         }
     };
     // O comando terminou: o que ele escreveu já está a caminho. Um processo
@@ -86,7 +95,11 @@ pub fn run(
     // Antes do código de saída: quem escreve demais é interrompido quando a
     // leitura para, e o motivo é o tamanho.
     if output.len() as u64 > MAX_OUTPUT {
-        return Err("a resposta do CLI é grande demais".to_string());
+        return Err(crate::tr!(
+            "the CLI response is too large",
+            "a resposta do CLI é grande demais"
+        )
+        .to_string());
     }
     if !status.success() {
         // O que o CLI disse do erro é texto dele: limpo, curto e entre aspas.
@@ -99,11 +112,23 @@ pub fn run(
             )
         });
         return Err(match status.code() {
-            Some(code) => format!("o CLI terminou com código {code}{said}"),
-            None => format!("o CLI foi interrompido{said}"),
+            Some(code) => crate::trf!(
+                "the CLI exited with code {code}{said}",
+                "o CLI terminou com código {code}{said}"
+            ),
+            None => crate::trf!(
+                "the CLI was interrupted{said}",
+                "o CLI foi interrompido{said}"
+            ),
         });
     }
-    String::from_utf8(output).map_err(|_| "a resposta do CLI não é texto".to_string())
+    String::from_utf8(output).map_err(|_| {
+        crate::tr!(
+            "the CLI response is not text",
+            "a resposta do CLI não é texto"
+        )
+        .to_string()
+    })
 }
 
 /// Uma saída do comando sendo lida em outra linha de execução. O que já

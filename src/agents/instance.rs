@@ -83,11 +83,24 @@ impl Ending {
     /// Como o fim é dito ao usuário.
     pub fn describe(&self) -> String {
         match self {
-            Ending::Exited(0) => "o processo saiu".to_string(),
-            Ending::Exited(code) => format!("o processo saiu com código {code}"),
-            Ending::Signaled(signal) => format!("encerrado pelo sinal {signal}"),
-            Ending::Closed => "encerrado ao fechar a aba ou o CLT".to_string(),
-            Ending::Lost => "fim não registrado: o CLT foi interrompido".to_string(),
+            Ending::Exited(0) => crate::tr!("process exited", "o processo saiu").to_string(),
+            Ending::Exited(code) => crate::trf!(
+                "process exited with code {code}",
+                "o processo saiu com código {code}"
+            ),
+            Ending::Signaled(signal) => {
+                crate::trf!("ended by signal {signal}", "encerrado pelo sinal {signal}")
+            }
+            Ending::Closed => crate::tr!(
+                "ended by closing the tab or CLT",
+                "encerrado ao fechar a aba ou o CLT"
+            )
+            .to_string(),
+            Ending::Lost => crate::tr!(
+                "end not recorded: CLT was interrupted",
+                "fim não registrado: o CLT foi interrompido"
+            )
+            .to_string(),
         }
     }
 

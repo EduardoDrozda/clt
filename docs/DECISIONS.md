@@ -1166,7 +1166,7 @@ estrita.
 
 **Decisão.**
 
-- **Só `s` ou `y`, sem `Ctrl`, `Alt` nem `Super`, confirmam.**
+- **Só o "sim" do idioma em uso (`y` em inglês, `s` em português), sem `Ctrl`, `Alt` nem `Super`, confirma.**
 - **Não nos primeiros 400 ms** depois de a janela abrir (`CONFIRM_GUARD`): um
   `s` que chega nesse intervalo é ignorado, e a janela continua aberta.
 - **Qualquer outra tecla cancela**, `Enter` e `Esc` inclusive. Quem digita sem
@@ -5829,7 +5829,7 @@ sem enviar prompt, 2026-12-29):
 - **Ao abrir, o perfil é aplicado**: o modelo e o esforço dele são pedidos
   ao agente antes do primeiro prompt. O que o agente não oferece é dito na
   conversa, que segue com o que ele tem.
-- **`/modo`, só no chat e só a pedido.** Troca o modo de trabalho entre os
+- **`/mode`, só no chat e só a pedido.** Troca o modo de trabalho entre os
   que o agente anuncia. **O CLT nunca muda o modo por conta própria e não
   o guarda**: os ajustes de permissão do perfil não são traduzidos em modo,
   e cada conversa abre no modo que o usuário tem configurado no CLI. É a
@@ -6282,7 +6282,7 @@ perfil eram ignorados no chat; nada avisava quem estava em outra janela.
 
 **Decisão.**
 
-- `/model` e `/modo` num chat sem abas abrem o agente da tela inicial e
+- `/model` e `/mode` num chat sem abas abrem o agente da tela inicial e
   rodam quando a conversa abre.
 - O que o agente informa (modelo e esforço) é guardado por perfil na tabela
   `settings`, com chaves `seen:`, que não são configurações. Sem esquema novo.
@@ -6297,7 +6297,9 @@ perfil eram ignorados no chat; nada avisava quem estava em outra janela.
   como mostrá-lo. O CLT não usa notificação do sistema.
 
 - `Ctrl+C` interrompe o turno como nos CLIs: com rascunho, limpa o rascunho;
-  em Navegação, interrompe em vez de sair enquanto o agente responde.
+  em Navegação, interrompe em vez de sair enquanto o agente responde. Sem
+  nada a interromper, pergunta se quer sair, mesmo sem processo nenhum; na
+  própria pergunta, outro `Ctrl+C` a desfaz.
 
 - Ao interromper com a área de entrada vazia, o último prompt volta para ela.
 - Um comando, um nome: os apelidos (`/hire`, `/fire`, `/meeting`,
@@ -6307,12 +6309,110 @@ perfil eram ignorados no chat; nada avisava quem estava em outra janela.
 - `/diff` mostra o que mudou na pasta do chat (`git status` e `diff`, sem
   diff externo nem textconv, sem travar o índice). Só lê.
 
-- Conversas soltas (`/conversa`, `C`): para o banco são chats de uma sessão
+- Conversas soltas (`/new-conversation`, `C`): para o banco são chats de uma sessão
   cuja pasta é `<pasta do CLT>/conversas`, sem mudança de esquema; para quem
   usa não é uma sessão (não se renomeia nem se remove, e some quando vazia).
   Os agentes precisam de uma pasta, e não se usa o diretório pessoal nem o
   de um projeto.
 
+- Idioma (`interface.language`, `en` de fábrica, ou `pt`): os dois textos
+  ficam no lugar de uso (`tr!`, `trf!`, `tx!`, em `src/i18n.rs`), sem arquivos
+  de tradução. Comandos e valores guardados não mudam com o idioma. Os testes
+  rodam com `CLT_LANG=pt` (`.cargo/config.toml`).
+
+- `/files` e `/diff` usam o mesmo painel à direita, só de leitura. `/files`
+  não sai da pasta do chat (um atalho para fora não é seguido), lê até
+  512 KiB de um arquivo comum e não lista `.git`.
+- Editor no painel: só texto UTF-8 de até 512 KiB; grava apenas com
+  `Ctrl+S`, avisa se o arquivo mudou no disco (um agente pode estar
+  trabalhando nele) e não descarta sem um segundo `Esc`. A sintaxe vem do
+  `syntect` com as definições do `two-face` (Rust puro, expressões com
+  `fancy-regex`); as cores são as do tema, e não as dessas bibliotecas.
+
 **Limites.** O uso de contexto continua `N/D` até o agente informá-lo, o que
 os CLIs fazem depois do primeiro turno.
 
+## ADR-131 — Roles separadas do modelo
+
+**Contexto.** O papel era um campo livre do perfil (ADR-037), e na equipe "o
+perfil é o papel" (ADR-096): para ter um backend no Claude e outro no Codex,
+as instruções eram escritas duas vezes. O usuário pediu roles com nome e
+prompt, sem modelo, e algumas prontas.
+
+**Decisão.**
+
+- Uma role é nome e instruções (`src/roles.rs`, tabela `roles`, esquema 9).
+  O perfil a cita pelo nome, na coluna `role` que já existia; renomear a role
+  muda os perfis na mesma transação. Um nome que não é de nenhuma role segue
+  valendo, sozinho, como antes.
+- O texto é lido na abertura do agente e vai antes das instruções do perfil,
+  pelo caminho da ADR-037. Agentes abertos não mudam.
+- Vêm prontas QA, Backend, Frontend, UX, TechLead e PM. O texto delas não é
+  gravado enquanto ninguém o muda: sai do código, no idioma em uso.
+- `/role` dá uma role a uma conversa de chat, junto com o próximo prompt, sem
+  mudar o perfil. No terminal não há como: o CLI só a recebe ao abrir.
+
+**Consequências.** Um perfil que já citava, por acaso, o nome de uma role
+pronta passa a receber o texto dela. A role dada por `/role` sobrevive a
+`/clear`, mas não é guardada: se o agente perder a conversa, volta a do
+perfil. Uma versão anterior do CLT não abre um banco no esquema 9.
+
+**Corrigido junto.** `/clear` em uma aba de chat abria o terminal do CLI no
+lugar da conversa; agora recomeça como chat.
+
+## ADR-132 — A equipe é do projeto
+
+**Contexto.** O plano dizia o perfil de cada tarefa, e nada dizia quem é a
+equipe. O usuário pediu que um projeto novo pergunte se o trabalho é em
+equipe, que os prompts fiquem em `.clt` no projeto, que `/team` só exista com
+dois ou mais agentes e que a TechLead participe sempre.
+
+**Decisão.**
+
+- `.clt/team.toml` diz quem lidera e o agente (perfil) de cada role;
+  `.clt/roles/<role>.md` é o prompt, copiado da role quando ela entra. Com a
+  equipe ligada, o texto do projeto vale mais que o do CLT.
+- Ligada ou não é de cada usuário e fica no banco (`settings`, chaves
+  `team:<sessão>`), sem mudança de esquema. Um repositório clonado não liga
+  nada: os prompts que ele traz só são usados depois de a janela ser salva.
+- "Agente cadastrado" é um perfil cujo CLI está instalado: os três perfis de
+  fábrica existem sempre, e contá-los não diria nada. Um plano em execução
+  segue acessível mesmo se o número cair.
+- A pergunta é feita uma vez, ao criar o projeto. "Não" não grava nada.
+- No plano, `role` diz quem faz; `profile` junto troca só o agente.
+
+**Consequências.** Uma role por linha, um agente por role: dois backends pedem
+duas roles. Mudar a role no CLT não muda o projeto que já a copiou. Como o
+trabalho anda está na ADR-133.
+
+## ADR-133 — O trabalho começa em um chat normal e passa por quem lidera
+
+**Contexto.** O usuário quer conversar em um chat comum, confirmar o pedido e
+daí em diante ver a TechLead dividir o trabalho; quer falar direto com qualquer
+agente, com a TechLead avisada e avisando-o no chat de partida; e quer poder
+desligar isso em um chat.
+
+**Decisão.**
+
+- O chat principal é a primeira conversa em que o usuário escreve. Não tem role:
+  só recebe, com o primeiro prompt, a explicação de que há uma equipe.
+- Os agentes pedem coisas ao CLT em blocos no fim da resposta (` ```clt task
+  Backend `). É texto: funciona igual nos três CLIs, aparece na conversa e não
+  exige servidor, ferramenta nem configuração neles. Só valem os blocos do chat
+  principal (`start`) e de quem lidera (`task`, `user`, `done`), na resposta do
+  próprio turno: um bloco no resultado de outro agente é só texto.
+- Uma confirmação do usuário inicia o trabalho. Dali em diante quem age sem ele
+  é a TechLead, com limite: quatro tarefas por role (a primeira e três
+  correções) desde a última palavra dele.
+- Os resultados voltam juntos, quando ninguém mais trabalha: cada entrega gasta
+  um turno de quem lidera. Uma conversa direta do usuário é avisada na hora.
+- O fim da tarefa de um membro não chama o usuário; só o recado de quem lidera.
+- Interrupção, falha, aba fechada e CLT reaberto põem a equipe em pausa, com o
+  trabalho guardado. Abrir o CLT não faz ninguém trabalhar.
+- As abas da equipe são sempre chats do CLT, mesmo com um perfil de terminal: é
+  ali que se sabe quando um turno terminou e o que foi dito.
+
+**Consequências.** Depende de o agente escrever o bloco certo; um bloco que não
+se entende volta para ele, dentro do mesmo limite. Um agente que espera
+aprovação segura os resultados dos demais. Todos usam a mesma pasta, sem trava
+de arquivos.

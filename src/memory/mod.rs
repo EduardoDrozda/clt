@@ -57,42 +57,60 @@ pub const BYTES_PER_TOKEN: f64 = 3.5;
 pub struct Standard {
     pub name: &'static str,
     /// O título posto no arquivo ao criá-lo.
-    pub title: &'static str,
+    pub title: crate::i18n::Text,
     /// Para que serve, em uma linha.
-    pub purpose: &'static str,
+    pub purpose: crate::i18n::Text,
 }
 
 /// Os arquivos iniciais, na ordem em que são listados.
 pub const STANDARD: [Standard; 6] = [
     Standard {
         name: "PROJECT.md",
-        title: "Projeto",
-        purpose: "o que é o projeto, para quem, como rodar e testar",
+        title: crate::tx!("Project", "Projeto"),
+        purpose: crate::tx!(
+            "what the project is, who it is for, how to run and test it",
+            "o que é o projeto, para quem, como rodar e testar"
+        ),
     },
     Standard {
         name: "ARCHITECTURE.md",
-        title: "Arquitetura",
-        purpose: "as partes do sistema, os fluxos e os limites entre elas",
+        title: crate::tx!("Architecture", "Arquitetura"),
+        purpose: crate::tx!(
+            "the parts of the system, the flows and the boundaries between them",
+            "as partes do sistema, os fluxos e os limites entre elas"
+        ),
     },
     Standard {
         name: "DECISIONS.md",
-        title: "Decisões",
-        purpose: "decisões tomadas e o porquê de cada uma, com a data",
+        title: crate::tx!("Decisions", "Decisões"),
+        purpose: crate::tx!(
+            "decisions made and the reason for each, with the date",
+            "decisões tomadas e o porquê de cada uma, com a data"
+        ),
     },
     Standard {
         name: "CONVENTIONS.md",
-        title: "Convenções",
-        purpose: "convenções de código, padrões adotados e regras de negócio",
+        title: crate::tx!("Conventions", "Convenções"),
+        purpose: crate::tx!(
+            "code conventions, adopted patterns and business rules",
+            "convenções de código, padrões adotados e regras de negócio"
+        ),
     },
     Standard {
         name: "SUMMARY.md",
-        title: "Resumos",
-        purpose: "resumos das features concluídas, o mais recente primeiro",
+        title: crate::tx!("Summaries", "Resumos"),
+        purpose: crate::tx!(
+            "summaries of finished features, the most recent first",
+            "resumos das features concluídas, o mais recente primeiro"
+        ),
     },
     Standard {
         name: "KNOWLEDGE.md",
-        title: "Conhecimento",
-        purpose: "o que foi descoberto no caminho: armadilhas e problemas conhecidos",
+        title: crate::tx!("Knowledge", "Conhecimento"),
+        purpose: crate::tx!(
+            "what was discovered along the way: pitfalls and known problems",
+            "o que foi descoberto no caminho: armadilhas e problemas conhecidos"
+        ),
     },
 ];
 
@@ -107,8 +125,12 @@ impl Standard {
 
     /// O texto com que o arquivo é criado: o título e para que ele serve.
     pub fn template(&self) -> String {
-        format!("# {}\n\n_{}._\n", self.title, capitalized(self.purpose))
+        template_of(self.title.get(), self.purpose.get())
     }
+}
+
+fn template_of(title: &str, purpose: &str) -> String {
+    format!("# {title}\n\n_{}._\n", capitalized(purpose))
 }
 
 fn capitalized(text: &str) -> String {
@@ -145,12 +167,21 @@ pub enum Reason {
 impl Reason {
     pub fn describe(self) -> &'static str {
         match self {
-            Reason::NotAFile => "não é um arquivo comum",
-            Reason::Name => "nome fora do padrão (letras, dígitos, . _ -, terminado em .md)",
-            Reason::TooBig => "maior que 512 KiB",
-            Reason::TooMany => "a pasta tem arquivos demais",
-            Reason::OverTotal => "não cabe: a memória passaria de 4 MiB",
-            Reason::Unreadable => "não pôde ser lido",
+            Reason::NotAFile => crate::tr!("not a regular file", "não é um arquivo comum"),
+            Reason::Name => crate::tr!(
+                "non-standard name (letters, digits, . _ -, ending in .md)",
+                "nome fora do padrão (letras, dígitos, . _ -, terminado em .md)"
+            ),
+            Reason::TooBig => crate::tr!("larger than 512 KiB", "maior que 512 KiB"),
+            Reason::TooMany => crate::tr!(
+                "the folder has too many files",
+                "a pasta tem arquivos demais"
+            ),
+            Reason::OverTotal => crate::tr!(
+                "does not fit: the memory would exceed 4 MiB",
+                "não cabe: a memória passaria de 4 MiB"
+            ),
+            Reason::Unreadable => crate::tr!("could not be read", "não pôde ser lido"),
         }
     }
 }
@@ -196,7 +227,16 @@ impl Document {
 /// `text` é só o que o CLT põe no arquivo `name` ao criá-lo (ou nada)?
 fn is_blank(name: &str, text: &str) -> bool {
     let text = text.trim();
-    text.is_empty() || Standard::named(name).is_some_and(|known| known.template().trim() == text)
+    // O arquivo pode ter sido criado com o CLT no outro idioma.
+    text.is_empty()
+        || Standard::named(name).is_some_and(|known| {
+            [
+                template_of(known.title.en, known.purpose.en),
+                template_of(known.title.pt, known.purpose.pt),
+            ]
+            .iter()
+            .any(|template| template.trim() == text)
+        })
 }
 
 /// Por que a pasta da memória não pôde ser usada.
@@ -217,24 +257,18 @@ pub enum MemoryError {
 impl std::fmt::Display for MemoryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            MemoryError::NotAFolder(path) => write!(
-                f,
-                "{} não é uma pasta comum (é um atalho ou um arquivo): o CLT não a usa",
+            MemoryError::NotAFolder(path) => f.write_str(&crate::trf!("{} is not a regular folder (it is a link or a file): CLT does not use it", "{} não é uma pasta comum (é um atalho ou um arquivo): o CLT não a usa",
                 path.display()
-            ),
-            MemoryError::Full(path) => write!(
-                f,
-                "{} chegou ao tamanho máximo ({} KiB): a nota não foi gravada — resuma ou \
+            )),
+            MemoryError::Full(path) => f.write_str(&crate::trf!("{} reached the maximum size ({} KiB): the note was not saved — summarize or split the file", "{} chegou ao tamanho máximo ({} KiB): a nota não foi gravada — resuma ou \
                  divida o arquivo",
                 path.display(),
                 MAX_FILE_BYTES / 1024
-            ),
-            MemoryError::NotAFile(path) => write!(
-                f,
-                "{} não é um arquivo comum (é um atalho, uma pasta ou outra coisa): o CLT não \
+            )),
+            MemoryError::NotAFile(path) => f.write_str(&crate::trf!("{} is not a regular file (it is a link, a folder or something else): CLT does not write to it", "{} não é um arquivo comum (é um atalho, uma pasta ou outra coisa): o CLT não \
                  escreve nele",
                 path.display()
-            ),
+            )),
             MemoryError::Io(path, error) => write!(f, "{}: {error}", path.display()),
         }
     }

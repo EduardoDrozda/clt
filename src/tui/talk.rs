@@ -33,6 +33,7 @@ fn style_of(tone: Tone, theme: &Theme) -> Style {
         Tone::Tool(_) => theme.base(),
         Tone::Asking => on(theme::ORANGE).add_modifier(Modifier::BOLD),
         Tone::Keys => on(theme::ORANGE),
+        Tone::Team => on(theme::GREEN).add_modifier(Modifier::BOLD),
         Tone::Note | Tone::Same => theme.dim(),
         Tone::Error | Tone::Removed => on(theme::RED),
         Tone::Added => on(theme::GREEN),
@@ -87,7 +88,11 @@ fn activity_line(
         facts.push(elapsed(since.as_secs()));
     }
     if let Some(tokens) = activity.tokens {
-        facts.push(format!("{} no contexto", compact(tokens)));
+        facts.push(crate::trf!(
+            "{} in context",
+            "{} no contexto",
+            compact(tokens)
+        ));
     }
     let mut spans = vec![Span::styled(
         format!("{}…", activity.what),
@@ -133,7 +138,9 @@ pub fn render(
         area.height -= 2;
     }
     let width = area.width - 2 * MARGIN;
-    let label = app.active_tab().map_or("agente", |tab| tab.label.as_str());
+    let label = app
+        .active_tab()
+        .map_or(crate::tr!("agent", "agente"), |tab| tab.label.as_str());
     let typing = app.draft().is_some_and(|draft| !draft.is_blank());
     let rows = talk.rows(usize::from(width), label, typing);
 

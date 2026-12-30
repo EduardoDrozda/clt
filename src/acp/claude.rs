@@ -38,11 +38,11 @@ pub const ARGS: [&str; 11] = [
 /// Os modos que o CLT oferece. Os que dispensam todas as confirmações
 /// (`bypassPermissions`, `dontAsk`) não são oferecidos: se um deles é o que
 /// o usuário tem configurado, aparece como o que vale, sem virar escolha.
-const MODES: [(&str, &str); 4] = [
-    ("default", "Perguntar antes"),
-    ("acceptEdits", "Aceitar edições"),
-    ("plan", "Plano"),
-    ("auto", "Automático"),
+const MODES: [(&str, crate::i18n::Text); 4] = [
+    ("default", crate::tx!("Ask first", "Perguntar antes")),
+    ("acceptEdits", crate::tx!("Accept edits", "Aceitar edições")),
+    ("plan", crate::tx!("Plan", "Plano")),
+    ("auto", crate::tx!("Automatic", "Automático")),
 ];
 
 /// O que se espera de cada pedido de controle.
@@ -139,7 +139,7 @@ impl ClaudeDialect {
         if !self.models.is_empty() {
             settings.push(Setting {
                 id: "model".into(),
-                name: "Modelo".into(),
+                name: crate::tr!("Model", "Modelo").into(),
                 kind: SettingKind::Model,
                 current: self.model.clone(),
                 choices: self
@@ -156,7 +156,7 @@ impl ClaudeDialect {
         if !efforts.is_empty() {
             settings.push(Setting {
                 id: "effort".into(),
-                name: "Esforço".into(),
+                name: crate::tr!("Effort", "Esforço").into(),
                 kind: SettingKind::Effort,
                 current: self.effort.clone(),
                 choices: efforts
@@ -167,7 +167,7 @@ impl ClaudeDialect {
         }
         settings.push(Setting {
             id: "mode".into(),
-            name: "Modo".into(),
+            name: crate::tr!("Mode", "Modo").into(),
             kind: SettingKind::Mode,
             current: self.mode.clone(),
             choices: MODES
@@ -188,9 +188,13 @@ impl ClaudeDialect {
         let provider = account["apiProvider"].as_str().unwrap_or("firstParty");
         if !subscribed || provider != "firstParty" {
             self.core.fail(
-                "o claude não está usando uma assinatura (login por chave de API ou outro \
-                 provedor): o CLT não conversa assim"
-                    .to_string(),
+                crate::tr!(
+                    "claude is not using a subscription (API key sign-in or another \
+                     provider): CLT does not chat this way",
+                    "o claude não está usando uma assinatura (login por chave de API ou outro \
+                     provedor): o CLT não conversa assim"
+                )
+                .to_string(),
                 out,
             );
             return;
@@ -277,26 +281,46 @@ impl ClaudeDialect {
         let first_line = |text: &str| text.lines().next().unwrap_or("").to_string();
         match name {
             "Bash" => (
-                first_line(input["command"].as_str().unwrap_or("comando")),
+                first_line(
+                    input["command"]
+                        .as_str()
+                        .unwrap_or(crate::tr!("command", "comando")),
+                ),
                 "execute",
                 Vec::new(),
             ),
-            "Read" => (format!("Ler {}", path()), "read", Vec::new()),
+            "Read" => (crate::trf!("Read {}", "Ler {}", path()), "read", Vec::new()),
             "Edit" => {
                 let diff = diff_texts(
                     path(),
                     input["old_string"].as_str().unwrap_or(""),
                     input["new_string"].as_str().unwrap_or(""),
                 );
-                (format!("Editar {}", path()), "edit", vec![diff])
+                (
+                    crate::trf!("Edit {}", "Editar {}", path()),
+                    "edit",
+                    vec![diff],
+                )
             }
             "Write" => {
                 let diff = diff_texts(path(), "", input["content"].as_str().unwrap_or(""));
-                (format!("Escrever {}", path()), "edit", vec![diff])
+                (
+                    crate::trf!("Write {}", "Escrever {}", path()),
+                    "edit",
+                    vec![diff],
+                )
             }
-            "MultiEdit" | "NotebookEdit" => (format!("Editar {}", path()), "edit", Vec::new()),
+            "MultiEdit" | "NotebookEdit" => (
+                crate::trf!("Edit {}", "Editar {}", path()),
+                "edit",
+                Vec::new(),
+            ),
             "Grep" | "Glob" => (
-                format!("Buscar {}", input["pattern"].as_str().unwrap_or("")),
+                crate::trf!(
+                    "Search {}",
+                    "Buscar {}",
+                    input["pattern"].as_str().unwrap_or("")
+                ),
                 "search",
                 Vec::new(),
             ),
@@ -336,7 +360,9 @@ impl ClaudeDialect {
                     let Some(id) = block["id"].as_str() else {
                         continue;
                     };
-                    let name = block["name"].as_str().unwrap_or("ferramenta");
+                    let name = block["name"]
+                        .as_str()
+                        .unwrap_or(crate::tr!("tool", "ferramenta"));
                     let (title, kind, detail) = self.tool(name, &block["input"]);
                     if !self.tools.insert(id.to_string()) {
                         continue;
@@ -419,7 +445,9 @@ impl ClaudeDialect {
 
     fn permission(&mut self, id: &Value, request: &Value, out: &mut Out) {
         let input = &request["input"];
-        let name = request["tool_name"].as_str().unwrap_or("ferramenta");
+        let name = request["tool_name"]
+            .as_str()
+            .unwrap_or(crate::tr!("tool", "ferramenta"));
         let title = match request["title"].as_str().filter(|title| !title.is_empty()) {
             Some(title) => title.to_string(),
             None => self.tool(name, input).0,
@@ -442,7 +470,7 @@ impl ClaudeDialect {
         }
         answers.push((
             Choice::Deny,
-            json!({"behavior": "deny", "message": "Recusado pelo usuário."}),
+            json!({"behavior": "deny", "message": crate::tr!("Denied by the user.", "Recusado pelo usuário.")}),
         ));
         self.core.approval(id, &title, answers, out);
     }
@@ -464,7 +492,14 @@ impl ClaudeDialect {
             }
             self.window = Some(window);
         }
-        let said = || clean(message["result"].as_str().unwrap_or("o turno falhou"), 200);
+        let said = || {
+            clean(
+                message["result"]
+                    .as_str()
+                    .unwrap_or(crate::tr!("the turn failed", "o turno falhou")),
+                200,
+            )
+        };
         let failed = message["is_error"].as_bool().unwrap_or(false);
         let stop = match message["subtype"].as_str() {
             _ if std::mem::take(&mut self.cancelling) => Stop::Cancelled,
@@ -484,8 +519,14 @@ impl ClaudeDialect {
         else {
             return;
         };
-        let error = (response["subtype"] != "success")
-            .then(|| clean(response["error"].as_str().unwrap_or("erro"), 200));
+        let error = (response["subtype"] != "success").then(|| {
+            clean(
+                response["error"]
+                    .as_str()
+                    .unwrap_or(crate::tr!("error", "erro")),
+                200,
+            )
+        });
         match (asked, error) {
             (Asked::Initialize, Some(error)) => self.core.fail(error, out),
             (Asked::Initialize, None) => self.initialized(&response["response"], out),
@@ -639,7 +680,8 @@ impl Dialect for ClaudeDialect {
                         setting.choices.iter().any(|(choice, _)| *choice == value)
                     });
                 if !offered {
-                    out.event(Event::Rejected(format!(
+                    out.event(Event::Rejected(crate::trf!(
+                        "Claude Code does not offer {value} here",
                         "o Claude Code não oferece {value} aqui"
                     )));
                     return;

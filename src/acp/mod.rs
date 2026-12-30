@@ -93,20 +93,33 @@ pub fn paid_vars<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AcpError {
-    #[error("variáveis que mudam a cobrança não podem ir para o agente: {}", .0.join(", "))]
+    #[error("{}", crate::trf!(
+        "variables that change billing cannot be passed to the agent: {}",
+        "variáveis que mudam a cobrança não podem ir para o agente: {}",
+        .0.join(", ")
+    ))]
     Blocked(Vec<String>),
-    #[error("não foi possível abrir {program}: {source}")]
+    #[error("{}", crate::trf!(
+        "could not start {}: {}",
+        "não foi possível abrir {}: {}",
+        .program,
+        .source
+    ))]
     Spawn {
         program: String,
         source: std::io::Error,
     },
-    #[error("o agente encerrou a conexão")]
+    #[error("{}", crate::tr!("the agent closed the connection", "o agente encerrou a conexão"))]
     Closed,
-    #[error("sem resposta a {0}")]
+    #[error("{}", crate::trf!("no reply to {}", "sem resposta a {}", .0))]
     Timeout(String),
     #[error("{message}")]
     Agent { code: i64, message: String },
-    #[error("o agente fala outra versão do protocolo ({0})")]
+    #[error("{}", crate::trf!(
+        "the agent speaks another protocol version ({})",
+        "o agente fala outra versão do protocolo ({})",
+        .0
+    ))]
     Version(String),
 }
 
@@ -329,7 +342,10 @@ impl Client {
                     return match message.get("error") {
                         Some(error) => Err(AcpError::Agent {
                             code: error["code"].as_i64().unwrap_or(0),
-                            message: error["message"].as_str().unwrap_or("erro").to_string(),
+                            message: error["message"]
+                                .as_str()
+                                .unwrap_or(crate::tr!("error", "erro"))
+                                .to_string(),
                         }),
                         None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
                     };

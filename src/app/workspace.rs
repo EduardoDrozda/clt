@@ -83,6 +83,16 @@ impl App {
             .is_some_and(|session| session.project_dir == self.talks_dir)
     }
 
+    /// O nome de uma sessão como é mostrado: o do grupo das conversas soltas
+    /// é guardado em português e traduzido só na exibição.
+    pub fn session_title<'a>(&self, session: &'a Session) -> &'a str {
+        if session.name == TALKS_NAME && session.project_dir == self.talks_dir {
+            crate::tr!("Conversations", TALKS_NAME)
+        } else {
+            &session.name
+        }
+    }
+
     /// As sessões de projeto, sem a das conversas soltas.
     pub(super) fn projects(&self) -> impl Iterator<Item = &Session> {
         self.sessions
@@ -243,6 +253,7 @@ impl App {
                     .create_session(&default_session_name(&dir), &dir, now)?;
                 let id = session.id;
                 self.sessions.push(session);
+                self.new_project = Some(id);
                 let first = NewChat {
                     session: id,
                     name: DEFAULT_CHAT_NAME.to_string(),
@@ -292,9 +303,9 @@ impl App {
             self.select(Selection::Chat(chat));
             return Ok(());
         }
-        let session = self
-            .selected_session()
-            .ok_or_else(|| "nenhuma sessão selecionada".to_string())?;
+        let session = self.selected_session().ok_or_else(|| {
+            crate::tr!("no session selected", "nenhuma sessão selecionada").to_string()
+        })?;
         let new = NewChat {
             session: session.id,
             name: DEFAULT_CHAT_NAME.to_string(),
@@ -370,7 +381,10 @@ impl App {
     pub(super) fn open_chat_form(&mut self) -> bool {
         let Some(session) = self.selected_session().cloned() else {
             self.notify(
-                "crie uma sessão (S) ou uma conversa solta (C)",
+                crate::tr!(
+                    "create a session (S) or a standalone conversation (C)",
+                    "crie uma sessão (S) ou uma conversa solta (C)"
+                ),
                 NoticeLevel::Info,
             );
             return true;
@@ -402,7 +416,13 @@ impl App {
         if let Some(Selection::Session(id)) = self.selection
             && self.is_talks(id)
         {
-            self.notify("o grupo Conversas não se renomeia", NoticeLevel::Info);
+            self.notify(
+                crate::tr!(
+                    "the Conversations group cannot be renamed",
+                    "o grupo Conversas não se renomeia"
+                ),
+                NoticeLevel::Info,
+            );
             return true;
         }
         let form = match self.selection {
@@ -444,6 +464,10 @@ impl App {
             // O perfil tem um caminho próprio: pode pedir uma confirmação e,
             // ao terminar, volta ao seletor.
             Request::SaveProfile { id, settings } => return self.submit_profile(id, settings),
+            Request::SaveRole { .. } | Request::SetBehavior { .. } => {
+                return self.submit_role(request);
+            }
+            Request::SaveTeam { session, draft } => return self.submit_team(session, draft),
             Request::RenameChat { id, name } => {
                 self.rename_chat(id, name.as_deref()).map(|()| None)
             }
@@ -462,6 +486,7 @@ impl App {
             (Ok(None), _) => {
                 self.overlay = Overlay::None;
                 self.sync_focus();
+                self.offer_team();
             }
             (Ok(Some(waiting)), Overlay::Form(form)) => form.set_busy(Some(waiting)),
             (Err(message), Overlay::Form(form)) => form.set_error(message),
@@ -491,6 +516,7 @@ impl App {
             .map_err(|error| error.to_string())?;
         let id = session.id;
         self.sessions.push(session);
+        self.new_project = Some(id);
         self.select(Selection::Session(id));
         Ok(())
     }
@@ -513,7 +539,10 @@ impl App {
         };
         if let Err(error) = self.store.delete_session(id) {
             self.notify(
-                format!("a sessão não foi removida: {error}"),
+                crate::trf!(
+                    "the session was not removed: {error}",
+                    "a sessão não foi removida: {error}"
+                ),
                 NoticeLevel::Error,
             );
             return;
@@ -525,9 +554,11 @@ impl App {
         for chat in &gone {
             // O plano em execução no chat termina aqui, com o relatório.
             self.team_drop(chat.id());
+            self.drop_flow(chat.id());
             self.close_terminals(chat);
         }
         let session = self.sessions.remove(index);
+        self.project_teams.remove(&id);
         let lost = match self.selection {
             Some(Selection::Session(selected)) => selected == id,
             Some(Selection::Chat(chat)) => gone.iter().any(|c| c.id() == chat),
@@ -544,7 +575,11 @@ impl App {
         }
         self.after_selection_change();
         self.notify(
-            format!("sessão \"{}\" removida", session.name),
+            crate::trf!(
+                "session \"{}\" removed",
+                "sessão \"{}\" removida",
+                session.name
+            ),
             NoticeLevel::Info,
         );
     }
@@ -555,8 +590,13 @@ impl App {
     /// rodar em alguma pasta: usam a das conversas, dentro da do CLT.
     pub(super) fn new_talk(&mut self, name: Option<String>) -> Result<(), String> {
         let dir = self.talks_dir.clone();
-        std::fs::create_dir_all(&dir)
-            .map_err(|error| format!("não foi possível criar {}: {error}", display_path(&dir)))?;
+        std::fs::create_dir_all(&dir).map_err(|error| {
+            crate::trf!(
+                "could not create {}: {error}",
+                "não foi possível criar {}: {error}",
+                display_path(&dir)
+            )
+        })?;
         let found = self
             .sessions
             .iter()
@@ -594,11 +634,14 @@ impl App {
         place: Workplace,
     ) -> Result<Option<&'static str>, String> {
         let Some(found) = self.session(session) else {
-            return Err("a sessão não existe mais".to_string());
+            return Err(
+                crate::tr!("the session no longer exists", "a sessão não existe mais").to_string(),
+            );
         };
         let project_dir = found.project_dir.clone();
         if !project_dir.is_dir() {
-            return Err(format!(
+            return Err(crate::trf!(
+                "the session directory no longer exists: {}",
                 "o diretório da sessão não existe mais: {}",
                 display_path(&project_dir)
             ));
@@ -615,9 +658,11 @@ impl App {
                 };
                 return self.add_chat(&new).map(|_| None);
             }
-            Workplace::ExistingBranch(_) => "trocando de branch…",
-            Workplace::NewBranch(_) => "criando a branch…",
-            Workplace::Worktree { .. } => "criando o worktree…",
+            Workplace::ExistingBranch(_) => crate::tr!("switching branch…", "trocando de branch…"),
+            Workplace::NewBranch(_) => crate::tr!("creating the branch…", "criando a branch…"),
+            Workplace::Worktree { .. } => {
+                crate::tr!("creating the worktree…", "criando o worktree…")
+            }
         };
         let worktrees = self.session_worktrees_dir(found);
         let jobs = self.jobs.clone();
@@ -633,7 +678,11 @@ impl App {
                 }));
                 let result = match attempt {
                     Ok(result) => result.map_err(|error| error.to_string()),
-                    Err(_) => Err("falha interna durante a operação do Git".to_string()),
+                    Err(_) => Err(crate::tr!(
+                        "internal failure during the Git operation",
+                        "falha interna durante a operação do Git"
+                    )
+                    .to_string()),
                 };
                 // Se a aplicação já saiu, não há a quem avisar.
                 let _ = jobs.send(JobDone {
@@ -643,7 +692,12 @@ impl App {
                     result,
                 });
             })
-            .map_err(|error| format!("não foi possível iniciar a operação: {error}"))?;
+            .map_err(|error| {
+                crate::trf!(
+                    "could not start the operation: {error}",
+                    "não foi possível iniciar a operação: {error}"
+                )
+            })?;
         self.job = Some(Job {
             interrupt,
             stops: 0,
@@ -667,15 +721,21 @@ impl App {
         job.stops = job.stops.saturating_add(1);
         let status = match job.stops {
             1 => {
-                "o Git ainda está trabalhando · Esc de novo interrompe (a operação pode ficar pela metade)"
+                crate::tr!(
+                    "Git is still working · Esc again interrupts (the operation may be left half done)",
+                    "o Git ainda está trabalhando · Esc de novo interrompe (a operação pode ficar pela metade)"
+                )
             }
             2 => {
                 job.interrupt.signal(false);
-                "interrompendo o Git… · Esc de novo encerra à força"
+                crate::tr!(
+                    "interrupting Git… · Esc again force-kills it",
+                    "interrompendo o Git… · Esc de novo encerra à força"
+                )
             }
             _ => {
                 job.interrupt.signal(true);
-                "encerrando o Git à força…"
+                crate::tr!("force-killing Git…", "encerrando o Git à força…")
             }
         };
         if let Overlay::Form(form) = &mut self.overlay {
@@ -697,7 +757,7 @@ impl App {
             if interrupted {
                 // O Git foi interrompido a pedido: o que ele já tinha feito
                 // fica como está, e o usuário precisa saber onde olhar.
-                "operação interrompida · confira o repositório com `git status` e `git worktree list`"
+                crate::tr!("operation interrupted · check the repository with `git status` and `git worktree list`", "operação interrompida · confira o repositório com `git status` e `git worktree list`")
                     .to_string()
             } else {
                 error
@@ -716,11 +776,13 @@ impl App {
             // precisa saber o que ficou para trás.
             match self.add_chat(&new) {
                 Ok(id) => Ok((id, new)),
-                Err(error) if new.worktree => Err(format!(
+                Err(error) if new.worktree => Err(crate::trf!(
+                    "the worktree was created at {}, but the chat could not be saved: {error}",
                     "o worktree foi criado em {}, mas o chat não pôde ser gravado: {error}",
                     display_path(&new.work_dir)
                 )),
-                Err(error) => Err(format!(
+                Err(error) => Err(crate::trf!(
+                    "the branch was switched, but the chat could not be saved: {error}",
                     "a branch foi trocada, mas o chat não pôde ser gravado: {error}"
                 )),
             }
@@ -732,12 +794,16 @@ impl App {
                 }
                 let branch = new.branch.as_deref().unwrap_or_default();
                 let text = if new.worktree {
-                    format!(
+                    crate::trf!(
+                        "chat {id:02} created · worktree at {}",
                         "chat {id:02} criado · worktree em {}",
                         display_path(&new.work_dir)
                     )
                 } else {
-                    format!("chat {id:02} criado · diretório da sessão na branch {branch}")
+                    crate::trf!(
+                        "chat {id:02} created · session directory on branch {branch}",
+                        "chat {id:02} criado · diretório da sessão na branch {branch}"
+                    )
                 };
                 self.notify(text, NoticeLevel::Info);
             }
@@ -896,7 +962,10 @@ impl App {
         };
         if let Err(error) = self.store.delete_chat(id) {
             self.notify(
-                format!("o chat não foi removido: {error}"),
+                crate::trf!(
+                    "the chat was not removed: {error}",
+                    "o chat não foi removido: {error}"
+                ),
                 NoticeLevel::Error,
             );
             return;
@@ -914,6 +983,7 @@ impl App {
         let chat = self.chats.remove(index);
         // O plano em execução no chat termina aqui, com o relatório.
         self.team_drop(id);
+        self.drop_flow(id);
         self.close_terminals(&chat);
         if self.selection == Some(Selection::Chat(id)) {
             // Sem conversas, o grupo delas não aparece: não se seleciona.
@@ -928,7 +998,11 @@ impl App {
         }
         self.after_selection_change();
         self.notify(
-            format!("chat {id:02} · {} removido", chat.name()),
+            crate::trf!(
+                "chat {id:02} · {} removed",
+                "chat {id:02} · {} removido",
+                chat.name()
+            ),
             NoticeLevel::Info,
         );
     }
@@ -948,7 +1022,10 @@ impl App {
             && self.is_talks(id)
         {
             self.notify(
-                "o grupo Conversas some quando a última conversa é removida",
+                crate::tr!(
+                    "the Conversations group disappears when the last conversation is removed",
+                    "o grupo Conversas some quando a última conversa é removida"
+                ),
                 NoticeLevel::Info,
             );
             return true;
@@ -1042,10 +1119,17 @@ fn prepare_place(
         }
         Workplace::Worktree { branch } => {
             let root = git::repository_root(project_dir)?.ok_or_else(|| {
-                GitError::Failed("o diretório da sessão não é um repositório Git".to_string())
+                GitError::Failed(
+                    crate::tr!(
+                        "the session directory is not a Git repository",
+                        "o diretório da sessão não é um repositório Git"
+                    )
+                    .to_string(),
+                )
             })?;
             std::fs::create_dir_all(worktrees_dir).map_err(|error| {
-                GitError::Failed(format!(
+                GitError::Failed(crate::trf!(
+                    "could not create the worktrees folder ({}): {error}",
                     "não foi possível criar a pasta dos worktrees ({}): {error}",
                     display_path(worktrees_dir)
                 ))
@@ -1077,7 +1161,13 @@ fn resolve_dir(typed: &str, base: &Path) -> Result<PathBuf, String> {
         std::env::var_os("HOME")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
-            .ok_or_else(|| "HOME não está definido; use um caminho completo".to_string())
+            .ok_or_else(|| {
+                crate::tr!(
+                    "HOME is not set; use a full path",
+                    "HOME não está definido; use um caminho completo"
+                )
+                .to_string()
+            })
     };
     let expanded = match typed.strip_prefix('~') {
         Some("") => home()?,
@@ -1094,10 +1184,19 @@ fn resolve_dir(typed: &str, base: &Path) -> Result<PathBuf, String> {
 
 /// `path` em forma canônica, se for um diretório que existe.
 fn existing_dir(path: &Path) -> Result<PathBuf, String> {
-    let canonical = std::fs::canonicalize(path)
-        .map_err(|_| format!("diretório não encontrado: {}", path.display()))?;
+    let canonical = std::fs::canonicalize(path).map_err(|_| {
+        crate::trf!(
+            "directory not found: {}",
+            "diretório não encontrado: {}",
+            path.display()
+        )
+    })?;
     if !canonical.is_dir() {
-        return Err(format!("não é um diretório: {}", canonical.display()));
+        return Err(crate::trf!(
+            "not a directory: {}",
+            "não é um diretório: {}",
+            canonical.display()
+        ));
     }
     Ok(canonical)
 }

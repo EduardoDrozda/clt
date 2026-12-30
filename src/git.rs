@@ -42,13 +42,26 @@ const STDERR_GRACE: Duration = Duration::from_millis(200);
 /// Falha em uma operação do Git.
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
-    #[error("não foi possível executar o `git`: {0}")]
     Unavailable(#[from] std::io::Error),
     /// O Git recusou a operação; o texto é a explicação dele.
-    #[error("{0}")]
     Failed(String),
-    #[error("\"{0}\" não é um nome de branch válido")]
     InvalidBranch(String),
+}
+
+impl std::fmt::Display for GitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable(error) => f.write_str(&crate::trf!(
+                "could not run `git`: {error}",
+                "não foi possível executar o `git`: {error}"
+            )),
+            Self::Failed(why) => f.write_str(why),
+            Self::InvalidBranch(name) => f.write_str(&crate::trf!(
+                "\"{name}\" is not a valid branch name",
+                "\"{name}\" não é um nome de branch válido"
+            )),
+        }
+    }
 }
 
 /// Raiz do repositório que contém `dir`, ou `None` se `dir` não está em um
@@ -73,7 +86,7 @@ pub fn repository_root(dir: &Path) -> Result<Option<PathBuf>, GitError> {
 }
 
 /// Um arquivo mudado em relação ao último commit.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub path: String,
     /// `M` modificado, `A` novo no índice, `D` apagado, `?` não rastreado.
@@ -414,8 +427,15 @@ fn failure_reason(stderr: &str, code: Option<i32>) -> String {
             .trim()
             .to_string(),
         None => match code {
-            Some(code) => format!("o git terminou com o código {code}"),
-            None => "o git foi interrompido por um sinal".to_string(),
+            Some(code) => crate::trf!(
+                "git exited with code {code}",
+                "o git terminou com o código {code}"
+            ),
+            None => crate::tr!(
+                "git was stopped by a signal",
+                "o git foi interrompido por um sinal"
+            )
+            .to_string(),
         },
     }
 }

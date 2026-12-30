@@ -19,10 +19,12 @@ use crate::app::form::{Form, FormLine};
 use crate::app::palette::{Info, InfoLine};
 use crate::app::prompt::{self, TAB_WIDTH};
 use crate::app::{App, Confirm, Mode, NoticeLevel, Overlay};
+use crate::app::{Editor, SidePanel, Token};
 use crate::config::display_path;
+use crate::i18n::Text;
 use crate::terminal::{CursorShape, Rgb, Snapshot};
 
-pub use crate::app::UNAVAILABLE;
+pub use crate::app::unavailable;
 
 /// Separador entre os campos das barras.
 pub const SEPARATOR: &str = "   ";
@@ -44,6 +46,16 @@ pub struct RowHit {
     pub index: usize,
 }
 
+/// O canto do texto do editor: a coluna e a linha da tela, a primeira linha
+/// do arquivo nela e quantas colunas ficaram à esquerda.
+#[derive(Clone, Copy, Debug)]
+pub struct EditorHit {
+    pub x: u16,
+    pub y: u16,
+    pub first: usize,
+    pub shift: usize,
+}
+
 /// Estado da renderização que sobrevive entre quadros.
 #[derive(Debug, Default)]
 pub struct ViewState {
@@ -52,6 +64,11 @@ pub struct ViewState {
     pub regions: Regions,
     pub tab_hits: Vec<TabHit>,
     pub row_hits: Vec<RowHit>,
+    /// Onde o painel à direita está, e as linhas clicáveis dele.
+    pub side_area: Rect,
+    pub side_hits: Vec<RowHit>,
+    /// Onde o texto do editor começa, para o clique.
+    pub editor_hit: Option<EditorHit>,
     /// Quanto da roda sobre a barra lateral já foi aplicado.
     pub sidebar_wheel: isize,
     /// A seleção e a altura que a barra lateral já acompanhou.
@@ -98,7 +115,7 @@ fn draw(frame: &mut Frame, app: &App, theme: &Theme, state: &mut ViewState) {
         let waiting = app.waiting_count();
         if waiting > 0 {
             lines.push(Line::from(Span::styled(
-                format!("▲ {waiting} aguardando"),
+                crate::trf!("▲ {waiting} waiting", "▲ {waiting} aguardando"),
                 theme
                     .style(theme::ORANGE, theme::BG)
                     .add_modifier(Modifier::BOLD),
@@ -113,7 +130,10 @@ fn draw(frame: &mut Frame, app: &App, theme: &Theme, state: &mut ViewState) {
             )));
         }
         lines.push(Line::from(Span::styled(
-            "Janela pequena demais para o CLT",
+            crate::tr!(
+                "Window too small for CLT",
+                "Janela pequena demais para o CLT"
+            ),
             theme.dim(),
         )));
         let message = Paragraph::new(lines).wrap(Wrap { trim: true });
@@ -121,19 +141,52 @@ fn draw(frame: &mut Frame, app: &App, theme: &Theme, state: &mut ViewState) {
         return;
     }
 
+    // O painel à direita ocupa a direita, e o resto da tela encolhe para o
+    // lado; numa janela estreita, ele cobre o corpo inteiro.
+    state.side_area = Rect::default();
+    state.side_hits.clear();
+    state.editor_hit = None;
+    let mut body = area;
+    if let Overlay::Side(panel) = app.overlay() {
+        // Com um arquivo aberto no editor, o painel fica mais largo.
+        let tenths = if panel.editor().is_some() { 6 } else { 4 };
+        let width = (area.width * tenths / 10).max(SIDE_MIN).min(area.width);
+        let left = Rect::new(area.x, area.y, area.width - width, area.height);
+        if Regions::fits(left) {
+            body = left;
+        }
+        state.side_area = Rect::new(
+            area.x + area.width - width,
+            area.y + 1,
+            width,
+            area.height.saturating_sub(2),
+        );
+    }
+
     let prompt = chat::measure(app);
     let wanted = chat::wanted_rows(app, &prompt);
-    let mut regions = Regions::compute(area, layout::Side::of(app), wanted);
+    let mut regions = Regions::compute(body, layout::Side::of(app), wanted);
     // Um chat sem abas mostra a tela inicial, com o prompt no meio.
     let home = app.is_home();
     if home {
         regions = regions.home(crate::app::home_box_cols(regions.panel.width), wanted);
     }
+    // O cabeçalho e o rodapé continuam na largura toda.
+    regions.header.width = area.width;
+    regions.footer.width = area.width;
     state.regions = regions;
 
     header(frame, app, theme, &regions);
     sidebar::render(frame, app, theme, regions.sidebar, regions.divider, state);
-    tabs::render(frame, app, theme, regions.tabs, regions.rule, state);
+    tabs::render(
+        frame,
+        app,
+        theme,
+        regions.tabs,
+        regions.tab_pad,
+        regions.rule,
+        state,
+    );
     if home {
         super::home::logo(frame, theme, regions.panel, state);
         super::home::below(frame, app, theme, regions.below);
@@ -158,6 +211,217 @@ fn draw(frame: &mut Frame, app: &App, theme: &Theme, state: &mut ViewState) {
         Overlay::Form(form) => form_dialog(frame, theme, area, form, state),
         Overlay::Commands(_) => palette(frame, app, theme, area, state),
         Overlay::Info(info) => info_dialog(frame, app, theme, area, info),
+        Overlay::Side(panel) => side_panel(frame, theme, panel, state),
+    }
+}
+
+/// Largura mínima do painel à direita.
+const SIDE_MIN: u16 = 44;
+
+/// O painel à direita: a lista de arquivos ou as linhas do aberto.
+fn side_panel(frame: &mut Frame, theme: &Theme, panel: &SidePanel, state: &mut ViewState) {
+    let area = state.side_area;
+    if area.width < 8 || area.height < 4 {
+        return;
+    }
+    let bg = theme.style(theme::TEXT, theme::BG_ALT);
+    let dim = theme.style(theme::TEXT_DIM, theme::BG_ALT);
+    let head = theme
+        .style(theme::PURPLE, theme::BG_ALT)
+        .add_modifier(Modifier::BOLD);
+    frame.render_widget(ratatui::widgets::Clear, area);
+    frame.buffer_mut().set_style(area, bg);
+    for y in area.y..area.y + area.height {
+        frame.render_widget(Paragraph::new("│").style(dim), Rect::new(area.x, y, 1, 1));
+    }
+    let x = area.x + 2;
+    let width = area.width - 3;
+    let room = usize::from(width);
+    let row = |y: u16| Rect::new(x, y, width, 1);
+    let (title, summary) = match &panel.open {
+        Some(open) => (&open.title, &open.summary),
+        None => (&panel.title, &panel.summary),
+    };
+    let title = if panel.editor().is_some_and(Editor::is_dirty) {
+        format!("● {title}")
+    } else {
+        title.clone()
+    };
+    frame.render_widget(
+        Paragraph::new(truncate_start(&title, room)).style(head),
+        row(area.y),
+    );
+    frame.render_widget(
+        Paragraph::new(truncate(summary, room)).style(dim),
+        row(area.y + 1),
+    );
+    let top = area.y + 3;
+    let rows = usize::from(area.height.saturating_sub(3));
+    let color = |fg| theme.style(fg, theme::BG_ALT);
+    if let Some(editor) = panel.editor() {
+        editor_text(
+            frame,
+            theme,
+            editor,
+            Rect::new(x, top, width, rows as u16),
+            state,
+        );
+        return;
+    }
+    match &panel.open {
+        Some(open) => {
+            // Um arquivo leva o número da linha; um diff, as cores.
+            let digits = open.lines.len().to_string().len();
+            let visible = open.lines.iter().enumerate().skip(panel.scroll).take(rows);
+            for (at, (number, line)) in visible.enumerate() {
+                let shown = if panel.is_diff() {
+                    let style = match line.chars().next() {
+                        Some('+') => color(theme::GREEN),
+                        Some('-') => color(theme::RED),
+                        Some('@') => color(theme::PURPLE),
+                        _ => bg,
+                    };
+                    Line::from(Span::styled(truncate(line, room), style))
+                } else {
+                    let number = format!("{:>digits$} ", number + 1);
+                    let text = truncate(line, room.saturating_sub(number.width()));
+                    Line::from(vec![Span::styled(number, dim), Span::styled(text, bg)])
+                };
+                frame.render_widget(Paragraph::new(shown), row(top + at as u16));
+            }
+        }
+        None if panel.entries.is_empty() => {
+            let nothing = if panel.is_diff() {
+                crate::tr!(
+                    "Nothing changed since the last commit.",
+                    "Nada mudou desde o último commit."
+                )
+            } else {
+                crate::tr!("Empty folder.", "Pasta vazia.")
+            };
+            frame.render_widget(
+                Paragraph::new(nothing).wrap(Wrap { trim: true }).style(dim),
+                Rect::new(x, top, width, 2.min(area.height - 3)),
+            );
+        }
+        None => {
+            // A lista acompanha o marcado.
+            let first = panel.selected.saturating_sub(rows.saturating_sub(1));
+            for (at, entry) in panel.entries.iter().enumerate().skip(first).take(rows) {
+                let y = top + (at - first) as u16;
+                let chosen = at == panel.selected;
+                let marker = if chosen { "▌" } else { " " };
+                let gap = if panel.is_diff() { "  " } else { "" };
+                let mark = format!("{marker}{}{gap}", entry.mark);
+                let name = truncate_start(&entry.name, room.saturating_sub(mark.width()));
+                let name_style = if entry.folder { color(theme::BLUE) } else { bg };
+                let mut line = Line::from(vec![
+                    Span::styled(mark, dim),
+                    Span::styled(name, name_style),
+                ]);
+                if chosen {
+                    line = line.style(Modifier::REVERSED);
+                }
+                frame.render_widget(Paragraph::new(line), row(y));
+                state.side_hits.push(RowHit { y, index: at });
+            }
+        }
+    }
+}
+
+/// O texto do editor: números de linha, cores de sintaxe e o cursor.
+fn editor_text(
+    frame: &mut Frame,
+    theme: &Theme,
+    editor: &Editor,
+    area: Rect,
+    state: &mut ViewState,
+) {
+    let digits = editor.lines.len().to_string().len();
+    let gutter = digits + 1;
+    let room = usize::from(area.width).saturating_sub(gutter);
+    if room < 4 || area.height == 0 {
+        return;
+    }
+    let cell = |c: char| match c {
+        '\t' => TAB_WIDTH,
+        c if c.is_control() => 1,
+        c => unicode_width::UnicodeWidthChar::width(c).unwrap_or(0),
+    };
+    let column: usize = editor.lines[editor.line]
+        .chars()
+        .take(editor.col)
+        .map(cell)
+        .sum();
+    // As colunas à esquerda que saem de cena para o cursor caber.
+    let shift = column.saturating_sub(room - 1);
+    let dim = theme.style(theme::TEXT_DIM, theme::BG_ALT);
+    let color = |token| {
+        let fg = match token {
+            Token::Plain => theme::TEXT,
+            Token::Comment => theme::TEXT_DIM,
+            Token::Text => theme::GREEN,
+            Token::Constant | Token::Type => theme::ORANGE,
+            Token::Keyword => theme::PURPLE,
+            Token::Function => theme::BLUE,
+            Token::Tag => theme::RED,
+        };
+        theme.style(fg, theme::BG_ALT)
+    };
+    let visible = editor
+        .lines
+        .iter()
+        .enumerate()
+        .skip(editor.top)
+        .take(usize::from(area.height));
+    for (row, (number, line)) in visible.enumerate() {
+        let mut spans = vec![Span::styled(format!("{:>digits$} ", number + 1), dim)];
+        let tokens = editor.colors.get(number);
+        let mut tokens = tokens.into_iter().flatten().copied();
+        let (mut left, mut token) = (0, Token::Plain);
+        let (mut at, mut text, mut last) = (0, String::new(), Token::Plain);
+        for c in line.chars() {
+            if left == 0 {
+                (left, token) = tokens.next().unwrap_or((usize::MAX, Token::Plain));
+            }
+            left -= 1;
+            let width = cell(c);
+            if at >= shift + room {
+                break;
+            }
+            if at >= shift && at + width <= shift + room {
+                if token != last && !text.is_empty() {
+                    spans.push(Span::styled(std::mem::take(&mut text), color(last)));
+                }
+                last = token;
+                match c {
+                    '\t' => text.push_str(&" ".repeat(TAB_WIDTH)),
+                    c if c.is_control() => text.push('·'),
+                    c => text.push(c),
+                }
+            }
+            at += width;
+        }
+        spans.push(Span::styled(text, color(last)));
+        frame.render_widget(
+            Paragraph::new(Line::from(spans)),
+            Rect::new(area.x, area.y + row as u16, area.width, 1),
+        );
+    }
+    let text_x = area.x + gutter as u16;
+    state.editor_hit = Some(EditorHit {
+        x: text_x,
+        y: area.y,
+        first: editor.top,
+        shift,
+    });
+    let row = editor.line.saturating_sub(editor.top);
+    if row < usize::from(area.height) {
+        frame.set_cursor_position(Position::new(
+            text_x + (column - shift) as u16,
+            area.y + row as u16,
+        ));
+        state.cursor = Some(CursorShape::Beam);
     }
 }
 
@@ -177,8 +441,8 @@ pub fn header_left(waiting: usize, width: u16) -> (String, String) {
     if waiting == 0 {
         return (full, String::new());
     }
-    let long = format!("  ▲ {waiting} aguardando · a");
-    let medium = format!("  ▲ {waiting} aguardando");
+    let long = crate::trf!("  ▲ {waiting} waiting · a", "  ▲ {waiting} aguardando · a");
+    let medium = crate::trf!("  ▲ {waiting} waiting", "  ▲ {waiting} aguardando");
     let short = format!(" ▲ {waiting}");
     let options = [
         (full.as_str(), long.as_str()),
@@ -232,7 +496,10 @@ fn header(frame: &mut Frame, app: &App, theme: &Theme, regions: &Regions) {
     // sem prazo — o aviso do rodapé dura segundos.
     if let Some(team) = app.team_alert() {
         let room = usize::from(area.width.saturating_sub(title_width));
-        let options = [format!("  ▲ {team} · /team"), "  ▲ plano".to_string()];
+        let options = [
+            format!("  ▲ {team} · /team"),
+            crate::tr!("  ▲ plan", "  ▲ plano").to_string(),
+        ];
         if let Some(text) = options.into_iter().find(|text| text.width() < room) {
             let width = text.width() as u16;
             let style = theme
@@ -252,7 +519,7 @@ fn header(frame: &mut Frame, app: &App, theme: &Theme, regions: &Regions) {
     let what = match (app.selected_chat(), app.selected_session()) {
         _ if regions.sidebar.width > 0 => String::new(),
         (Some(chat), _) => format!("chat {:02} · {}", chat.id(), chat.name()),
-        (None, Some(session)) => format!("sessão {}", session.name),
+        (None, Some(session)) => crate::trf!("session {}", "sessão {}", app.session_title(session)),
         (None, None) => String::new(),
     };
     let right = if what.is_empty() {
@@ -285,183 +552,269 @@ fn footer(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     let bar = theme.bar();
     frame.buffer_mut().set_style(area, bar);
 
-    let (badge, accent, hints): (&str, Rgb, &[(&str, &str)]) = match (app.overlay(), app.mode()) {
+    let (badge, accent, hints): (&str, Rgb, Vec<(&str, &str)>) = match (app.overlay(), app.mode()) {
         (Overlay::Themes { .. }, _) => (
-            " TEMA ",
+            crate::tr!(" THEME ", " TEMA "),
             theme::PURPLE,
-            &[("↑↓", "Experimentar"), ("Enter", "Usar"), ("Esc", "Manter")],
+            vec![
+                ("↑↓", crate::tr!("Preview", "Experimentar")),
+                ("Enter", crate::tr!("Use", "Usar")),
+                ("Esc", crate::tr!("Keep", "Manter")),
+            ],
         ),
         (Overlay::Launcher { .. }, _) => (
-            " NOVO ",
+            crate::tr!(" NEW ", " NOVO "),
             theme::PURPLE,
-            &[
-                ("↑↓", "Escolher"),
-                ("Enter", "Abrir"),
-                ("Esc", "Cancelar"),
-                ("r", "Continuar"),
-                ("a", "Novo perfil"),
-                ("e", "Editar"),
-                ("d", "Remover"),
+            vec![
+                ("↑↓", crate::tr!("Choose", "Escolher")),
+                ("Enter", crate::tr!("Open", "Abrir")),
+                ("Esc", crate::tr!("Cancel", "Cancelar")),
+                ("r", crate::tr!("Resume", "Continuar")),
+                ("a", crate::tr!("New profile", "Novo perfil")),
+                ("e", crate::tr!("Edit", "Editar")),
+                ("d", crate::tr!("Remove", "Remover")),
             ],
         ),
         (Overlay::Confirm(_), _) => (
-            " CONFIRMAR ",
+            crate::tr!(" CONFIRM ", " CONFIRMAR "),
             theme::ORANGE,
-            &[("s", "Sim"), ("outra tecla", "Não")],
-        ),
-        (Overlay::Help, _) => (" AJUDA ", theme::PURPLE, &[("Esc", "Fechar")]),
-        (Overlay::Commands(_), _) => (
-            " COMANDOS ",
-            theme::PURPLE,
-            &[
-                ("↑↓", "Escolher"),
-                ("Tab", "Completar"),
-                ("Enter", "Executar"),
-                ("Esc", "Fechar"),
+            vec![
+                (crate::tr!("y", "s"), crate::tr!("Yes", "Sim")),
+                (
+                    crate::tr!("other key", "outra tecla"),
+                    crate::tr!("No", "Não"),
+                ),
             ],
         ),
-        (Overlay::Info(_), _) => (
-            " CONSULTA ",
+        (Overlay::Help, _) => (
+            crate::tr!(" HELP ", " AJUDA "),
             theme::PURPLE,
-            &[("↑↓ PgUp PgDn", "Rolar"), ("Esc", "Fechar")],
+            vec![("Esc", crate::tr!("Close", "Fechar"))],
+        ),
+        (Overlay::Commands(_), _) => (
+            crate::tr!(" COMMANDS ", " COMANDOS "),
+            theme::PURPLE,
+            vec![
+                ("↑↓", crate::tr!("Choose", "Escolher")),
+                ("Tab", crate::tr!("Complete", "Completar")),
+                ("Enter", crate::tr!("Run", "Executar")),
+                ("Esc", crate::tr!("Close", "Fechar")),
+            ],
+        ),
+        (Overlay::Side(panel), _) if panel.editor().is_some() => (
+            crate::tr!(" EDIT ", " EDITAR "),
+            theme::GREEN,
+            vec![
+                ("Ctrl+S", crate::tr!("Save", "Gravar")),
+                ("Ctrl+Z", crate::tr!("Undo", "Desfazer")),
+                ("Esc", crate::tr!("Back", "Voltar")),
+            ],
+        ),
+        (Overlay::Side(panel), _) => (
+            if panel.is_diff() {
+                crate::tr!(" CHANGES ", " MUDANÇAS ")
+            } else {
+                crate::tr!(" FILES ", " ARQUIVOS ")
+            },
+            theme::PURPLE,
+            if panel.open.is_some() {
+                vec![
+                    ("↑↓ PgUp PgDn", crate::tr!("Scroll", "Rolar")),
+                    ("Esc", crate::tr!("Back", "Voltar")),
+                ]
+            } else {
+                vec![
+                    ("↑↓", crate::tr!("Choose", "Escolher")),
+                    ("Enter", crate::tr!("Open", "Abrir")),
+                    (
+                        "Esc",
+                        if panel.is_diff() {
+                            crate::tr!("Close", "Fechar")
+                        } else {
+                            crate::tr!("Up / close", "Subir / fechar")
+                        },
+                    ),
+                ]
+            },
+        ),
+        (Overlay::Info(_), _) => (
+            crate::tr!(" VIEW ", " CONSULTA "),
+            theme::PURPLE,
+            vec![
+                ("↑↓ PgUp PgDn", crate::tr!("Scroll", "Rolar")),
+                ("Esc", crate::tr!("Close", "Fechar")),
+            ],
         ),
         (Overlay::Form(form), _) if form.is_busy() => (
-            " FORMULÁRIO ",
+            crate::tr!(" FORM ", " FORMULÁRIO "),
             theme::ORANGE,
-            &[
-                ("aguarde", "o Git está trabalhando"),
-                ("Esc", "Interromper"),
+            vec![
+                (
+                    crate::tr!("wait", "aguarde"),
+                    crate::tr!("Git is working", "o Git está trabalhando"),
+                ),
+                ("Esc", crate::tr!("Interrupt", "Interromper")),
+            ],
+        ),
+        (Overlay::Form(form), _) if form.is_role() => (
+            " ROLE ",
+            theme::PURPLE,
+            vec![
+                ("Tab", crate::tr!("Field", "Campo")),
+                ("Enter", crate::tr!("Save", "Salvar")),
+                ("Esc", crate::tr!("Cancel", "Cancelar")),
+                ("Alt+Enter", crate::tr!("New line", "Nova linha")),
+            ],
+        ),
+        (Overlay::Form(form), _) if form.is_team() => (
+            crate::tr!(" TEAM ", " EQUIPE "),
+            theme::PURPLE,
+            vec![
+                (
+                    crate::tr!("Space", "Espaço"),
+                    crate::tr!("In / out", "Entra / sai"),
+                ),
+                ("←→", crate::tr!("Agent", "Agente")),
+                ("e", crate::tr!("What it does", "O que faz")),
+                ("Enter", crate::tr!("Save", "Salvar")),
+                ("Esc", crate::tr!("Cancel", "Cancelar")),
             ],
         ),
         (Overlay::Form(form), _) if form.is_profile() => (
-            " PERFIL ",
+            crate::tr!(" PROFILE ", " PERFIL "),
             theme::PURPLE,
-            &[
-                ("Tab ↑↓", "Campo"),
-                ("←→", "Opção"),
-                ("Enter", "Salvar"),
-                ("Esc", "Cancelar"),
-                ("Alt+Enter", "Nova linha"),
+            vec![
+                ("Tab ↑↓", crate::tr!("Field", "Campo")),
+                ("←→", crate::tr!("Option", "Opção")),
+                ("Enter", crate::tr!("Save", "Salvar")),
+                ("Esc", crate::tr!("Cancel", "Cancelar")),
+                ("Alt+Enter", crate::tr!("New line", "Nova linha")),
             ],
         ),
         (Overlay::Form(_), _) => (
-            " FORMULÁRIO ",
+            crate::tr!(" FORM ", " FORMULÁRIO "),
             theme::PURPLE,
-            &[
-                ("Tab", "Campo"),
-                ("↑↓", "Opção"),
-                ("Enter", "Confirmar"),
-                ("Esc", "Cancelar"),
+            vec![
+                ("Tab", crate::tr!("Field", "Campo")),
+                ("↑↓", crate::tr!("Option", "Opção")),
+                ("Enter", crate::tr!("Confirm", "Confirmar")),
+                ("Esc", crate::tr!("Cancel", "Cancelar")),
             ],
         ),
         (Overlay::None, Mode::Terminal) => (
             " TERMINAL ",
             theme::GREEN,
-            &[
-                ("Ctrl+]", "Navegação"),
-                ("demais teclas", "vão para o terminal"),
+            vec![
+                ("Ctrl+]", crate::tr!("Navigate", "Navegação")),
+                (
+                    crate::tr!("other keys", "demais teclas"),
+                    crate::tr!("go to terminal", "vão para o terminal"),
+                ),
             ],
         ),
         // Numa aba de chat as teclas mudam com a conversa.
         (Overlay::None, Mode::Input) if app.approval_pending() => (
-            " APROVAÇÃO ",
+            crate::tr!(" APPROVAL ", " APROVAÇÃO "),
             theme::ORANGE,
-            &[
-                ("teclas do pedido", "Responder"),
-                ("Esc", "Interromper"),
-                ("Ctrl+]", "Navegação"),
+            vec![
+                (
+                    crate::tr!("request keys", "teclas do pedido"),
+                    crate::tr!("Answer", "Responder"),
+                ),
+                ("Esc", crate::tr!("Interrupt", "Interromper")),
+                ("Ctrl+]", crate::tr!("Navigate", "Navegação")),
             ],
         ),
         (Overlay::None, Mode::Input) if app.turn_running() => (
-            " ENTRADA ",
+            crate::tr!(" INPUT ", " ENTRADA "),
             theme::PURPLE,
-            &[
-                ("Esc", "Interromper"),
-                ("Ctrl+]", "Navegação"),
-                ("PgUp PgDn", "Rolar"),
-                ("/", "Comandos"),
+            vec![
+                ("Esc", crate::tr!("Interrupt", "Interromper")),
+                ("Ctrl+]", crate::tr!("Navigate", "Navegação")),
+                ("PgUp PgDn", crate::tr!("Scroll", "Rolar")),
+                ("/", crate::tr!("Commands", "Comandos")),
             ],
         ),
         (Overlay::None, Mode::Input) if app.active_talk().is_some() => (
-            " ENTRADA ",
+            crate::tr!(" INPUT ", " ENTRADA "),
             theme::PURPLE,
-            &[
-                ("Enter", "Enviar"),
-                ("Alt+Enter", "Nova linha"),
+            vec![
+                ("Enter", crate::tr!("Send", "Enviar")),
+                ("Alt+Enter", crate::tr!("New line", "Nova linha")),
                 (
                     "Esc",
                     if app.turn_running() {
-                        "Interromper"
+                        crate::tr!("Interrupt", "Interromper")
                     } else {
-                        "Navegação"
+                        crate::tr!("Navigate", "Navegação")
                     },
                 ),
-                ("PgUp PgDn", "Rolar"),
-                ("Ctrl+O", "Detalhes"),
-                ("Ctrl+Y", "Copiar"),
-                ("Ctrl+T", "Nova aba"),
-                ("/", "Comandos"),
-                ("↑↓", "Histórico"),
+                ("PgUp PgDn", crate::tr!("Scroll", "Rolar")),
+                ("Ctrl+O", crate::tr!("Details", "Detalhes")),
+                ("Ctrl+Y", crate::tr!("Copy", "Copiar")),
+                ("Ctrl+T", crate::tr!("New tab", "Nova aba")),
+                ("/", crate::tr!("Commands", "Comandos")),
+                ("↑↓", crate::tr!("History", "Histórico")),
             ],
         ),
         (Overlay::None, Mode::Input) => (
-            " ENTRADA ",
+            crate::tr!(" INPUT ", " ENTRADA "),
             theme::PURPLE,
-            &[
-                ("Enter", "Enviar"),
-                ("Alt+Enter", "Nova linha"),
-                ("Esc", "Navegação"),
+            vec![
+                ("Enter", crate::tr!("Send", "Enviar")),
+                ("Alt+Enter", crate::tr!("New line", "Nova linha")),
+                ("Esc", crate::tr!("Navigate", "Navegação")),
                 ("Tab", "Terminal"),
-                ("/", "Comandos"),
-                ("↑↓", "Histórico"),
+                ("/", crate::tr!("Commands", "Comandos")),
+                ("↑↓", crate::tr!("History", "Histórico")),
             ],
         ),
         // As dicas acompanham a seleção: sem chat, não há abas, terminal
         // nem prompt para anunciar.
         (Overlay::None, Mode::Navigation) if app.selected_session().is_none() => (
-            " NAVEGAÇÃO ",
+            crate::tr!(" NAVIGATE ", " NAVEGAÇÃO "),
             theme::BLUE,
-            &[
-                ("S", "Nova sessão"),
-                ("C", "Conversa"),
-                ("?", "Ajuda"),
-                ("/", "Comandos"),
-                ("q", "Sair"),
+            vec![
+                ("S", crate::tr!("New session", "Nova sessão")),
+                ("C", crate::tr!("Talk", "Conversa")),
+                ("?", crate::tr!("Help", "Ajuda")),
+                ("/", crate::tr!("Commands", "Comandos")),
+                ("q", crate::tr!("Quit", "Sair")),
             ],
         ),
         (Overlay::None, Mode::Navigation) if app.selected_chat().is_none() => (
-            " NAVEGAÇÃO ",
+            crate::tr!(" NAVIGATE ", " NAVEGAÇÃO "),
             theme::BLUE,
-            &[
-                ("↑↓", "Sessões e chats"),
-                ("Enter", "Abrir"),
-                ("c", "Novo chat"),
-                ("r", "Renomear"),
-                ("d", "Remover"),
-                ("S", "Nova sessão"),
-                ("?", "Ajuda"),
-                ("/", "Comandos"),
-                ("q", "Sair"),
+            vec![
+                ("↑↓", crate::tr!("Sessions & chats", "Sessões e chats")),
+                ("Enter", crate::tr!("Open", "Abrir")),
+                ("c", crate::tr!("New chat", "Novo chat")),
+                ("r", crate::tr!("Rename", "Renomear")),
+                ("d", crate::tr!("Remove", "Remover")),
+                ("S", crate::tr!("New session", "Nova sessão")),
+                ("?", crate::tr!("Help", "Ajuda")),
+                ("/", crate::tr!("Commands", "Comandos")),
+                ("q", crate::tr!("Quit", "Sair")),
             ],
         ),
         (Overlay::None, Mode::Navigation) => (
-            " NAVEGAÇÃO ",
+            crate::tr!(" NAVIGATE ", " NAVEGAÇÃO "),
             theme::BLUE,
-            &[
+            vec![
                 ("↑↓", "Chats"),
-                ("←→", "Abas"),
+                ("←→", crate::tr!("Tabs", "Abas")),
                 ("Enter", "Terminal"),
                 ("i", "Prompt"),
-                ("n", "Novo"),
-                ("?", "Ajuda"),
-                ("/", "Comandos"),
-                ("q", "Sair"),
-                ("c", "Novo chat"),
-                ("x", "Fechar aba"),
-                ("r", "Renomear"),
-                ("d", "Remover"),
-                ("S", "Nova sessão"),
-                ("C", "Conversa"),
+                ("n", crate::tr!("New", "Novo")),
+                ("?", crate::tr!("Help", "Ajuda")),
+                ("/", crate::tr!("Commands", "Comandos")),
+                ("q", crate::tr!("Quit", "Sair")),
+                ("c", crate::tr!("New chat", "Novo chat")),
+                ("x", crate::tr!("Close tab", "Fechar aba")),
+                ("r", crate::tr!("Rename", "Renomear")),
+                ("d", crate::tr!("Remove", "Remover")),
+                ("S", crate::tr!("New session", "Nova sessão")),
+                ("C", crate::tr!("Talk", "Conversa")),
             ],
         ),
     };
@@ -554,7 +907,14 @@ const THEMES_WIDTH: u16 = 46;
 fn themes(frame: &mut Frame, theme: &Theme, area: Rect, selected: usize) {
     let schemes = &theme::SCHEMES;
     let wanted = schemes.len() as u16 + 4;
-    let inner = dialog(frame, theme, area, "Tema de cores", THEMES_WIDTH, wanted);
+    let inner = dialog(
+        frame,
+        theme,
+        area,
+        crate::tr!("Color theme", "Tema de cores"),
+        THEMES_WIDTH,
+        wanted,
+    );
     let dim = theme.style(theme::TEXT_DIM, theme::BG_ALT);
     for (index, scheme) in schemes.iter().enumerate() {
         let y = inner.y + index as u16;
@@ -570,7 +930,7 @@ fn themes(frame: &mut Frame, theme: &Theme, area: Rect, selected: usize) {
         let mut spans = vec![
             Span::styled(format!(" {} ", index + 1), theme.style(theme::TEXT_DIM, bg)),
             Span::styled(
-                format!("{:<14}", scheme.title),
+                format!("{:<14}", scheme.title.get()),
                 theme.style(theme::TEXT, bg).add_modifier(Modifier::BOLD),
             ),
         ];
@@ -591,7 +951,10 @@ fn themes(frame: &mut Frame, theme: &Theme, area: Rect, selected: usize) {
     if foot < inner.y + inner.height {
         frame.render_widget(
             Paragraph::new(Span::styled(
-                " Enter usa o tema · /settings muda depois",
+                crate::tr!(
+                    " Enter uses theme · /settings changes it",
+                    " Enter usa o tema · /settings muda depois"
+                ),
                 dim,
             )),
             Rect::new(inner.x, foot, inner.width, 1),
@@ -605,17 +968,24 @@ const LAUNCHER_WIDTH: u16 = 72;
 /// fora) e as teclas dos perfis.
 const LAUNCHER_FOOT: u16 = 2;
 /// Teclas do seletor que agem sobre o item escolhido.
-const LAUNCHER_KEYS: &[(&str, &str)] = &[
-    ("r", "continuar conversa"),
-    ("a", "novo perfil"),
-    ("e", "editar"),
-    ("d", "remover"),
+const LAUNCHER_KEYS: &[(&str, Text)] = &[
+    ("r", crate::tx!("resume conversation", "continuar conversa")),
+    ("a", crate::tx!("new profile", "novo perfil")),
+    ("e", crate::tx!("edit", "editar")),
+    ("d", crate::tx!("remove", "remover")),
 ];
 
 fn launcher(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, selected: usize) {
     let entries = app.launcher();
     let wanted = entries.len() as u16 * 2 + LAUNCHER_FOOT + 2;
-    let inner = dialog(frame, theme, area, "Novo terminal", LAUNCHER_WIDTH, wanted);
+    let inner = dialog(
+        frame,
+        theme,
+        area,
+        crate::tr!("New terminal", "Novo terminal"),
+        LAUNCHER_WIDTH,
+        wanted,
+    );
     let dim = theme.style(theme::TEXT_DIM, theme::BG_ALT);
     // Com mais perfis do que cabem, a janela acompanha o escolhido.
     let visible = usize::from(inner.height.saturating_sub(LAUNCHER_FOOT) / 2).max(1);
@@ -661,7 +1031,7 @@ fn launcher(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, selected: u
         let tag = if entry.unattended.is_empty() {
             ""
         } else {
-            "  confirmações reduzidas"
+            crate::tr!("  fewer confirmations", "  confirmações reduzidas")
         };
         title.push(Span::styled(
             truncate(&entry.label, room.saturating_sub(used + tag.width() + 1)),
@@ -717,71 +1087,149 @@ fn launcher(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, selected: u
 }
 
 /// Uma seção da ajuda: título e pares (teclas, descrição).
-type HelpSection = (&'static str, &'static [(&'static str, &'static str)]);
+type HelpSection = (Text, &'static [(Text, Text)]);
 
 const HELP_LEFT: &[HelpSection] = &[
     (
-        "Navegação",
+        crate::tx!("Navigation", "Navegação"),
         &[
-            ("↑ ↓", "sessões e chats"),
-            ("← →  1–9", "trocar de aba"),
-            ("Enter", "usar o terminal"),
-            ("i  Tab", "escrever um prompt"),
-            ("a", "agente à sua espera"),
-            ("n", "novo agente ou shell"),
-            ("x", "fechar a aba"),
-            ("b", "barra lateral"),
-            ("PgUp PgDn", "rolar o histórico"),
-            ("/", "comandos (/help)"),
-            ("?  q", "ajuda / sair"),
+            (
+                crate::tx!("↑ ↓", "↑ ↓"),
+                crate::tx!("sessions & chats", "sessões e chats"),
+            ),
+            (
+                crate::tx!("← →  1–9", "← →  1–9"),
+                crate::tx!("switch tab", "trocar de aba"),
+            ),
+            (
+                crate::tx!("Enter", "Enter"),
+                crate::tx!("use the terminal", "usar o terminal"),
+            ),
+            (
+                crate::tx!("i  Tab", "i  Tab"),
+                crate::tx!("write a prompt", "escrever um prompt"),
+            ),
+            (
+                crate::tx!("a", "a"),
+                crate::tx!("agent needing you", "agente à sua espera"),
+            ),
+            (
+                crate::tx!("n", "n"),
+                crate::tx!("new agent or shell", "novo agente ou shell"),
+            ),
+            (
+                crate::tx!("x", "x"),
+                crate::tx!("close the tab", "fechar a aba"),
+            ),
+            (crate::tx!("b", "b"), crate::tx!("sidebar", "barra lateral")),
+            (
+                crate::tx!("PgUp PgDn", "PgUp PgDn"),
+                crate::tx!("scroll history", "rolar o histórico"),
+            ),
+            (
+                crate::tx!("/", "/"),
+                crate::tx!("commands (/help)", "comandos (/help)"),
+            ),
+            (
+                crate::tx!("?  q", "?  q"),
+                crate::tx!("help / quit", "ajuda / sair"),
+            ),
         ],
     ),
     (
-        "Sessões e chats",
+        crate::tx!("Sessions & chats", "Sessões e chats"),
         &[
-            ("c", "novo chat"),
-            ("S", "nova sessão"),
-            ("C", "conversa solta"),
-            ("r", "renomear"),
-            ("d", "remover"),
+            (crate::tx!("c", "c"), crate::tx!("new chat", "novo chat")),
+            (
+                crate::tx!("S", "S"),
+                crate::tx!("new session", "nova sessão"),
+            ),
+            (
+                crate::tx!("C", "C"),
+                crate::tx!("loose talk", "conversa solta"),
+            ),
+            (crate::tx!("r", "r"), crate::tx!("rename", "renomear")),
+            (crate::tx!("d", "d"), crate::tx!("remove", "remover")),
         ],
     ),
 ];
 
 const HELP_RIGHT: &[HelpSection] = &[
     (
-        "Entrada",
+        crate::tx!("Input", "Entrada"),
         &[
-            ("Enter", "enviar o prompt"),
-            ("Alt+Enter", "nova linha"),
-            ("F2", "ditar"),
-            ("↑ ↓", "linhas e histórico"),
-            ("Tab", "ir para o terminal"),
-            ("Esc", "voltar à navegação"),
-            ("Ctrl+C", "limpar o rascunho"),
+            (
+                crate::tx!("Enter", "Enter"),
+                crate::tx!("send the prompt", "enviar o prompt"),
+            ),
+            (
+                crate::tx!("Alt+Enter", "Alt+Enter"),
+                crate::tx!("new line", "nova linha"),
+            ),
+            (crate::tx!("F2", "F2"), crate::tx!("dictate", "ditar")),
+            (
+                crate::tx!("↑ ↓", "↑ ↓"),
+                crate::tx!("lines and history", "linhas e histórico"),
+            ),
+            (
+                crate::tx!("Tab", "Tab"),
+                crate::tx!("go to the terminal", "ir para o terminal"),
+            ),
+            (
+                crate::tx!("Esc", "Esc"),
+                crate::tx!("back to navigation", "voltar à navegação"),
+            ),
+            (
+                crate::tx!("Ctrl+C", "Ctrl+C"),
+                crate::tx!("clear the draft", "limpar o rascunho"),
+            ),
         ],
     ),
     (
-        "Terminal",
+        crate::tx!("Terminal", "Terminal"),
         &[
-            ("Ctrl+]", "voltar à navegação"),
-            ("outras", "vão para o programa"),
+            (
+                crate::tx!("Ctrl+]", "Ctrl+]"),
+                crate::tx!("back to navigation", "voltar à navegação"),
+            ),
+            (
+                crate::tx!("others", "outras"),
+                crate::tx!("go to the program", "vão para o programa"),
+            ),
         ],
     ),
     (
-        "Mouse",
+        crate::tx!("Mouse", "Mouse"),
         &[
-            ("clique", "selecionar e focar"),
-            ("roda", "rolar o histórico"),
-            ("Shift+arrastar", "seleção nativa"),
+            (
+                crate::tx!("click", "clique"),
+                crate::tx!("select and focus", "selecionar e focar"),
+            ),
+            (
+                crate::tx!("wheel", "roda"),
+                crate::tx!("scroll history", "rolar o histórico"),
+            ),
+            (
+                crate::tx!("Shift+drag", "Shift+arrastar"),
+                crate::tx!("native selection", "seleção nativa"),
+            ),
         ],
     ),
     (
-        "Seletor (n)",
+        crate::tx!("Picker (n)", "Seletor (n)"),
         &[
-            ("r", "continuar a conversa"),
-            ("a", "novo perfil"),
-            ("e  d", "editar / remover"),
+            (
+                crate::tx!("r", "r"),
+                crate::tx!("resume conversation", "continuar a conversa"),
+            ),
+            (
+                crate::tx!("a", "a"),
+                crate::tx!("new profile", "novo perfil"),
+            ),
+            (
+                crate::tx!("e  d", "e  d"),
+                crate::tx!("edit / remove", "editar / remover"),
+            ),
         ],
     ),
 ];
@@ -803,10 +1251,11 @@ fn help_lines<'a>(theme: &Theme, sections: &[HelpSection]) -> Vec<Line<'a>> {
         }
         lines.push(Line::from(Span::styled(format!(" {title}"), heading)));
         for (keys, description) in *keys {
+            let (keys, description) = (keys.get(), description.get());
             let pad = HELP_KEYS.saturating_sub(keys.width());
             lines.push(Line::from(vec![
                 Span::styled(format!("   {keys}{}", " ".repeat(pad)), key),
-                Span::styled(*description, text),
+                Span::styled(description, text),
             ]));
         }
     }
@@ -820,7 +1269,14 @@ fn help(frame: &mut Frame, theme: &Theme, area: Rect) {
     let right = help_lines(theme, HELP_RIGHT);
     if area.width >= HELP_COLUMN * 2 + 2 {
         let rows = left.len().max(right.len()) as u16;
-        let inner = dialog(frame, theme, area, "Ajuda", HELP_COLUMN * 2 + 2, rows + 2);
+        let inner = dialog(
+            frame,
+            theme,
+            area,
+            crate::tr!("Help", "Ajuda"),
+            HELP_COLUMN * 2 + 2,
+            rows + 2,
+        );
         let half = inner.width / 2;
         frame.render_widget(
             Paragraph::new(left),
@@ -835,7 +1291,14 @@ fn help(frame: &mut Frame, theme: &Theme, area: Rect) {
         lines.push(Line::default());
         lines.extend(right);
         let rows = lines.len() as u16;
-        let inner = dialog(frame, theme, area, "Ajuda", HELP_COLUMN + 2, rows + 2);
+        let inner = dialog(
+            frame,
+            theme,
+            area,
+            crate::tr!("Help", "Ajuda"),
+            HELP_COLUMN + 2,
+            rows + 2,
+        );
         frame.render_widget(Paragraph::new(lines), inner);
     }
 }
@@ -845,7 +1308,7 @@ const PALETTE_WIDTH: u16 = 76;
 /// Quantas opções a lista mostra de cada vez.
 const PALETTE_LIST: u16 = 10;
 /// Colunas reservadas, no máximo, ao nome de uma opção.
-const PALETTE_LABEL: usize = 26;
+const PALETTE_LABEL: usize = 44;
 
 /// A biblioteca de comandos: a linha em edição, as opções para o trecho sob
 /// o cursor e, no pé, a sintaxe e a explicação do que está sendo digitado.
@@ -858,7 +1321,7 @@ fn palette(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &mut 
         frame,
         theme,
         area,
-        "Comandos",
+        crate::tr!("Commands", "Comandos"),
         PALETTE_WIDTH,
         PALETTE_LIST + 7,
     );
@@ -1060,7 +1523,8 @@ fn info_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, info: &I
                 };
                 let tone = theme.style(tone, theme::BG_ALT);
                 let full = used_permille.map_or(0, |used| bar_cells(used, INFO_BAR));
-                let used = used_permille.map_or_else(|| "N/D".to_string(), percent);
+                let used =
+                    used_permille.map_or_else(|| crate::tr!("N/A", "N/D").to_string(), percent);
                 let rest = room.saturating_sub(label_width + INFO_BAR + 13);
                 Line::from(vec![
                     Span::styled(format!(" {shown}{}  ", " ".repeat(pad)), text),
@@ -1112,104 +1576,220 @@ fn info_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, info: &I
 /// "N processo(s) em execução será(ão) encerrado(s)."
 fn processes_line(count: usize) -> String {
     if count == 1 {
-        "1 processo em execução será encerrado.".to_string()
+        crate::tr!(
+            "1 running process will be stopped.",
+            "1 processo em execução será encerrado."
+        )
+        .to_string()
     } else {
-        format!("{count} processos em execução serão encerrados.")
+        crate::trf!(
+            "{count} running processes will be stopped.",
+            "{count} processos em execução serão encerrados."
+        )
     }
 }
 
 fn confirm_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, confirm: &Confirm) {
     let (title, messages): (&str, Vec<String>) = match confirm {
         Confirm::CloseTab(id) => {
-            let label = app.tab_label(*id).unwrap_or("esta aba");
+            let label = app
+                .tab_label(*id)
+                .unwrap_or(crate::tr!("this tab", "esta aba"));
             (
-                "Fechar aba",
-                vec![format!(
+                crate::tr!("Close tab", "Fechar aba"),
+                vec![crate::trf!(
+                    "The {label} process is running and will be stopped.",
                     "O processo de {label} está em execução e será encerrado."
                 )],
             )
         }
-        Confirm::VoiceModel => ("Baixar o modelo de voz?", app.voice_download_question()),
+        Confirm::VoiceModel => (
+            crate::tr!("Download the voice model?", "Baixar o modelo de voz?"),
+            app.voice_download_question(),
+        ),
         Confirm::Quit => {
-            let mut messages = vec![processes_line(app.running_count())];
+            let mut messages = vec![match app.closing_count() {
+                0 => crate::tr!(
+                    "Quit CLT? No agent is running.",
+                    "Sair do CLT? Nenhum agente está em execução."
+                )
+                .to_string(),
+                count => processes_line(count),
+            }];
             match app.team_live_count() {
                 0 => {}
                 1 => messages.push(
-                    "O plano de equipe em execução é interrompido: não é retomado depois."
-                        .to_string(),
+                    crate::tr!(
+                        "The running team plan is interrupted: it is not resumed later.",
+                        "O plano de equipe em execução é interrompido: não é retomado depois."
+                    )
+                    .to_string(),
                 ),
-                count => messages.push(format!(
+                count => messages.push(crate::trf!(
+                    "The {count} running team plans are interrupted: they are not resumed later.",
                     "Os {count} planos de equipe em execução são interrompidos: não são \
                      retomados depois."
                 )),
             }
-            ("Sair do CLT", messages)
+            (crate::tr!("Quit CLT", "Sair do CLT"), messages)
+        }
+        Confirm::TeamMode(id) => {
+            let name = app.session(*id).map_or("", |session| session.name.as_str());
+            (
+                crate::tr!("New project", "Projeto novo"),
+                vec![
+                    crate::trf!(
+                        "Work as a team in {name}?",
+                        "Trabalhar em equipe em {name}?"
+                    ),
+                    crate::tr!(
+                        "You choose the roles and the agent of each one; TechLead leads. The team and the prompts are kept in the project's .clt.",
+                        "Você escolhe as roles e o agente de cada uma; a TechLead lidera. A equipe e os prompts ficam em .clt, no projeto."
+                    )
+                    .to_string(),
+                    crate::tr!(
+                        "Without a team, nothing changes; /team on makes one later.",
+                        "Sem equipe, nada muda; /team on monta uma depois."
+                    )
+                    .to_string(),
+                ],
+            )
+        }
+        Confirm::TeamStart(chat) => {
+            let (leader, brief) = app.flow_brief(*chat).unwrap_or_default();
+            let first = brief
+                .lines()
+                .map(|line| line.trim_matches(['#', '*', ' ', '-']))
+                .find(|line| !line.is_empty())
+                .unwrap_or_default();
+            (
+                crate::tr!("Request ready", "Pedido pronto"),
+                vec![
+                    crate::trf!(
+                        "Hand this to {leader}? {first}",
+                        "Entregar para {leader}? {first}"
+                    ),
+                    crate::trf!(
+                        "{leader} divides the work and calls the others, each one in a tab of this chat, up to {} at a time. It uses your plan's quota.",
+                        "{leader} divide o trabalho e chama os demais, cada um em uma aba deste chat, até {} de cada vez. Isso usa a cota dos seus planos.",
+                        app.settings().team_parallel()
+                    ),
+                    crate::tr!(
+                        "CLT approves nothing for you: an agent that asks for approval waits in its tab.",
+                        "O CLT não aprova nada por você: um agente que pedir aprovação espera na aba dele."
+                    )
+                    .to_string(),
+                    crate::tr!(
+                        "If you'd rather change something, cancel and keep talking.",
+                        "Se quiser mudar algo, cancele e continue a conversa."
+                    )
+                    .to_string(),
+                ],
+            )
         }
         Confirm::TeamRun(_) => {
             let mut messages = Vec::new();
             if let Some(plan) = app.team_pending() {
                 let tasks = match plan.tasks {
-                    1 => "1 tarefa".to_string(),
-                    count => format!("{count} tarefas"),
+                    1 => crate::tr!("1 task", "1 tarefa").to_string(),
+                    count => crate::trf!("{count} tasks", "{count} tarefas"),
                 };
                 messages.push(match plan.name {
-                    Some(name) => format!("Iniciar o plano \"{name}\", com {tasks}?"),
-                    None => format!("Iniciar o plano de equipe deste chat, com {tasks}?"),
+                    Some(name) => crate::trf!(
+                        "Start plan \"{name}\", with {tasks}?",
+                        "Iniciar o plano \"{name}\", com {tasks}?"
+                    ),
+                    None => crate::trf!(
+                        "Start this chat's team plan, with {tasks}?",
+                        "Iniciar o plano de equipe deste chat, com {tasks}?"
+                    ),
                 });
-                messages.push(format!("Perfis: {}.", plan.profiles.join(", ")));
+                messages.push(crate::trf!(
+                    "Profiles: {}.",
+                    "Perfis: {}.",
+                    plan.profiles.join(", ")
+                ));
                 // Com `team.unattended` ligado: quem vai trabalhar sem pedir
                 // aprovação é dito antes do "sim", com as opções do perfil.
                 for (name, options) in &plan.unattended {
-                    messages.push(format!(
-                        "O perfil {name} dispensa confirmações do agente ({options}): ele não \
+                    messages.push(crate::trf!("Profile {name} skips agent confirmations ({options}): it will not stop to ask for approval.", "O perfil {name} dispensa confirmações do agente ({options}): ele não \
                          vai parar para pedir aprovação."
                     ));
                 }
-                messages.push(format!(
+                messages.push(crate::trf!(
+                    "Each task opens an agent in a tab of this chat, up to {} at a time{}.",
                     "Cada tarefa abre um agente em uma aba deste chat, até {} de cada vez{}.",
                     plan.parallel,
                     match plan.limit {
-                        Some(limit) => format!(
+                        Some(limit) => crate::trf!(
+                            "; a task working for more than {} has its agent stopped",
                             "; uma tarefa com mais de {} de trabalho tem o agente encerrado",
                             crate::team::text::duration_text(limit)
                         ),
-                        None => "; sem limite de tempo por tarefa".to_string(),
+                        None => crate::tr!(
+                            "; no time limit per task",
+                            "; sem limite de tempo por tarefa"
+                        )
+                        .to_string(),
                     }
                 ));
-                messages.push(format!(
-                    "Os agentes alteram os arquivos do diretório do chat, com as permissões \
+                messages.push(crate::trf!("The agents change files in the chat directory, with each profile's permissions; results are kept in {}.", "Os agentes alteram os arquivos do diretório do chat, com as permissões \
                      do perfil de cada um; os resultados ficam em {}.",
                     plan.place
                 ));
                 messages.push(
-                    "O CLT não aprova nada por você: um agente que pedir aprovação espera a \
-                     sua resposta no terminal dele."
+                    crate::tr!("CLT approves nothing for you: an agent asking for approval waits for your answer in its terminal.", "O CLT não aprova nada por você: um agente que pedir aprovação espera a \
+                     sua resposta no terminal dele.")
                         .to_string(),
                 );
             }
-            ("Iniciar plano de equipe", messages)
+            (
+                crate::tr!("Start team plan", "Iniciar plano de equipe"),
+                messages,
+            )
         }
         Confirm::TeamCancel(chat) => {
             let mut messages = Vec::new();
             if let Some((number, open)) = app.team_cancel_view(*chat) {
-                messages.push(format!("Cancelar a execução {number} do plano deste chat?"));
+                messages.push(crate::trf!(
+                    "Cancel run {number} of this chat's plan?",
+                    "Cancelar a execução {number} do plano deste chat?"
+                ));
                 messages.push(match open {
-                    0 => "Nenhum agente está em andamento.".to_string(),
-                    1 => "O agente da tarefa em andamento é encerrado; a aba fica.".to_string(),
-                    count => format!(
+                    0 => crate::tr!(
+                        "No agent is in progress.",
+                        "Nenhum agente está em andamento."
+                    )
+                    .to_string(),
+                    1 => crate::tr!(
+                        "The agent of the ongoing task is stopped; the tab stays.",
+                        "O agente da tarefa em andamento é encerrado; a aba fica."
+                    )
+                    .to_string(),
+                    count => crate::trf!(
+                        "The agents of the {count} ongoing tasks are stopped; the tabs stay.",
                         "Os agentes das {count} tarefas em andamento são encerrados; as abas \
                          ficam."
                     ),
                 });
-                messages
-                    .push("O que os agentes já alteraram nos arquivos fica como está.".to_string());
+                messages.push(
+                    crate::tr!(
+                        "Changes the agents already made to files stay as they are.",
+                        "O que os agentes já alteraram nos arquivos fica como está."
+                    )
+                    .to_string(),
+                );
             }
-            ("Cancelar plano de equipe", messages)
+            (
+                crate::tr!("Cancel team plan", "Cancelar plano de equipe"),
+                messages,
+            )
         }
         Confirm::RemoveChat(id) => {
             let mut messages = Vec::new();
             if let Some(chat) = app.chat(*id) {
-                messages.push(format!(
+                messages.push(crate::trf!(
+                    "Remove chat {:02} · {}?",
                     "Remover o chat {:02} · {}?",
                     chat.id(),
                     chat.name()
@@ -1219,30 +1799,56 @@ fn confirm_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, confi
                     messages.push(processes_line(running));
                 }
                 if app.team_is_live(chat.id()) {
-                    messages.push("O plano de equipe em execução nele é cancelado.".to_string());
+                    messages.push(
+                        crate::tr!(
+                            "Its running team plan is cancelled.",
+                            "O plano de equipe em execução nele é cancelado."
+                        )
+                        .to_string(),
+                    );
                 }
-                messages.push("O rascunho e o histórico de prompts dele são apagados.".to_string());
+                messages.push(
+                    crate::tr!(
+                        "Its draft and prompt history are deleted.",
+                        "O rascunho e o histórico de prompts dele são apagados."
+                    )
+                    .to_string(),
+                );
                 // O que a remoção não faz precisa estar dito antes do "sim". A
                 // branch não é citada pelo nome: a gravada na criação pode já
                 // não ser a que está no diretório.
                 messages.push(if chat.record().worktree {
-                    format!(
+                    crate::trf!(
+                        "Kept as is: the worktree at {} and the branches.",
                         "Ficam como estão: o worktree em {} e as branches.",
                         display_path(chat.work_dir())
                     )
                 } else {
-                    "Ficam como estão: os arquivos do projeto e as branches.".to_string()
+                    crate::tr!(
+                        "Kept as is: the project files and the branches.",
+                        "Ficam como estão: os arquivos do projeto e as branches."
+                    )
+                    .to_string()
                 });
             }
-            ("Remover chat", messages)
+            (crate::tr!("Remove chat", "Remover chat"), messages)
         }
         Confirm::RemoveSession(id) => {
             let mut messages = Vec::new();
             if let Some(session) = app.session(*id) {
                 messages.push(match app.chats_of(session.id).count() {
-                    0 => format!("Remover a sessão \"{}\"?", session.name),
-                    1 => format!("Remover a sessão \"{}\" e o chat dela?", session.name),
-                    count => format!(
+                    0 => crate::trf!(
+                        "Remove session \"{}\"?",
+                        "Remover a sessão \"{}\"?",
+                        session.name
+                    ),
+                    1 => crate::trf!(
+                        "Remove session \"{}\" and its chat?",
+                        "Remover a sessão \"{}\" e o chat dela?",
+                        session.name
+                    ),
+                    count => crate::trf!(
+                        "Remove session \"{}\" and its {count} chats?",
                         "Remover a sessão \"{}\" e os {count} chats dela?",
                         session.name
                     ),
@@ -1255,80 +1861,163 @@ fn confirm_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, confi
                     .chats_of(session.id)
                     .any(|chat| app.team_is_live(chat.id()))
                 {
-                    messages
-                        .push("Os planos de equipe em execução nela são cancelados.".to_string());
+                    messages.push(
+                        crate::tr!(
+                            "Its running team plans are cancelled.",
+                            "Os planos de equipe em execução nela são cancelados."
+                        )
+                        .to_string(),
+                    );
                 }
-                messages.push(format!(
+                messages.push(crate::trf!(
+                    "Kept as is: directory {}, branches and worktrees.",
                     "Ficam como estão: o diretório {}, as branches e os worktrees.",
                     display_path(&session.project_dir)
                 ));
             }
-            ("Remover sessão", messages)
+            (crate::tr!("Remove session", "Remover sessão"), messages)
         }
         Confirm::RemoveProfile(id) => {
             let mut messages = Vec::new();
             if let Some(profile) = app.profile(*id) {
-                messages.push(format!("Remover o perfil \"{}\"?", profile.settings.name));
+                messages.push(crate::trf!(
+                    "Remove profile \"{}\"?",
+                    "Remover o perfil \"{}\"?",
+                    profile.settings.name
+                ));
                 match app.running_of_profile(*id) {
                     0 => {}
-                    1 => messages.push("A aba aberta com ele continua em execução.".to_string()),
-                    count => messages.push(format!(
+                    1 => messages.push(
+                        crate::tr!(
+                            "The tab opened with it keeps running.",
+                            "A aba aberta com ele continua em execução."
+                        )
+                        .to_string(),
+                    ),
+                    count => messages.push(crate::trf!(
+                        "The {count} tabs opened with it keep running.",
                         "As {count} abas abertas com ele continuam em execução."
                     )),
                 }
                 messages.push(
-                    "Nada muda no CLI: conversas e configurações dele ficam como estão."
+                    crate::tr!("Nothing changes in the CLI: its conversations and settings stay as they are.", "Nada muda no CLI: conversas e configurações dele ficam como estão.")
                         .to_string(),
                 );
             }
-            ("Remover perfil", messages)
+            (crate::tr!("Remove profile", "Remover perfil"), messages)
+        }
+        Confirm::RemoveRole(id) => {
+            let mut messages = Vec::new();
+            if let Some(role) = app.role(*id) {
+                messages.push(crate::trf!(
+                    "Remove role \"{}\" and its instructions?",
+                    "Remover a role \"{}\" e as instruções dela?",
+                    role.name
+                ));
+                let users = app.profiles_with_role(role);
+                if !users.is_empty() {
+                    messages.push(crate::trf!(
+                        "These agents keep only its name: {}.",
+                        "Estes agentes ficam só com o nome dela: {}.",
+                        users.join(", ")
+                    ));
+                }
+            }
+            (crate::tr!("Remove role", "Remover role"), messages)
         }
         Confirm::StopAgent(id) => {
-            let label = app.tab_label(*id).unwrap_or("esta aba");
+            let label = app
+                .tab_label(*id)
+                .unwrap_or(crate::tr!("this tab", "esta aba"));
             (
-                "Encerrar agente",
+                crate::tr!("Stop agent", "Encerrar agente"),
                 vec![
-                    format!("O processo de {label} será encerrado."),
-                    "A aba fica aberta, com o que já está na tela.".to_string(),
+                    crate::trf!(
+                        "The {label} process will be stopped.",
+                        "O processo de {label} será encerrado."
+                    ),
+                    crate::tr!(
+                        "The tab stays open, with what is on screen.",
+                        "A aba fica aberta, com o que já está na tela."
+                    )
+                    .to_string(),
                 ],
             )
         }
         Confirm::ClearAgent(id) => {
-            let label = app.tab_label(*id).unwrap_or("esta aba");
+            let label = app
+                .tab_label(*id)
+                .unwrap_or(crate::tr!("this tab", "esta aba"));
             let running = app
                 .terminal(*id)
-                .is_some_and(|terminal| terminal.is_running());
+                .is_some_and(|terminal| terminal.is_running())
+                || app.talk_is_live(*id);
             let messages = if running {
                 vec![
-                    format!("O agente de {label} será encerrado, e outro será aberto"),
-                    "na mesma aba, com uma conversa nova.".to_string(),
-                    "O que estiver em andamento é interrompido.".to_string(),
-                    "A memória do projeto não muda.".to_string(),
+                    crate::trf!(
+                        "The {label} agent will be stopped, and another one opened",
+                        "O agente de {label} será encerrado, e outro será aberto"
+                    ),
+                    crate::tr!(
+                        "in the same tab, with a new conversation.",
+                        "na mesma aba, com uma conversa nova."
+                    )
+                    .to_string(),
+                    crate::tr!(
+                        "Anything in progress is interrupted.",
+                        "O que estiver em andamento é interrompido."
+                    )
+                    .to_string(),
+                    crate::tr!(
+                        "Project memory does not change.",
+                        "A memória do projeto não muda."
+                    )
+                    .to_string(),
                 ]
             } else {
                 // Aba guardada, ou processo que já terminou: nada é
                 // encerrado.
                 vec![
-                    format!("{label} não tem um agente em execução: outro será"),
-                    "aberto nela, com uma conversa nova.".to_string(),
-                    "A conversa anterior continua guardada pelo CLI.".to_string(),
-                    "A memória do projeto não muda.".to_string(),
+                    crate::trf!(
+                        "{label} has no running agent: another one will be",
+                        "{label} não tem um agente em execução: outro será"
+                    ),
+                    crate::tr!(
+                        "opened in it, with a new conversation.",
+                        "aberto nela, com uma conversa nova."
+                    )
+                    .to_string(),
+                    crate::tr!(
+                        "The CLI still keeps the previous conversation.",
+                        "A conversa anterior continua guardada pelo CLI."
+                    )
+                    .to_string(),
+                    crate::tr!(
+                        "Project memory does not change.",
+                        "A memória do projeto não muda."
+                    )
+                    .to_string(),
                 ]
             };
-            ("Limpar o contexto", messages)
+            (crate::tr!("Clear context", "Limpar o contexto"), messages)
         }
         Confirm::SaveProfile => {
             let mut messages = Vec::new();
             if let Some((name, options)) = app.pending_profile() {
-                messages.push(format!(
+                messages.push(crate::trf!(
+                    "Profile \"{name}\" reduces agent confirmations:",
                     "O perfil \"{name}\" reduz as confirmações do agente:"
                 ));
                 messages.extend(options.iter().map(|option| format!("· {option}")));
                 messages.push(
-                    "Com ele, o agente pode agir sem perguntar a você. Salvar assim?".to_string(),
+                    crate::tr!(
+                        "With it, the agent may act without asking you. Save anyway?",
+                        "Com ele, o agente pode agir sem perguntar a você. Salvar assim?"
+                    )
+                    .to_string(),
                 );
             }
-            ("Salvar perfil", messages)
+            (crate::tr!("Save profile", "Salvar perfil"), messages)
         }
     };
     let longest = messages.iter().map(|m| m.width()).max().unwrap_or(0);
@@ -1343,10 +2032,16 @@ fn confirm_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, confi
     }
     lines.push(Line::default());
     lines.push(Line::from(vec![
-        Span::styled(" s", theme.style(theme::ORANGE, theme::BG_ALT)),
-        Span::styled(" confirmar    ", text),
-        Span::styled("outra tecla", theme.style(theme::GREEN, theme::BG_ALT)),
-        Span::styled(" cancela", text),
+        Span::styled(
+            crate::tr!(" y", " s"),
+            theme.style(theme::ORANGE, theme::BG_ALT),
+        ),
+        Span::styled(crate::tr!(" confirm    ", " confirmar    "), text),
+        Span::styled(
+            crate::tr!("other key", "outra tecla"),
+            theme.style(theme::GREEN, theme::BG_ALT),
+        ),
+        Span::styled(crate::tr!(" cancel", " cancela"), text),
     ]));
     let inner = dialog(frame, theme, area, title, width, lines.len() as u16 + 2);
     frame.render_widget(Paragraph::new(lines), inner);
@@ -1587,6 +2282,61 @@ fn form_dialog(frame: &mut Frame, theme: &Theme, area: Rect, form: &Form, state:
                     Span::styled(truncate(label, room.saturating_sub(3)), label_style),
                 ])
             }
+            FormLine::Seat {
+                role,
+                agent,
+                chosen,
+                note,
+                focused,
+                missing,
+            } => {
+                let focused = *focused && active;
+                let bar = if focused {
+                    Span::styled("▌", theme.style(theme::BLUE, bg))
+                } else {
+                    Span::styled(" ", text)
+                };
+                let (mark, mark_color) = if *chosen {
+                    ("[x] ", theme::GREEN)
+                } else {
+                    ("[ ] ", theme::TEXT_DIM)
+                };
+                let role_style = match (chosen, focused) {
+                    (true, _) => text.add_modifier(Modifier::BOLD),
+                    (false, true) => text,
+                    (false, false) => dim,
+                };
+                let agent_style = match (chosen, missing) {
+                    (true, true) => theme.style(theme::RED, bg),
+                    (true, false) => text,
+                    (false, _) => dim,
+                };
+                // Colunas fixas: a role, o agente e o que se diz da role.
+                let column = |label: &str, width: usize| {
+                    let shown = truncate(label, width);
+                    let pad = width.saturating_sub(shown.width());
+                    format!("{shown}{}", " ".repeat(pad))
+                };
+                let arrow = theme.style(theme::BLUE, bg);
+                let arrows = if focused {
+                    ("‹ ", " ›")
+                } else {
+                    ("  ", "  ")
+                };
+                let shown = truncate(agent, 20);
+                let pad = " ".repeat(20usize.saturating_sub(shown.width()));
+                Line::from(vec![
+                    Span::styled(" ", text),
+                    bar,
+                    Span::styled(mark, theme.style(mark_color, bg)),
+                    Span::styled(column(role, 18), role_style),
+                    Span::styled(" ", text),
+                    Span::styled(arrows.0, arrow),
+                    Span::styled(shown, agent_style),
+                    Span::styled(arrows.1, arrow),
+                    Span::styled(format!("{pad} {note}"), theme.style(theme::PURPLE, bg)),
+                ])
+            }
             FormLine::Item { label, picked } => {
                 let style = if *picked {
                     theme
@@ -1765,7 +2515,7 @@ fn form_area(
         let mark = match (hidden_above, hidden_below, area.focused) {
             (true, _, _) => Some("↑".to_string()),
             (false, true, true) => Some("↓".to_string()),
-            (false, true, false) => Some(format!("+{} linhas", last - index)),
+            (false, true, false) => Some(crate::trf!("+{} lines", "+{} linhas", last - index)),
             (false, false, _) => None,
         }
         .filter(|mark| mark.width() as u16 + ROW_PREFIX + 2 < inner.width);

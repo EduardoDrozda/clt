@@ -228,6 +228,7 @@ impl FakeCli {
         // argumentos são separados por NUL: podem conter quebras de linha.
         let body = format!(
             "#!/bin/sh\n\
+             case \"$*\" in 'debug models'|'models') exit 1;; esac\n\
              dir='{records}'\n\
              n=0\n\
              while ! ( set -C; : > \"$dir/vez.$n\" ) 2>/dev/null; do n=$((n+1)); done\n\

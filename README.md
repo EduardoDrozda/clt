@@ -256,7 +256,7 @@ binário pronto da versão publicada:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EduardoDrozda/clt/main/install.sh | sh
 curl -fsSL …/install.sh | sh -s -- --prefix /opt/clt     # outro lugar
-curl -fsSL …/install.sh | sh -s -- --version v0.4.0      # uma versão específica
+curl -fsSL …/install.sh | sh -s -- --version v0.5.0      # uma versão específica
 curl -fsSL …/install.sh | sh -s -- --from-source         # baixa o código e compila
 curl -fsSL …/install.sh | sh -s -- --uninstall           # remove o binário
 ```
@@ -285,7 +285,7 @@ e o que o CLT fará com ele.
 | Campo | O que acontece ao abrir o agente |
 |---|---|
 | Modelo, Esforço | vazio: vale o padrão do CLI. Preenchido: vai na opção do CLI (`--model`, `--effort`; no Codex o esforço vai por `--config model_reasoning_effort`). O CLT não confere o nome do modelo |
-| Papel, Instruções | viram um texto só. Claude Code: acrescentado ao prompt de sistema. Codex: mensagem de desenvolvedor. **Antigravity: enviado como primeira mensagem — o agente responde ao abrir** ([ADR-037](docs/DECISIONS.md#adr-037)) |
+| Role, Instruções | a role se escolhe na lista (ver [Roles](#roles)); o texto dela e as instruções do perfil viram um só. Claude Code: acrescentado ao prompt de sistema. Codex: mensagem de desenvolvedor. **Antigravity: enviado como primeira mensagem — o agente responde ao abrir** ([ADR-037](docs/DECISIONS.md#adr-037)) |
 | Permissões | as opções de sandbox e aprovação de cada CLI; sem escolha, nada é passado. As que reduzem confirmações aparecem em vermelho e pedem um "sim" ao salvar |
 | Argumentos | repassados ao CLI como escritos (aspas agrupam; nada é expandido) |
 | Ambiente | `NOME=valor` a mais para o processo; nomes e valores com cara de credencial são recusados |
@@ -294,7 +294,24 @@ e o que o CLT fará com ele.
 Editar ou remover um perfil não mexe nos agentes que já estão em execução, nem
 em nada do CLI (conversas e configurações dele ficam como estão).
 
-**Pela linha de comando**, sem abrir a interface — as mesmas regras do
+### Roles
+
+Uma role é um nome e um prompt de instruções, sem modelo nem CLI: a mesma
+`Backend` serve a um agente do Claude e a um do Codex. Vêm prontas `QA`,
+`Backend`, `Frontend`, `UX`, `TechLead` e `PM`, no idioma do CLT; todas podem
+ser mudadas ou removidas, e você cria as suas.
+
+- `/create-role DevOps` abre o formulário: o nome e as instruções.
+- `/edit-role <role>` muda; numa que veio pronta, apagar o texto devolve o
+  original. Vale a partir da próxima abertura do agente.
+- `/create-agent` tem o campo *Role*: o agente já abre com ela.
+- `/role <role>` dá uma role ao agente da aba de chat ativa, a partir do
+  próximo prompt e só naquela conversa; `/role nenhuma` tira.
+
+O perfil cita a role pelo nome. Um perfil que já tinha escrito, por exemplo,
+`Backend` passa a receber as instruções da role `Backend`.
+
+**Perfis pela linha de comando**, sem abrir a interface — as mesmas regras do
 formulário:
 
 ```sh
@@ -335,9 +352,9 @@ Na barra lateral, a roda do mouse rola a lista sem trocar a seleção.
 **Aba nova.** `Ctrl+T`, enquanto escreve, ou `n` na Navegação.
 
 **Copiar.** O CLT usa o mouse, então arrastar não seleciona. `Ctrl+Y` (ou
-`/copiar`) copia o último bloco de código da resposta, sem a quebra final,
-para colar e conferir antes de executar; `/copiar tudo` copia a resposta e
-`/copiar 2`, o segundo bloco. A cópia usa a sequência OSC 52, que o terminal
+`/copy`) copia o último bloco de código da resposta, sem a quebra final,
+para colar e conferir antes de executar; `/copy tudo` copia a resposta e
+`/copy 2`, o segundo bloco. A cópia usa a sequência OSC 52, que o terminal
 precisa aceitar (o Windows Terminal aceita). Para selecionar à mão, segure
 `Shift` enquanto arrasta. O que você vai aprovar
 aparece aberto sozinho: o diff fica à vista antes da resposta. As respostas
@@ -350,12 +367,12 @@ quantos tokens no contexto.
 
 O modelo e o esforço do perfil são aplicados quando a conversa abre, e no
 chat o modelo e o esforço escolhidos com `/model` **valem na hora**, na
-conversa em andamento (e ficam no perfil). `/modo` troca o modo de trabalho do agente — quanto ele
+conversa em andamento (e ficam no perfil). `/mode` troca o modo de trabalho do agente — quanto ele
 pergunta antes de agir, ou só planejar — entre os que ele oferece; vale só
 para aquela conversa, e o CLT nunca muda o modo sozinho. A barra de
 contexto mostra o modelo, o esforço e o modo em uso.
 
-Num chat ainda sem abas, `/model` e `/modo` abrem o agente da tela inicial
+Num chat ainda sem abas, `/model` e `/mode` abrem o agente da tela inicial
 e valem nele. A linha sob a caixa mostra o modelo e o esforço que o agente
 informou na última conversa, quando o perfil não escolhe um.
 
@@ -476,9 +493,11 @@ formulário.
 | `/create-session [nome]` | nova sessão (o formulário pede o nome e o diretório; em branco, o diretório é o em que o `clt` foi aberto) |
 | `/rename-session [nome]`, `/remove-session [sessão]` | renomeia a selecionada; remove, com confirmação |
 | `/create-chat [nome]` | novo chat; sem nome, o formulário com branch e worktree |
-| `/conversa [nome]` (tecla `C`) | conversa solta, fora de qualquer sessão, no grupo Conversas |
+| `/new-conversation [nome]` (tecla `C`) | conversa solta, fora de qualquer sessão, no grupo Conversas |
 | `/rename-chat [nome]`, `/remove-chat [número]` | renomeia o selecionado; remove, com confirmação |
 | `/create-agent [nome]`, `/edit-agent [perfil]`, `/remove-agent [perfil]` | perfis de agentes |
+| `/create-role [nome]`, `/edit-role [role]`, `/remove-role [role]`, `/list-roles` | roles: nome e instruções, sem modelo |
+| `/role [role]` | dá uma role ao agente da aba de chat ativa, só nesta conversa; `nenhuma` tira |
 | `/add-agent [perfil]` | abre um agente no chat |
 | `/stop-agent [aba]` | encerra o processo do agente e deixa a aba, com confirmação |
 | `/image <caminho>` | anexa uma imagem ao prompt: põe `[imagem: caminho]` na área de entrada (ver abaixo) |
@@ -486,9 +505,10 @@ formulário.
 | `/list-agents` | os agentes abertos, com o estado de cada um, os perfis e a legenda dos indicadores |
 | `/create-terminal`, `/close-tab [aba]` | abre um shell; fecha uma aba |
 | `/model [modelo] [esforço]` | modelo e, em seguida, esforço do agente da aba ativa; sem argumento, a lista do CLI. `/model atual <nível>` muda só o esforço. No chat do CLT, valem na hora |
-| `/diff [arquivo]` | arquivos mudados na pasta do chat, com as linhas; com o arquivo, o diff |
-| `/copiar [tudo\|n]` | copia o bloco de código (ou a resposta) do agente |
-| `/modo [modo]` | no chat do CLT, o modo de trabalho do agente nesta conversa; sem argumento, os que ele oferece |
+| `/files` | painel à direita para andar pelas pastas do chat e editar um arquivo (`Ctrl+S` grava, `Ctrl+Z` desfaz), com cores de sintaxe |
+| `/diff [arquivo]` | painel à direita com os arquivos mudados na pasta do chat; `Enter` (ou clique) mostra o diff ali mesmo, `Esc` volta |
+| `/copy [tudo\|n]` | copia o bloco de código (ou a resposta) do agente |
+| `/mode [modo]` | no chat do CLT, o modo de trabalho do agente nesta conversa; sem argumento, os que ele oferece |
 | `/usage` | o uso do agente da aba ativa e um resumo dos demais |
 | `/settings [chave] [valor]` | mostra as configurações e de onde vem cada valor; com chave e valor, guarda a mudança; `padrão` desfaz |
 | `/quit` | sai do CLT |
@@ -498,8 +518,11 @@ formulário.
 | `/memory consolidate` | põe no prompt o pedido para o agente registrar na memória o que o chat produziu — você revisa e envia |
 | `/clear` | recomeça a conversa do agente da aba: encerra o processo e abre outro, no mesmo lugar, com confirmação |
 | `/team` | o plano de equipe do chat: as tarefas, o que há de errado nele e a execução em andamento |
+| `/team start` | entrega à equipe o pedido pronto, ou continua depois de uma pausa |
+| `/team chat-on`, `/team chat-off` | liga e desliga a equipe só neste chat |
+| `/team on`, `/team off` | monta ou muda a equipe do projeto: as roles, o agente de cada uma e o que cada uma faz; desliga |
 | `/team init`, `/team plan <objetivo>` | cria o arquivo do plano com um modelo; põe no prompt o pedido para um agente escrevê-lo — você revisa e envia |
-| `/team run`, `/team cancel` | confere o plano e, com confirmação, inicia; encerra a execução e os agentes dela, com confirmação |
+| `/team run`, `/team cancel` | confere o plano e, com confirmação, inicia; põe a equipe em pausa ou, num plano, encerra a execução e os agentes dela, com confirmação |
 | `/team done <tarefa>`, `/team retry <tarefa>` | dá uma tarefa por concluída, por sua conta; abre outro agente para uma tarefa que falhou |
 
 **Imagens no chat.** Cole ou arraste o arquivo para o terminal, em uma aba
@@ -536,7 +559,7 @@ não é repassado: o erro lembra o `//`
 **Nome dos chats.** Um chat criado sem nome acompanha o título da primeira
 aba.
 
-Para conversar sem um projeto, `C` ou `/conversa` cria uma **conversa solta**,
+Para conversar sem um projeto, `C` ou `/new-conversation` cria uma **conversa solta**,
 no grupo Conversas, no fim da barra lateral. Os agentes dela rodam em
 `~/.clt/conversas`. `r` ou `/rename-chat` dão um nome fixo; renomear para vazio devolve o
 chat ao nome automático.
@@ -712,12 +735,67 @@ needs = ["api", "tela"]            # só começa depois das duas
 prompt = "Revise o que as tarefas api e tela fizeram e aponte os problemas."
 ```
 
-O perfil é o papel: nome, modelo, instruções e permissões são os que você
-definiu nele ([perfis](#perfis)). Não é preciso usar todos os perfis, nem
-ter mais de um.
+Com a [equipe do projeto](#equipe-do-projeto) ligada, uma tarefa cita a role
+(`role = "Backend"`) no lugar do perfil, e vai para o agente que você deu a
+ela. Sem equipe, vale o perfil: nome, modelo, instruções e permissões são os
+que você definiu nele ([perfis](#perfis)). `/team` só fica disponível com
+dois ou mais agentes cadastrados e com o CLI instalado.
+
+#### Equipe do projeto
+
+Ao criar um projeto, se há dois ou mais agentes que podem ser abertos, o CLT
+pergunta se você quer trabalhar em equipe. Dizer não não muda nada, e
+`/team on` monta uma equipe quando você quiser.
+
+Na janela da equipe, cada linha é uma [role](#roles) com o agente dela:
+`Espaço` põe e tira, `←→` troca o agente e `e` abre o que ela faz **neste
+projeto**. A TechLead já vem marcada e não sai; o que ela faz pode mudar.
+
+Ao salvar, ficam no projeto:
+
+- `.clt/team.toml` — quem lidera e o agente de cada role;
+- `.clt/roles/<role>.md` — o prompt de cada uma. Dali em diante vale este
+  texto; as roles do CLT não mudam. Edite pela janela, por `/files` ou em
+  qualquer editor.
+
+Com a equipe ligada, é assim em todos os chats do projeto:
+
+1. **O chat principal é uma conversa normal**, com o agente que você escolher
+   e sem role. Você conversa e refina o pedido; ele sabe que há uma equipe.
+2. **Quando o pedido está pronto, o CLT pergunta** se é para entregar. Antes
+   do "sim" nada é aberto.
+3. **A TechLead abre em uma aba**, levanta os pontos técnicos e divide. Cada
+   role que ela chama trabalha em uma aba própria ("Backend · Codex"), ao
+   fundo, até `team.parallel` de cada vez. Os resultados voltam para ela, que
+   aprova ou pede correção.
+4. **Ela avisa você** no chat principal, e a aba dela pisca: decisões, dúvidas
+   e o fim do trabalho. O chat principal recebe essas notícias junto com o seu
+   próximo prompt.
+
+Você pode falar com qualquer um na aba dele. Quando ele termina de responder, a
+TechLead é avisada, vê se isso muda o resto e conta a você.
+
+O CLT não aprova nada: um agente que pede aprovação espera você, na aba dele. E
+a equipe **para e avisa** quando uma role já recebeu a primeira tarefa e três
+correções sem uma palavra sua, quando um turno falha, quando você interrompe
+alguém (`Esc`) ou quando o CLT é fechado. `/team start` continua de onde parou;
+`/team cancel` põe em pausa.
+
+`/team chat-off` desliga a equipe **só naquele chat**; `/team chat-on` liga de
+novo. Todos trabalham na mesma pasta: a TechLead é orientada a não dar o mesmo
+arquivo a dois agentes de uma vez, mas nada impede que isso aconteça.
+
+`/team off` desliga; os arquivos ficam. Ligar é uma escolha sua, guardada no
+CLT: um repositório clonado com `.clt/team.toml` não liga nada sozinho — leia
+os prompts dele (`e`) antes de salvar.
+
+#### Um plano escrito
+
+Em vez da conversa, você pode escrever (ou pedir) um plano e rodá-lo com
+`/team run`.
 
 - **Escrever o plano.** `/team init` cria o arquivo com um modelo comentado
-  e a lista dos seus perfis. `/team plan <objetivo>` põe na área de entrada
+  e a lista das roles da equipe (ou dos seus perfis). `/team plan <objetivo>` põe na área de entrada
   um pedido pronto para um agente escrever o plano — você revisa, envia a
   quem quiser (um perfil de "tech lead", por exemplo) e confere o
   resultado. **O CLT não planeja**: ele não chama modelo nenhum.
@@ -794,6 +872,10 @@ As decisões estão em [ADR-095](docs/DECISIONS.md#adr-095) a
 linha de comando (só naquela execução) → `~/.clt/config.toml` → o que
 `/settings` guardou → padrão.
 
+**Idioma.** O CLT abre em inglês. `/settings interface.language pt` passa os
+textos para português, na hora; os nomes dos comandos são sempre em inglês. A
+variável `CLT_LANG=pt` faz o mesmo quando nada foi escolhido.
+
 ```toml
 # ~/.clt/config.toml — opcional. O CLT lê este arquivo ao abrir e nunca o altera.
 [terminal]
@@ -869,6 +951,7 @@ ao primeiro perfil instalado ([ADR-108](docs/DECISIONS.md#adr-108)).
 | Navegação | `b` | mostrar ou ocultar a barra lateral |
 | Navegação | `PgUp` `PgDn` `Home` `End` | rolar o histórico do terminal |
 | Navegação | `?` / `q` | ajuda / sair |
+| Navegação | `Ctrl+C` | interrompe o agente que responde; sem um, pergunta se quer sair |
 | Entrada | `Enter` | enviar o prompt ao agente da aba ativa (ou executar o `/comando`) |
 | Entrada | `/` com o rascunho vazio | biblioteca de comandos |
 | Entrada | `Alt+Enter` ou `Ctrl+J` | nova linha |
@@ -878,7 +961,7 @@ ao primeiro perfil instalado ([ADR-108](docs/DECISIONS.md#adr-108)).
 | Entrada | `Tab` / `Esc` | ir para o terminal / voltar à Navegação |
 | Formulário | `Tab`, `↑` `↓`, `Enter`, `Esc` | trocar de campo, de opção, confirmar, cancelar |
 | Formulário, com o Git trabalhando | `Esc` (ou `Ctrl+C`) | 1ª vez: avisa; 2ª: interrompe o Git; 3ª: encerra à força |
-| Confirmação | `s` (ou `y`) | confirmar — vale a partir de 0,4 s depois de a janela abrir |
+| Confirmação | `y` (em português, `s`) | confirmar — vale a partir de 0,4 s depois de a janela abrir |
 | Confirmação | qualquer outra, inclusive `Enter` | cancelar |
 | Terminal | `Ctrl+]` | voltar ao modo Navegação |
 | Terminal | todas as outras, inclusive `Esc` e `Tab` | enviadas ao programa |

@@ -1,0 +1,4 @@
+# Os testes em processo conferem os textos em português. A variável é só
+# deles: o programa (`cargo run` inclusive) não a lê.
+[env]
+CLT_TEST_LANG = "pt"

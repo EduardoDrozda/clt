@@ -11,22 +11,27 @@ use std::fmt::Write as _;
 use std::fs;
 
 use crate::agents::Provider;
-use crate::agents::profile::{Interface, Profile, ProfileSettings};
+use crate::agents::profile::{Interface, Profile, ProfileError, ProfileSettings};
 use crate::cli::{CreateAgentArgs, EditAgentArgs, ProfileFields, RemoveAgentArgs};
 use crate::sessions::Timestamp;
 use crate::storage::Store;
 
 /// O modo de interface escrito na linha de comando.
 pub fn parse_interface(text: &str) -> Result<Interface, String> {
-    Interface::from_key(&text.trim().to_lowercase())
-        .ok_or_else(|| format!("interface desconhecida: {text} (use chat ou terminal)"))
+    Interface::from_key(&text.trim().to_lowercase()).ok_or_else(|| {
+        crate::trf!(
+            "unknown interface: {text} (use chat or terminal)",
+            "interface desconhecida: {text} (use chat ou terminal)"
+        )
+    })
 }
 
 /// Lê o nome de um provedor (`codex`, `claude`, `antigravity`).
 pub fn parse_provider(text: &str) -> Result<Provider, String> {
     Provider::from_key(&text.to_lowercase()).ok_or_else(|| {
         let known: Vec<&str> = Provider::ALL.into_iter().map(Provider::key).collect();
-        format!(
+        crate::trf!(
+            "unknown provider; accepted values: {}",
             "provedor desconhecido; valores aceitos: {}",
             known.join(", ")
         )
@@ -43,7 +48,8 @@ pub fn create(store: &mut Store, args: &CreateAgentArgs) -> Result<String, Strin
     let profile = store
         .create_profile(&settings, Timestamp::now())
         .map_err(|error| error.to_string())?;
-    Ok(format!(
+    Ok(crate::trf!(
+        "Profile created: {}\n{}",
         "Perfil criado: {}\n{}",
         profile.settings.name,
         describe(&profile.settings)
@@ -74,7 +80,8 @@ pub fn edit(store: &mut Store, args: &EditAgentArgs) -> Result<String, String> {
     store
         .update_profile(current.id, &settings, Timestamp::now())
         .map_err(|error| error.to_string())?;
-    Ok(format!(
+    Ok(crate::trf!(
+        "Profile changed: {}\n{}\nAgents already open and a running CLT keep what they had.",
         "Perfil alterado: {}\n{}\nAgentes já abertos e um CLT em execução continuam com o que tinham.",
         settings.name,
         describe(&settings)
@@ -85,7 +92,8 @@ pub fn edit(store: &mut Store, args: &EditAgentArgs) -> Result<String, String> {
 pub fn remove(store: &mut Store, args: &RemoveAgentArgs) -> Result<String, String> {
     let profile = find(store, &args.profile)?;
     if !args.yes {
-        return Err(format!(
+        return Err(crate::trf!(
+            "removing profile \"{}\" cannot be undone: repeat with --yes to confirm. Nothing is deleted in the CLI ({}).",
             "remover o perfil \"{}\" não tem volta: repita com --yes para confirmar. Nada é apagado no CLI ({}).",
             profile.settings.name,
             profile.settings.provider.adapter().display_name()
@@ -94,7 +102,11 @@ pub fn remove(store: &mut Store, args: &RemoveAgentArgs) -> Result<String, Strin
     store
         .delete_profile(profile.id)
         .map_err(|error| error.to_string())?;
-    Ok(format!("Perfil removido: {}", profile.settings.name))
+    Ok(crate::trf!(
+        "Profile removed: {}",
+        "Perfil removido: {}",
+        profile.settings.name
+    ))
 }
 
 /// `clt list-agents`: os perfis guardados.
@@ -102,7 +114,7 @@ pub fn list(store: &Store) -> Result<String, String> {
     let (profiles, skipped) = store.load_profiles().map_err(|error| error.to_string())?;
     let mut out = String::new();
     if profiles.is_empty() {
-        out.push_str("Nenhum perfil.\n");
+        out.push_str(crate::tr!("No profiles.\n", "Nenhum perfil.\n"));
     }
     for profile in &profiles {
         let _ = writeln!(out, "{}", profile.settings.name);
@@ -111,7 +123,11 @@ pub fn list(store: &Store) -> Result<String, String> {
         }
     }
     for reason in skipped {
-        let _ = writeln!(out, "(perfil ignorado: {reason})");
+        let _ = writeln!(
+            out,
+            "{}",
+            crate::trf!("(profile ignored: {reason})", "(perfil ignorado: {reason})")
+        );
     }
     Ok(out.trim_end().to_string())
 }
@@ -125,11 +141,12 @@ fn find(store: &Store, name: &str) -> Result<Profile, String> {
         .into_iter()
         .find(|profile| profile.settings.name.to_lowercase() == wanted)
         .ok_or_else(|| {
-            format!(
+            crate::trf!(
+                "no profile named \"{}\"; existing ones: {}",
                 "não há perfil chamado \"{}\"; os que existem: {}",
                 name.trim(),
                 if names.is_empty() {
-                    "nenhum".to_string()
+                    crate::tr!("none", "nenhum").to_string()
                 } else {
                     names.join(", ")
                 }
@@ -157,14 +174,20 @@ fn apply(settings: &mut ProfileSettings, fields: &ProfileFields) -> Result<(), S
         }
     }
     if let Some(path) = &fields.prompt_file {
-        settings.instructions = fs::read_to_string(path)
-            .map_err(|error| format!("não foi possível ler {}: {error}", path.display()))?;
+        settings.instructions = fs::read_to_string(path).map_err(|error| {
+            crate::trf!(
+                "could not read {}: {error}",
+                "não foi possível ler {}: {error}",
+                path.display()
+            )
+        })?;
     }
     if !fields.permissions.is_empty() {
         let mut permissions = Vec::new();
         for entry in fields.permissions.iter().filter(|entry| !entry.is_empty()) {
             let Some((key, value)) = entry.split_once('=') else {
-                return Err(format!(
+                return Err(crate::trf!(
+                    "permission `{entry}` is not in key=value format; for this CLI: {}",
                     "permissão `{entry}` não está no formato chave=valor; para este CLI: {}",
                     known_permissions(settings.provider)
                 ));
@@ -187,13 +210,21 @@ fn checked(
     allowed: bool,
 ) -> Result<ProfileSettings, String> {
     if settings.name.trim().eq_ignore_ascii_case("shell") {
-        return Err("o nome \"Shell\" é reservado ao terminal comum".to_string());
+        return Err(crate::tr!(
+            "the name \"Shell\" is reserved for the plain terminal",
+            "o nome \"Shell\" é reservado ao terminal comum"
+        )
+        .to_string());
     }
     let provider = settings.provider;
     let settings = settings.validated().map_err(|error| {
         let text = error.to_string();
-        if text.starts_with("permissão desconhecida") {
-            format!("{text}; aceitas: {}", known_permissions(provider))
+        if matches!(error, ProfileError::Permission(_)) {
+            crate::trf!(
+                "{text}; accepted: {}",
+                "{text}; aceitas: {}",
+                known_permissions(provider)
+            )
         } else {
             text
         }
@@ -204,7 +235,8 @@ fn checked(
         .filter(|option| !before.contains(option))
         .collect();
     if !added.is_empty() && !allowed {
-        return Err(format!(
+        return Err(crate::trf!(
+            "this profile skips the agent's confirmations ({}): the agent will not stop to ask for approval. Nothing was saved; to accept, repeat with --allow-unattended.",
             "este perfil dispensa confirmações do agente ({}): o agente não vai parar para pedir aprovação. Nada foi guardado; para aceitar, repita com --allow-unattended.",
             added.join(", ")
         ));
@@ -216,7 +248,7 @@ fn checked(
 fn known_permissions(provider: Provider) -> String {
     let settings = provider.adapter().permission_settings();
     if settings.is_empty() {
-        return "nenhuma".to_string();
+        return crate::tr!("none", "nenhuma").to_string();
     }
     settings
         .iter()
@@ -240,22 +272,31 @@ fn describe(settings: &ProfileSettings) -> String {
         }
     };
     field("Interface", settings.interface.key());
-    field("Modelo", &settings.model);
-    field("Esforço", &settings.effort);
-    field("Papel", &settings.role);
+    field(crate::tr!("Model", "Modelo"), &settings.model);
+    field(crate::tr!("Effort", "Esforço"), &settings.effort);
+    field("Role", &settings.role);
     if !settings.instructions.is_empty() {
         field(
-            "Instruções",
+            crate::tr!("Instructions", "Instruções"),
             &format!("{} bytes", settings.instructions.len()),
         );
     }
-    field("Permissões", &settings.permissions_text());
-    field("Argumentos", &settings.args);
-    field("Ambiente", &settings.env.replace('\n', " "));
-    field("Executável", &settings.executable);
+    field(
+        crate::tr!("Permissions", "Permissões"),
+        &settings.permissions_text(),
+    );
+    field(crate::tr!("Arguments", "Argumentos"), &settings.args);
+    field(
+        crate::tr!("Environment", "Ambiente"),
+        &settings.env.replace('\n', " "),
+    );
+    field(crate::tr!("Executable", "Executável"), &settings.executable);
     let unattended = settings.unattended();
     if !unattended.is_empty() {
-        field("Dispensa confirmações", &unattended.join(", "));
+        field(
+            crate::tr!("Skips confirmations", "Dispensa confirmações"),
+            &unattended.join(", "),
+        );
     }
     lines.join("\n")
 }
@@ -369,7 +410,7 @@ mod tests {
         )
         .expect("criar");
         assert!(out.starts_with("Perfil criado: Tech Lead\n"), "{out}");
-        assert!(out.contains("Papel: Líder técnico"), "{out}");
+        assert!(out.contains("Role: Líder técnico"), "{out}");
         // As instruções não são repetidas na saída: só o tamanho.
         assert!(!out.contains("Quebre a feature"), "{out}");
         let saved = named(&store, "Tech Lead").expect("guardado");

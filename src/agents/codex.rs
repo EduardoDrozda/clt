@@ -62,39 +62,51 @@ pub struct Codex;
 const PERMISSIONS: &[PermissionSetting] = &[
     PermissionSetting {
         key: "sandbox",
-        label: "Sandbox",
+        label: crate::tx!("Sandbox", "Sandbox"),
         flag: "--sandbox",
         choices: &[
             PermissionChoice {
                 value: "read-only",
-                note: "lê arquivos e executa comandos sem poder escrever",
+                note: crate::tx!(
+                    "reads files and runs commands, cannot write",
+                    "lê arquivos e executa comandos sem poder escrever"
+                ),
                 unattended: false,
             },
             PermissionChoice {
                 value: "workspace-write",
-                note: "escreve só no diretório de trabalho; sem rede por padrão",
+                note: crate::tx!(
+                    "writes only in the working directory; no network by default",
+                    "escreve só no diretório de trabalho; sem rede por padrão"
+                ),
                 unattended: false,
             },
             PermissionChoice {
                 value: "danger-full-access",
-                note: "desliga o isolamento por completo",
+                note: crate::tx!(
+                    "turns isolation off entirely",
+                    "desliga o isolamento por completo"
+                ),
                 unattended: true,
             },
         ],
     },
     PermissionSetting {
         key: "approval",
-        label: "Aprovação",
+        label: crate::tx!("Approval", "Aprovação"),
         flag: "--ask-for-approval",
         choices: &[
             PermissionChoice {
                 value: "on-request",
-                note: "pede aprovação para sair do diretório ou usar rede",
+                note: crate::tx!(
+                    "asks to leave the directory or use the network",
+                    "pede aprovação para sair do diretório ou usar rede"
+                ),
                 unattended: false,
             },
             PermissionChoice {
                 value: "never",
-                note: "nunca pede aprovação",
+                note: crate::tx!("never asks for approval", "nunca pede aprovação"),
                 unattended: true,
             },
         ],
@@ -195,7 +207,10 @@ impl AgentAdapter for Codex {
     }
 
     fn continue_scope(&self) -> &'static str {
-        "a sessão mais recente do Codex neste diretório"
+        crate::tr!(
+            "the latest Codex session in this directory",
+            "a sessão mais recente do Codex neste diretório"
+        )
     }
 
     fn arguments(&self, launch: &Launch<'_>) -> Vec<String> {
@@ -270,7 +285,8 @@ impl AgentAdapter for Codex {
         // sobrepõe, e sem o formato pedido não há o que ler. O
         // identificador de uma conversa retomada continua conhecido.
         if user_args.iter().any(|arg| arg.contains(title::CONFIG_KEY)) {
-            let mut plan = Plan::none(format!(
+            let mut plan = Plan::none(crate::trf!(
+                "the profile sets its own Codex title ({})",
                 "o perfil define o próprio título do Codex ({})",
                 title::CONFIG_KEY
             ));

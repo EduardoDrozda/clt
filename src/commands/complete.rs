@@ -6,7 +6,7 @@
 //! ponto da linha o usuário está, para a ajuda acompanhar.
 
 use super::parser::{Token, quote, tokenize};
-use super::{ArgSpec, Catalog, Command, Registry};
+use super::{ArgKind, ArgSpec, Catalog, Command, Registry};
 
 /// Uma opção oferecida para o trecho em edição.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,10 +87,16 @@ pub fn complete<H>(
     if index == 0 {
         let end = tokens.first().map_or(cursor, |token| token.end);
         let typed = line[1..cursor.max(1)].to_lowercase();
+        let mut items = names(registry, catalog, &typed);
+        // Com o nome inteiro escrito, as opções do comando já aparecem
+        // abaixo dele, sem precisar do espaço.
+        if cursor == end {
+            add_options(registry, catalog, &typed, &mut items);
+        }
         return Completion {
             start: 0,
             end,
-            items: names(registry, catalog, &typed),
+            items,
             stage: Stage::Name,
             typed,
         };
@@ -116,7 +122,31 @@ pub fn complete<H>(
     Completion {
         start,
         end,
-        items: values(catalog, spec, &typed),
+        items: {
+            let previous: Vec<&str> = tokens[1..=slot.min(tokens.len() - 1)]
+                .iter()
+                .map(|token| token.text.as_str())
+                .collect();
+            let mut items = values(catalog, spec, &previous, &typed);
+            // Com um valor inteiro escrito, o nível seguinte já aparece.
+            if cursor == end
+                && let Some(next) = specs.get(slot + 1)
+                && matches!(next.kind, ArgKind::SettingValue | ArgKind::Effort)
+                && let Some(at) = items.iter().position(|item| item.insert == typed)
+            {
+                let options = values(catalog, next, &[&typed], "");
+                let options = options.into_iter().map(|option| {
+                    let insert = format!("{typed} {}", option.insert);
+                    Suggestion {
+                        label: insert.clone(),
+                        insert,
+                        ..option
+                    }
+                });
+                items.splice(at + 1..at + 1, options);
+            }
+            items
+        },
         stage: Stage::Argument {
             command: command.name,
             spec: *spec,
@@ -184,7 +214,9 @@ fn span(
 fn names<H>(registry: &Registry<H>, catalog: &dyn Catalog, typed: &str) -> Vec<Suggestion> {
     let suggestion = |command: &Command<H>, name: &str| {
         let planned = match command.availability {
-            super::Availability::Planned { phase, .. } => Some(format!("Fase {phase}")),
+            super::Availability::Planned { phase, .. } => {
+                Some(crate::trf!("Phase {phase}", "Fase {phase}"))
+            }
             super::Availability::Ready => None,
         };
         let mut detail = command.summary.to_string();
@@ -226,11 +258,16 @@ fn names<H>(registry: &Registry<H>, catalog: &dyn Catalog, typed: &str) -> Vec<S
 
 /// Valores que existem para o argumento e combinam com o que foi digitado,
 /// sem distinguir maiúsculas.
-fn values(catalog: &dyn Catalog, spec: &ArgSpec, typed: &str) -> Vec<Suggestion> {
+fn values(
+    catalog: &dyn Catalog,
+    spec: &ArgSpec,
+    previous: &[&str],
+    typed: &str,
+) -> Vec<Suggestion> {
     let typed = typed.to_lowercase();
     let mut starting = Vec::new();
     let mut containing = Vec::new();
-    for candidate in catalog.candidates(spec.kind) {
+    for candidate in catalog.candidates_after(spec.kind, previous) {
         let value = candidate.value.to_lowercase();
         let item = Suggestion {
             label: candidate.value.clone(),
@@ -246,6 +283,45 @@ fn values(catalog: &dyn Catalog, spec: &ArgSpec, typed: &str) -> Vec<Suggestion>
     }
     starting.extend(containing);
     starting
+}
+
+/// Põe, logo depois do comando `name`, uma linha para cada valor do
+/// primeiro argumento dele. Um argumento de texto livre não tem o que listar,
+/// e listar os comandos dentro de `/help` só repetiria a biblioteca.
+fn add_options<H>(
+    registry: &Registry<H>,
+    catalog: &dyn Catalog,
+    name: &str,
+    items: &mut Vec<Suggestion>,
+) {
+    let Some(command) = registry.find(name).filter(|command| command.name == name) else {
+        return;
+    };
+    let Some(spec) = command
+        .args
+        .first()
+        .filter(|spec| !matches!(spec.kind, ArgKind::Text | ArgKind::Command))
+    else {
+        return;
+    };
+    let line = format!("/{name}");
+    let Some(at) = items.iter().position(|item| item.insert == line) else {
+        return;
+    };
+    let muted = items[at].muted;
+    let options: Vec<Suggestion> = values(catalog, spec, &[], "")
+        .into_iter()
+        .map(|option| {
+            let text = format!("{line} {}", option.insert);
+            Suggestion {
+                label: text.clone(),
+                detail: option.detail,
+                insert: text,
+                muted,
+            }
+        })
+        .collect();
+    items.splice(at + 1..at + 1, options);
 }
 
 /// A linha depois de aceitar uma opção, e onde o cursor fica. Um espaço
@@ -268,7 +344,7 @@ pub fn apply(line: &str, completion: &Completion, item: &Suggestion) -> (String,
 #[cfg(test)]
 mod tests {
     use super::super::testing::*;
-    use super::super::{ArgKind, Candidate, Context};
+    use super::super::{Candidate, Context};
     use super::*;
 
     fn at_end(line: &str) -> Completion {
@@ -474,7 +550,7 @@ mod tests {
         let Stage::Argument { command, spec } = completion.stage else {
             panic!("esperava um argumento: {completion:?}");
         };
-        assert_eq!((command, spec.name), ("tune", "nível"));
+        assert_eq!((command, spec.name.get()), ("tune", "nível"));
         assert_eq!(labels(&completion), ["low", "high"]);
         assert_eq!(labels(&at_end("/tune 1 h")), ["high"]);
         // Além do último argumento não há o que completar.
@@ -497,7 +573,7 @@ mod tests {
         let Stage::Argument { spec, .. } = completion.stage else {
             panic!("esperava um argumento");
         };
-        assert_eq!(spec.name, "aba");
+        assert_eq!(spec.name.get(), "aba");
         assert_eq!(&line[completion.start..completion.end], "1");
         // Um cursor além do fim é tratado como no fim.
         let completion = complete(&registry(), &Fixed, line, 999);

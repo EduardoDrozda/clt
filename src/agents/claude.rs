@@ -67,37 +67,55 @@ fn own_session_id(user_args: &[String]) -> Option<&str> {
 // (code.claude.com/docs/en/permission-modes), lida em 2026-12-28.
 const PERMISSIONS: &[PermissionSetting] = &[PermissionSetting {
     key: "mode",
-    label: "Modo",
+    label: crate::tx!("Mode", "Modo"),
     flag: "--permission-mode",
     choices: &[
         PermissionChoice {
             value: "manual",
-            note: "pergunta antes de editar, executar ou usar a rede",
+            note: crate::tx!(
+                "asks before editing, running or using the network",
+                "pergunta antes de editar, executar ou usar a rede"
+            ),
             unattended: false,
         },
         PermissionChoice {
             value: "plan",
-            note: "planeja antes; edições esperam a sua aprovação",
+            note: crate::tx!(
+                "plans first; edits wait for your approval",
+                "planeja antes; edições esperam a sua aprovação"
+            ),
             unattended: false,
         },
         PermissionChoice {
             value: "dontAsk",
-            note: "nega, sem perguntar, o que não está pré-aprovado",
+            note: crate::tx!(
+                "denies, without asking, what is not pre-approved",
+                "nega, sem perguntar, o que não está pré-aprovado"
+            ),
             unattended: false,
         },
         PermissionChoice {
             value: "acceptEdits",
-            note: "aprova sozinho edições e comandos de arquivo",
+            note: crate::tx!(
+                "auto-approves edits and file commands",
+                "aprova sozinho edições e comandos de arquivo"
+            ),
             unattended: true,
         },
         PermissionChoice {
             value: "auto",
-            note: "age sem perguntar; um classificador barra riscos",
+            note: crate::tx!(
+                "acts without asking; a classifier blocks risks",
+                "age sem perguntar; um classificador barra riscos"
+            ),
             unattended: true,
         },
         PermissionChoice {
             value: "bypassPermissions",
-            note: "desliga quase todas as perguntas e verificações",
+            note: crate::tx!(
+                "turns off nearly all prompts and checks",
+                "desliga quase todas as perguntas e verificações"
+            ),
             unattended: true,
         },
     ],
@@ -162,6 +180,11 @@ impl AgentAdapter for Claude {
         &["claude"]
     }
 
+    // Os que a ajuda do `claude --model` cita, mais o `haiku`.
+    fn model_aliases(&self) -> &'static [&'static str] {
+        &["opus", "sonnet", "haiku", "fable"]
+    }
+
     fn efforts(&self) -> &'static [&'static str] {
         &["low", "medium", "high", "xhigh", "max"]
     }
@@ -181,7 +204,10 @@ impl AgentAdapter for Claude {
     }
 
     fn continue_scope(&self) -> &'static str {
-        "a conversa mais recente do Claude Code neste diretório"
+        crate::tr!(
+            "the latest Claude Code conversation in this directory",
+            "a conversa mais recente do Claude Code neste diretório"
+        )
     }
 
     fn picks_conversation(&self, user_args: &[String]) -> bool {
@@ -243,9 +269,10 @@ impl AgentAdapter for Claude {
 
     fn track(&self, mode: LaunchMode, user_args: &[String], session: Option<String>) -> Plan {
         if mode == LaunchMode::ContinueLast || picks_conversation(user_args) {
-            return Plan::none(
-                "conversa retomada: o CLT não sabe qual sessão o Claude Code continuou",
-            );
+            return Plan::none(crate::tr!(
+                "resumed conversation: CLT does not know which session Claude Code continued",
+                "conversa retomada: o CLT não sabe qual sessão o Claude Code continuou"
+            ));
         }
         // O perfil já escolhe o identificador: é esse que vale.
         let chosen = own_session_id(user_args);
@@ -257,7 +284,10 @@ impl AgentAdapter for Claude {
                     args: Vec::new(),
                     tracking: Tracking::by(Channel::SessionFile, Some(id)),
                 },
-                None => Plan::none("retomada sem um identificador de sessão válido"),
+                None => Plan::none(crate::tr!(
+                    "resume without a valid session ID",
+                    "retomada sem um identificador de sessão válido"
+                )),
             };
         }
         // Com o identificador escolhido pelo perfil, o que o CLT traria
@@ -267,11 +297,17 @@ impl AgentAdapter for Claude {
             (Some(id), _) => (Vec::new(), id.to_string()),
             (None, Some(id)) => (vec![format!("--session-id={id}")], id),
             (None, None) => {
-                return Plan::none("não foi possível gerar um identificador de sessão");
+                return Plan::none(crate::tr!(
+                    "could not generate a session ID",
+                    "não foi possível gerar um identificador de sessão"
+                ));
             }
         };
         if !is_session_id(&session, true) {
-            return Plan::none("o identificador de sessão não é um UUID");
+            return Plan::none(crate::tr!(
+                "the session ID is not a UUID",
+                "o identificador de sessão não é um UUID"
+            ));
         }
         Plan {
             args,

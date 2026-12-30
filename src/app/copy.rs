@@ -54,11 +54,14 @@ fn safe(text: &str) -> String {
 }
 
 impl App {
-    /// `/copiar` e `Ctrl+Y`: sem `what`, o último bloco de código da última
+    /// `/copy` e `Ctrl+Y`: sem `what`, o último bloco de código da última
     /// resposta (ou ela inteira, se não há bloco); `tudo`, a resposta; um
     /// número, aquele bloco.
     pub(super) fn copy_answer(&mut self, what: Option<&str>) -> Result<(), String> {
-        let talk = self.active_talk().ok_or("copiar vale em uma aba de chat")?;
+        let talk = self.active_talk().ok_or(crate::tr!(
+            "copy only works in a chat tab",
+            "copiar vale em uma aba de chat"
+        ))?;
         // A última resposta: tudo o que o agente escreveu depois do último
         // prompt que teve resposta.
         let mut answer: Vec<&str> = Vec::new();
@@ -72,11 +75,18 @@ impl App {
         answer.reverse();
         let answer = answer.join("\n\n");
         if answer.trim().is_empty() {
-            return Err("ainda não há resposta para copiar".to_string());
+            return Err(crate::tr!(
+                "there is no answer to copy yet",
+                "ainda não há resposta para copiar"
+            )
+            .to_string());
         }
         let blocks = code_blocks(&answer);
         let (text, which) = match what.map(str::trim).filter(|what| !what.is_empty()) {
-            Some("tudo") => (answer.clone(), "a resposta".to_string()),
+            Some("tudo" | "all") => (
+                answer.clone(),
+                crate::tr!("the answer", "a resposta").to_string(),
+            ),
             Some(number) => {
                 let found = number
                     .parse::<usize>()
@@ -84,24 +94,41 @@ impl App {
                     .and_then(|n| n.checked_sub(1))
                     .and_then(|n| blocks.get(n));
                 let block = found.ok_or_else(|| {
-                    format!(
+                    crate::trf!(
+                        "the answer has {} code block(s): use a number, or all",
                         "a resposta tem {} bloco(s) de código: use um número, ou tudo",
                         blocks.len()
                     )
                 })?;
-                (block.clone(), format!("o bloco {number}"))
+                (
+                    block.clone(),
+                    crate::trf!("block {number}", "o bloco {number}"),
+                )
             }
             None => match blocks.last() {
                 Some(block) if blocks.len() > 1 => (
                     block.clone(),
-                    format!("o último de {} blocos (/copiar 1 …)", blocks.len()),
+                    crate::trf!(
+                        "the last of {} blocks (/copy 1 …)",
+                        "o último de {} blocos (/copy 1 …)",
+                        blocks.len()
+                    ),
                 ),
-                Some(block) => (block.clone(), "o bloco de código".to_string()),
-                None => (answer.clone(), "a resposta".to_string()),
+                Some(block) => (
+                    block.clone(),
+                    crate::tr!("the code block", "o bloco de código").to_string(),
+                ),
+                None => (
+                    answer.clone(),
+                    crate::tr!("the answer", "a resposta").to_string(),
+                ),
             },
         };
         self.clipboard = Some(safe(&text));
-        self.notify(format!("copiado: {which}"), NoticeLevel::Info);
+        self.notify(
+            crate::trf!("copied: {which}", "copiado: {which}"),
+            NoticeLevel::Info,
+        );
         Ok(())
     }
 

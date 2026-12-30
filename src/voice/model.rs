@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 const REVISION: &str = "41f01f3fe87f28c78e2fbf8b568835947dd65ed9";
 const SITE: &str = "https://huggingface.co/openai/whisper-large-v3-turbo/resolve";
 /// O tamanho do download, como é dito a quem vai baixar.
-pub const SIZE: &str = "1,6 GB";
+pub const SIZE: crate::i18n::Text = crate::tx!("1.6 GB", "1,6 GB");
 
 /// Nome, tamanho e SHA-256 de cada arquivo.
 const FILES: [(&str, u64, &str); 3] = [
@@ -67,8 +67,13 @@ fn sha256(path: &Path) -> Result<String, String> {
 /// Baixa o que falta, com o `curl`; `progress` recebe a porcentagem. Um
 /// download interrompido continua de onde parou.
 pub fn download(dir: &Path, mut progress: impl FnMut(u8)) -> Result<(), String> {
-    fs::create_dir_all(dir)
-        .map_err(|e| format!("não foi possível criar {}: {e}", dir.display()))?;
+    fs::create_dir_all(dir).map_err(|e| {
+        crate::trf!(
+            "could not create {}: {e}",
+            "não foi possível criar {}: {e}",
+            dir.display()
+        )
+    })?;
     let total: u64 = FILES.iter().map(|(_, size, _)| size).sum();
     let mut before = 0;
     for (name, size, hash) in FILES {
@@ -84,7 +89,12 @@ pub fn download(dir: &Path, mut progress: impl FnMut(u8)) -> Result<(), String> 
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-                .map_err(|e| format!("não foi possível rodar o curl: {e}"))?;
+                .map_err(|e| {
+                    crate::trf!(
+                        "could not run curl: {e}",
+                        "não foi possível rodar o curl: {e}"
+                    )
+                })?;
             let status = loop {
                 if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
                     break status;
@@ -94,11 +104,17 @@ pub fn download(dir: &Path, mut progress: impl FnMut(u8)) -> Result<(), String> 
                 thread::sleep(Duration::from_millis(500));
             };
             if !status.success() {
-                return Err(format!("o download de {name} falhou ({status})"));
+                return Err(crate::trf!(
+                    "download of {name} failed ({status})",
+                    "o download de {name} falhou ({status})"
+                ));
             }
             if sha256(&part)? != hash {
                 let _ = fs::remove_file(&part);
-                return Err(format!("{name} veio diferente do esperado e foi apagado"));
+                return Err(crate::trf!(
+                    "{name} did not match what was expected and was deleted",
+                    "{name} veio diferente do esperado e foi apagado"
+                ));
             }
             fs::rename(&part, &path).map_err(|e| e.to_string())?;
         }

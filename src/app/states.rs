@@ -176,7 +176,7 @@ impl App {
         if let Some(talk) = self.talk_of(tab) {
             let label = talk.state().label();
             return match talk.state() {
-                AgentState::Stopped => format!("{label} a pedido"),
+                AgentState::Stopped => crate::trf!("{label} on request", "{label} a pedido"),
                 _ => label.to_string(),
             };
         }
@@ -186,14 +186,20 @@ impl App {
         let (state, summary) = state_of(terminal, tab);
         let label = state.label();
         match (state, terminal.status()) {
-            (AgentState::Stopped, _) if tab.stopped => format!("{label} a pedido"),
+            (AgentState::Stopped, _) if tab.stopped => {
+                crate::trf!("{label} on request", "{label} a pedido")
+            }
             (AgentState::Stopped | AgentState::Error, ProcessStatus::Exited(info)) => {
                 match info.signal {
-                    Some(signal) => format!("{label} · sinal {signal}"),
-                    None => format!("{label} · código {}", info.code),
+                    Some(signal) => {
+                        crate::trf!("{label} · signal {signal}", "{label} · sinal {signal}")
+                    }
+                    None => crate::trf!("{label} · code {}", "{label} · código {}", info.code),
                 }
             }
-            (AgentState::Error, ProcessStatus::Running) => format!("{label} informado"),
+            (AgentState::Error, ProcessStatus::Running) => {
+                crate::trf!("{label} reported", "{label} informado")
+            }
             (AgentState::Working, _) => match summary.and_then(|summary| summary.progress) {
                 Some(percent) => format!("{label} {percent}%"),
                 None => label.to_string(),
@@ -201,7 +207,7 @@ impl App {
             (AgentState::AwaitingInput, _)
                 if summary.is_some_and(|summary| summary.kind == Some(BlockKind::Auth)) =>
             {
-                "aguardando login".to_string()
+                crate::tr!("awaiting login", "aguardando login").to_string()
             }
             _ => label.to_string(),
         }
@@ -276,7 +282,7 @@ impl App {
         };
         // O texto é do programa: vai entre aspas, depois de quem o disse.
         self.notify(
-            format!("{label} avisa: “{}”", quote(&text)),
+            crate::trf!("{label} says: “{}”", "{label} avisa: “{}”", quote(&text)),
             NoticeLevel::Attention,
         );
         self.mark_tab(id, |tab| {
@@ -329,19 +335,23 @@ impl App {
             return true;
         };
         let what = match (state, summary.as_ref().and_then(|summary| summary.kind)) {
-            (AgentState::AwaitingApproval, _) => "pede aprovação",
-            (AgentState::AwaitingInput, Some(BlockKind::Auth)) => "aguarda login",
-            (AgentState::AwaitingInput, _) => "aguarda uma resposta",
-            (AgentState::Completed, _) => "concluiu",
-            _ => "informou um erro",
+            (AgentState::AwaitingApproval, _) => crate::tr!("asks for approval", "pede aprovação"),
+            (AgentState::AwaitingInput, Some(BlockKind::Auth)) => {
+                crate::tr!("is waiting for login", "aguarda login")
+            }
+            (AgentState::AwaitingInput, _) => {
+                crate::tr!("is waiting for a reply", "aguarda uma resposta")
+            }
+            (AgentState::Completed, _) => crate::tr!("finished", "concluiu"),
+            _ => crate::tr!("reported an error", "informou um erro"),
         };
         // O que o programa diz de si mesmo é texto dele: entre aspas.
         let said = summary
             .and_then(|summary| summary.msg.or(summary.title))
             .map_or_else(String::new, |text| format!(" — “{}”", quote(&text)));
         let hint = match (state.needs_user(), shown) {
-            (true, false) => " · a leva até lá",
-            (true, true) => " · responda no terminal",
+            (true, false) => crate::tr!(" · a takes you there", " · a leva até lá"),
+            (true, true) => crate::tr!(" · reply in the terminal", " · responda no terminal"),
             (false, _) => "",
         };
         self.notify_state(id, format!("{label}: {what}{said}{hint}"), level);
@@ -377,7 +387,8 @@ impl App {
         let tab = self.active_tab()?;
         let state = self.tab_state(tab);
         state.needs_user().then(|| {
-            format!(
+            crate::trf!(
+                "{}: {} — prompt not sent; reply in the terminal (Tab)",
                 "{}: {} — prompt não enviado; responda no terminal (Tab)",
                 tab.label,
                 self.state_text(tab)
@@ -420,7 +431,10 @@ impl App {
         let Some((selection, index, attention)) =
             find(Attention::Needed).or_else(|| find(Attention::Result))
         else {
-            self.notify("nenhum agente aguarda você", NoticeLevel::Info);
+            self.notify(
+                crate::tr!("no agent is waiting for you", "nenhum agente aguarda você"),
+                NoticeLevel::Info,
+            );
             return true;
         };
 
@@ -447,7 +461,10 @@ impl App {
         self.after_selection_change();
         if let Some((id, label, state)) = text {
             let (hint, level) = match attention {
-                Attention::Needed => (" · Enter abre o terminal", NoticeLevel::Attention),
+                Attention::Needed => (
+                    crate::tr!(" · Enter opens the terminal", " · Enter abre o terminal"),
+                    NoticeLevel::Attention,
+                ),
                 _ => ("", NoticeLevel::Info),
             };
             self.notify_state(id, format!("{label}: {state}{hint}"), level);

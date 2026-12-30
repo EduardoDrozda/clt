@@ -166,7 +166,7 @@ pub fn parse<'r, H>(
         return Err(CommandError::Planned {
             name: command.name,
             phase,
-            topic,
+            topic: topic.get(),
         });
     }
     let mut tokens: Vec<Token> = tokens.collect();
@@ -202,7 +202,7 @@ pub fn parse<'r, H>(
     }
     if let Some(missing) = specs.iter().skip(words.len()).find(|spec| spec.required) {
         return Err(CommandError::Missing {
-            arg: missing.name,
+            arg: missing.name.get(),
             syntax: command.syntax_as(&name),
         });
     }
@@ -222,14 +222,14 @@ pub fn check<H>(invocation: &Invocation<'_, H>, catalog: &dyn Catalog) -> Result
     {
         return Err(CommandError::Context {
             name: command.name,
-            requirement,
+            requirement: requirement.get(),
         });
     }
     for (spec, value) in command.args.iter().zip(&invocation.args) {
         catalog
             .check(spec.kind, value)
             .map_err(|reason| CommandError::Invalid {
-                arg: spec.name,
+                arg: spec.name.get(),
                 reason,
             })?;
     }
@@ -241,6 +241,7 @@ mod tests {
     use super::super::testing::*;
     use super::super::{ArgKind, ArgSpec, Context};
     use super::*;
+    use crate::tx;
 
     fn words(line: &str) -> Vec<String> {
         tokenize(line).into_iter().map(|token| token.text).collect()
@@ -272,8 +273,8 @@ mod tests {
     #[test]
     fn a_verbatim_argument_keeps_the_rest_of_the_line_as_typed() {
         const NOTE: &[ArgSpec] = &[
-            ArgSpec::optional("ação", ArgKind::Text, ""),
-            ArgSpec::optional("texto", ArgKind::Text, "").verbatim(),
+            ArgSpec::optional(tx!("ação", "ação"), ArgKind::Text, tx!("", "")),
+            ArgSpec::optional(tx!("texto", "texto"), ArgKind::Text, tx!("", "")).verbatim(),
         ];
         let mut registry = Registry::new();
         registry

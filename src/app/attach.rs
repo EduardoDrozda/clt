@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use crate::acp::chat::Image;
 
-const OPEN: &str = "[imagem: ";
+/// As aberturas de uma marca: as dos dois idiomas valem, porque rascunhos e
+/// histórico podem ter sido escritos com o outro.
+const OPENS: [&str; 2] = ["[image: ", "[imagem: "];
 /// O maior arquivo aceito: o limite do Claude, o menor dos três.
 const MAX_BYTES: u64 = 5 * 1024 * 1024;
 /// Quantas imagens cabem em um prompt.
@@ -15,7 +17,7 @@ const MAX_IMAGES: usize = 8;
 
 /// A marca de um arquivo.
 pub fn marker(path: &Path) -> String {
-    format!("{OPEN}{}]", path.display())
+    format!("{}{}]", crate::tr!(OPENS[0], OPENS[1]), path.display())
 }
 
 /// As marcas de `text`: onde cada uma começa e termina, e o caminho. Um
@@ -23,9 +25,13 @@ pub fn marker(path: &Path) -> String {
 fn markers(text: &str) -> Vec<(usize, usize, &str)> {
     let mut found = Vec::new();
     let mut from = 0;
-    while let Some(at) = text[from..].find(OPEN) {
+    while let Some((at, open)) = OPENS
+        .iter()
+        .filter_map(|open| Some((text[from..].find(open)?, open)))
+        .min_by_key(|(at, _)| *at)
+    {
         let start = from + at;
-        let path = start + OPEN.len();
+        let path = start + open.len();
         let Some(length) = text[path..].find([']', '\n']) else {
             break;
         };
@@ -48,7 +54,9 @@ pub fn shortened(text: &str) -> String {
             .file_name()
             .map_or_else(|| path.into(), |name| name.to_string_lossy());
         out.push_str(&text[from..start]);
-        out.push_str(&format!("{OPEN}{name}]"));
+        // A abertura fica como foi escrita.
+        let open = &text[start..end - path.len() - 1];
+        out.push_str(&format!("{open}{name}]"));
         from = end;
     }
     out.push_str(&text[from..]);
@@ -130,13 +138,20 @@ pub fn pasted_image(text: &str) -> Option<PathBuf> {
 /// O caminho escrito em `/image`: absoluto, a partir de `dir` ou de `~`, e
 /// já conferido.
 pub fn resolve(written: &str, dir: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
-    let path = typed_path(written).ok_or("escreva o caminho de um arquivo")?;
+    let path = typed_path(written).ok_or(crate::tr!(
+        "type the path of a file",
+        "escreva o caminho de um arquivo"
+    ))?;
     let path = match (path.strip_prefix("~"), home) {
         (Ok(rest), Some(home)) => home.join(rest),
         _ => dir.join(path),
     };
     if path.to_string_lossy().contains(']') {
-        return Err("o caminho não pode ter \"]\"".to_string());
+        return Err(crate::tr!(
+            "the path cannot contain \"]\"",
+            "o caminho não pode ter \"]\""
+        )
+        .to_string());
     }
     read(&path)?;
     Ok(path)
@@ -145,23 +160,41 @@ pub fn resolve(written: &str, dir: &Path, home: Option<&Path>) -> Result<PathBuf
 /// Lê um arquivo de imagem, dentro do limite.
 fn read(path: &Path) -> Result<(&'static str, Vec<u8>), String> {
     let shown = path.display();
-    let info = std::fs::metadata(path).map_err(|_| format!("imagem não encontrada: {shown}"))?;
+    let info = std::fs::metadata(path)
+        .map_err(|_| crate::trf!("image not found: {shown}", "imagem não encontrada: {shown}"))?;
     if !info.is_file() {
-        return Err(format!("não é um arquivo: {shown}"));
+        return Err(crate::trf!(
+            "not a file: {shown}",
+            "não é um arquivo: {shown}"
+        ));
     }
-    let too_big = || format!("imagem maior que 5 MB: {shown}");
+    let too_big = || {
+        crate::trf!(
+            "image larger than 5 MB: {shown}",
+            "imagem maior que 5 MB: {shown}"
+        )
+    };
     if info.len() > MAX_BYTES {
         return Err(too_big());
     }
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|error| format!("não foi possível ler {shown}: {error}"))?;
+        .map_err(|error| {
+            crate::trf!(
+                "could not read {shown}: {error}",
+                "não foi possível ler {shown}: {error}"
+            )
+        })?;
     if bytes.len() as u64 > MAX_BYTES {
         return Err(too_big());
     }
-    let mime = mime_of(&bytes)
-        .ok_or_else(|| format!("não é uma imagem PNG, JPEG, GIF ou WebP: {shown}"))?;
+    let mime = mime_of(&bytes).ok_or_else(|| {
+        crate::trf!(
+            "not a PNG, JPEG, GIF or WebP image: {shown}",
+            "não é uma imagem PNG, JPEG, GIF ou WebP: {shown}"
+        )
+    })?;
     Ok((mime, bytes))
 }
 
@@ -169,7 +202,10 @@ fn read(path: &Path) -> Result<(&'static str, Vec<u8>), String> {
 pub fn load(text: &str) -> Result<Vec<Image>, String> {
     let marked = markers(text);
     if marked.len() > MAX_IMAGES {
-        return Err(format!("no máximo {MAX_IMAGES} imagens por prompt"));
+        return Err(crate::trf!(
+            "at most {MAX_IMAGES} images per prompt",
+            "no máximo {MAX_IMAGES} imagens por prompt"
+        ));
     }
     marked
         .into_iter()

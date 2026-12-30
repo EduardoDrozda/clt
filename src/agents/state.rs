@@ -126,15 +126,15 @@ impl AgentState {
     /// Nome do estado, para exibição.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Starting => "iniciando",
-            Self::Idle => "ocioso",
-            Self::Working => "trabalhando",
-            Self::AwaitingApproval => "aguardando aprovação",
-            Self::AwaitingInput => "aguardando resposta",
-            Self::Completed => "concluído",
-            Self::Error => "erro",
-            Self::Stopped => "encerrado",
-            Self::Unknown => "desconhecido",
+            Self::Starting => crate::tr!("starting", "iniciando"),
+            Self::Idle => crate::tr!("idle", "ocioso"),
+            Self::Working => crate::tr!("working", "trabalhando"),
+            Self::AwaitingApproval => crate::tr!("awaiting approval", "aguardando aprovação"),
+            Self::AwaitingInput => crate::tr!("awaiting reply", "aguardando resposta"),
+            Self::Completed => crate::tr!("done", "concluído"),
+            Self::Error => crate::tr!("error", "erro"),
+            Self::Stopped => crate::tr!("stopped", "encerrado"),
+            Self::Unknown => crate::tr!("unknown", "desconhecido"),
         }
     }
 }

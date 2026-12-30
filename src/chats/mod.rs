@@ -15,6 +15,16 @@ use crate::sessions::{MAX_NAME_BYTES, MAX_NAME_CHARS, SessionId, Timestamp, vali
 /// Nome dado a um chat quando o usuário não escolhe um.
 pub const DEFAULT_CHAT_NAME: &str = "Novo chat";
 
+/// O nome padrão de um chat no idioma em uso.
+pub fn default_chat_name() -> &'static str {
+    crate::tr!("New chat", DEFAULT_CHAT_NAME)
+}
+
+/// `name` é o nome padrão, em qualquer um dos idiomas.
+pub fn is_default_chat_name(name: &str) -> bool {
+    name == DEFAULT_CHAT_NAME || name == "New chat"
+}
+
 /// Número de um chat: sequencial, exclusivo do CLT e nunca reutilizado, nem
 /// depois de o chat ser removido.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

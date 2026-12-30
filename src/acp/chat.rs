@@ -451,7 +451,11 @@ impl Core {
     ) -> Option<(Value, Value)> {
         let Some((request, answers)) = self.approvals.remove(&id) else {
             out.event(Event::Rejected(
-                "esse pedido de aprovação já não vale".to_string(),
+                crate::tr!(
+                    "that approval request is no longer valid",
+                    "esse pedido de aprovação já não vale"
+                )
+                .to_string(),
             ));
             return None;
         };
@@ -460,7 +464,11 @@ impl Core {
             None => {
                 self.approvals.insert(id, (request, answers));
                 out.event(Event::Rejected(
-                    "o agente não ofereceu essa resposta".to_string(),
+                    crate::tr!(
+                        "the agent did not offer that answer",
+                        "o agente não ofereceu essa resposta"
+                    )
+                    .to_string(),
                 ));
                 None
             }
@@ -483,9 +491,15 @@ impl Core {
     pub(super) fn may_set(&self, out: &mut Out) -> bool {
         let why = match self.phase {
             Phase::Idle => return true,
-            Phase::Opening => "a conversa ainda está abrindo",
-            Phase::Turn(_) => "espere o agente terminar de responder",
-            Phase::Closed => "a conversa acabou",
+            Phase::Opening => crate::tr!(
+                "the conversation is still opening",
+                "a conversa ainda está abrindo"
+            ),
+            Phase::Turn(_) => crate::tr!(
+                "wait for the agent to finish replying",
+                "espere o agente terminar de responder"
+            ),
+            Phase::Closed => crate::tr!("the conversation is over", "a conversa acabou"),
         };
         out.event(Event::Rejected(why.to_string()));
         false
@@ -495,9 +509,15 @@ impl Core {
     pub(super) fn may_prompt(&self, out: &mut Out) -> bool {
         let why = match self.phase {
             Phase::Idle => return true,
-            Phase::Opening => "a conversa ainda está abrindo",
-            Phase::Turn(_) => "o agente ainda está respondendo",
-            Phase::Closed => "a conversa acabou",
+            Phase::Opening => crate::tr!(
+                "the conversation is still opening",
+                "a conversa ainda está abrindo"
+            ),
+            Phase::Turn(_) => crate::tr!(
+                "the agent is still replying",
+                "o agente ainda está respondendo"
+            ),
+            Phase::Closed => crate::tr!("the conversation is over", "a conversa acabou"),
         };
         out.event(Event::Rejected(why.to_string()));
         false
@@ -515,7 +535,12 @@ impl Core {
 
 fn error_text(message: &Value) -> Option<String> {
     let error = message.get("error")?;
-    Some(clean(error["message"].as_str().unwrap_or("erro"), 200))
+    Some(clean(
+        error["message"]
+            .as_str()
+            .unwrap_or(crate::tr!("error", "erro")),
+        200,
+    ))
 }
 
 fn text_of(value: &Value) -> Option<String> {
@@ -752,18 +777,24 @@ impl Dialect for AcpDialect {
                                 json!({"sessionId": session, "cwd": cwd, "mcpServers": []});
                             self.core.ask(Asked::Session, "session/load", params, out);
                         }
-                        Some(_) => self
-                            .core
-                            .fail("o agente não retoma conversas".to_string(), out),
+                        Some(_) => self.core.fail(
+                            crate::tr!(
+                                "the agent cannot resume conversations",
+                                "o agente não retoma conversas"
+                            )
+                            .to_string(),
+                            out,
+                        ),
                         None => {
                             let params = json!({"cwd": cwd, "mcpServers": []});
                             self.core.ask(Asked::Session, "session/new", params, out);
                         }
                     }
                 }
-                (Asked::Session, Some(why)) => {
-                    self.core.fail(format!("abrir a conversa: {why}"), out)
-                }
+                (Asked::Session, Some(why)) => self.core.fail(
+                    crate::trf!("opening the conversation: {why}", "abrir a conversa: {why}"),
+                    out,
+                ),
                 (Asked::Session, None) => {
                     if let Some(session) = result["sessionId"].as_str() {
                         self.core.session = session.to_string();
@@ -784,7 +815,8 @@ impl Dialect for AcpDialect {
                         Some("cancelled") => Stop::Cancelled,
                         Some("refusal") => Stop::Refused,
                         Some("max_tokens" | "max_turn_requests") => Stop::Limit,
-                        other => Stop::Failed(format!(
+                        other => Stop::Failed(crate::trf!(
+                            "unknown turn end: {}",
                             "fim de turno desconhecido: {}",
                             other.unwrap_or("?")
                         )),
@@ -814,7 +846,11 @@ impl Dialect for AcpDialect {
             Command::Prompt(prompt) => {
                 if !prompt.images.is_empty() && !self.images {
                     out.event(Event::Rejected(
-                        "este agente não aceita imagens: nada foi enviado".to_string(),
+                        crate::tr!(
+                            "this agent does not accept images: nothing was sent",
+                            "este agente não aceita imagens: nada foi enviado"
+                        )
+                        .to_string(),
                     ));
                     out.event(Event::TurnEnded(Stop::Cancelled));
                 } else if self.core.may_prompt(out) {
@@ -884,9 +920,17 @@ struct CodexModel {
 
 /// Os sandboxes que o CLT oferece no Codex: o valor, o nome e o que vai
 /// no turno. O acesso total fica de fora: o CLT não o propõe.
-const CODEX_MODES: [(&str, &str, &str); 2] = [
-    ("read-only", "Somente leitura", "readOnly"),
-    ("workspace-write", "Escrever no projeto", "workspaceWrite"),
+const CODEX_MODES: [(&str, crate::i18n::Text, &str); 2] = [
+    (
+        "read-only",
+        crate::tx!("Read only", "Somente leitura"),
+        "readOnly",
+    ),
+    (
+        "workspace-write",
+        crate::tx!("Write to project", "Escrever no projeto"),
+        "workspaceWrite",
+    ),
 ];
 
 /// Uma ferramenta como o Codex a descreve num item.
@@ -940,7 +984,7 @@ impl CodexDialect {
         if !models.is_empty() {
             settings.push(Setting {
                 id: "model".into(),
-                name: "Modelo".into(),
+                name: crate::tr!("Model", "Modelo").into(),
                 kind: SettingKind::Model,
                 current: self.model.clone(),
                 choices: models,
@@ -951,7 +995,7 @@ impl CodexDialect {
         {
             settings.push(Setting {
                 id: "effort".into(),
-                name: "Esforço".into(),
+                name: crate::tr!("Effort", "Esforço").into(),
                 kind: SettingKind::Effort,
                 current: self.effort.clone(),
                 choices: model.efforts.iter().map(|effort| named(effort)).collect(),
@@ -968,7 +1012,7 @@ impl CodexDialect {
         }
         settings.push(Setting {
             id: "mode".into(),
-            name: "Modo".into(),
+            name: crate::tr!("Mode", "Modo").into(),
             kind: SettingKind::Mode,
             current: self.sandbox.clone(),
             choices: modes,
@@ -981,7 +1025,8 @@ impl CodexDialect {
     fn set(&mut self, id: &str, value: &str, out: &mut Out) {
         let settings = self.settings();
         let Some(setting) = settings.iter().find(|setting| setting.id == id) else {
-            out.event(Event::Rejected(format!(
+            out.event(Event::Rejected(crate::trf!(
+                "Codex does not offer the setting {id}",
                 "o Codex não oferece o ajuste {id}"
             )));
             return;
@@ -992,7 +1037,8 @@ impl CodexDialect {
             _ => setting.choices.iter().any(|(choice, _)| choice == value),
         };
         if !offered {
-            out.event(Event::Rejected(format!(
+            out.event(Event::Rejected(crate::trf!(
+                "{value} is not among the choices for {}",
                 "{value} não está entre as escolhas de {}",
                 setting.name
             )));
@@ -1069,7 +1115,9 @@ impl CodexDialect {
             _ => None,
         };
         let title = match kind {
-            "fileChange" if !paths.is_empty() => format!("alterar {}", paths.join(", ")),
+            "fileChange" if !paths.is_empty() => {
+                crate::trf!("edit {}", "alterar {}", paths.join(", "))
+            }
             _ => [
                 plain,
                 item["command"].as_str(),
@@ -1154,13 +1202,20 @@ impl Dialect for CodexDialect {
                         }
                     }
                 }
-                (Asked::Session, Some(why)) => {
-                    self.core.fail(format!("abrir a conversa: {why}"), out)
-                }
+                (Asked::Session, Some(why)) => self.core.fail(
+                    crate::trf!("opening the conversation: {why}", "abrir a conversa: {why}"),
+                    out,
+                ),
                 (Asked::Session, None) => {
                     let Some(thread) = result["thread"]["id"].as_str() else {
-                        self.core
-                            .fail("o codex não informou a conversa".to_string(), out);
+                        self.core.fail(
+                            crate::tr!(
+                                "codex did not report the conversation",
+                                "o codex não informou a conversa"
+                            )
+                            .to_string(),
+                            out,
+                        );
                         return;
                     };
                     self.core.session = thread.to_string();
@@ -1254,9 +1309,9 @@ impl Dialect for CodexDialect {
                         .or(params["command"].as_str())
                         .or(params["reason"].as_str())
                         .unwrap_or(if method.starts_with("item/fileChange") {
-                            "alterar arquivos"
+                            crate::tr!("edit files", "alterar arquivos")
                         } else {
-                            "executar um comando"
+                            crate::tr!("run a command", "executar um comando")
                         })
                         .to_string();
                     self.core.approval(request, &title, answers, out);
@@ -1311,7 +1366,7 @@ impl Dialect for CodexDialect {
                     _ => Stop::Failed(clean(
                         turn["error"]["message"]
                             .as_str()
-                            .unwrap_or("o turno falhou"),
+                            .unwrap_or(crate::tr!("the turn failed", "o turno falhou")),
                         200,
                     )),
                 };
@@ -1459,14 +1514,22 @@ impl Conversation {
                         break;
                     }
                     if lost {
-                        sink(Event::Closed("o agente encerrou a conexão".to_string()));
+                        sink(Event::Closed(
+                            crate::tr!(
+                                "the agent closed the connection",
+                                "o agente encerrou a conexão"
+                            )
+                            .to_string(),
+                        ));
                         break;
                     }
                     match received.recv() {
                         Ok(Input::Agent(message)) => dialect.on_agent(&message, &mut out),
                         Ok(Input::Command(command)) => dialect.on_command(command, &mut out),
                         Ok(Input::Ended) => {
-                            sink(Event::Closed("o agente encerrou".to_string()));
+                            sink(Event::Closed(
+                                crate::tr!("the agent exited", "o agente encerrou").to_string(),
+                            ));
                             break;
                         }
                         Ok(Input::Close) | Err(_) => break,

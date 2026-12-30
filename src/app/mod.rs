@@ -16,7 +16,11 @@
 pub mod attach;
 pub mod commands;
 mod copy;
-mod diff;
+mod editor;
+mod side;
+pub use editor::{Editor, Token};
+pub use side::SidePanel;
+mod flow;
 pub mod form;
 mod home;
 pub mod memory;
@@ -24,12 +28,16 @@ pub mod palette;
 mod persist;
 pub mod profile_form;
 mod profiles;
+mod project_team;
 pub mod prompt;
+mod role_form;
+mod roles;
 mod run;
 mod settings;
 mod states;
 pub mod talk;
 pub mod team;
+pub mod team_form;
 mod usage;
 mod voice;
 mod workspace;
@@ -45,7 +53,7 @@ use crate::agents::{
     AgentInstance, AgentState, InstanceRecord, LimitGroup, ModelEntry, Owner, Profile, ProfileId,
     Provider,
 };
-use crate::chats::{Chat as ChatRecord, ChatId};
+use crate::chats::{Chat as ChatRecord, ChatId, DEFAULT_CHAT_NAME};
 use crate::commands::parser::{self, Input};
 use crate::config::settings::Settings;
 use crate::sessions::{Session, SessionId};
@@ -97,7 +105,9 @@ pub fn home_box_cols(panel_cols: u16) -> u16 {
 
 /// Valor exibido quando uma informação não está disponível. Nunca é
 /// substituído por estimativa.
-pub const UNAVAILABLE: &str = "N/D";
+pub fn unavailable() -> &'static str {
+    crate::tr!("N/A", "N/D")
+}
 
 /// Modo de interação: define para onde vão as teclas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,6 +214,10 @@ impl Chat {
     }
 
     pub fn name(&self) -> &str {
+        // O nome de fábrica é guardado em português e traduzido só aqui.
+        if self.record.auto_name && self.record.name == DEFAULT_CHAT_NAME {
+            return crate::tr!("New chat", DEFAULT_CHAT_NAME);
+        }
         &self.record.name
     }
 
@@ -323,6 +337,7 @@ pub enum Confirm {
     RemoveChat(ChatId),
     RemoveSession(SessionId),
     RemoveProfile(ProfileId),
+    RemoveRole(crate::roles::RoleId),
     /// Salvar o perfil do formulário, que reduz confirmações do agente.
     SaveProfile,
     /// Encerrar o processo de um agente, mantendo a aba.
@@ -330,6 +345,10 @@ pub enum Confirm {
     /// `/clear`: encerrar o agente e abrir outro na mesma aba, com uma
     /// conversa nova.
     ClearAgent(TerminalId),
+    /// Um projeto novo: trabalhar em equipe?
+    TeamMode(SessionId),
+    /// O pedido do chat principal está pronto: entregar à equipe?
+    TeamStart(ChatId),
     /// `/team run`: iniciar o plano de equipe do chat.
     TeamRun(ChatId),
     /// `/team cancel`: encerrar a execução do plano e os agentes dela.
@@ -357,6 +376,8 @@ pub enum Overlay {
     Commands(Palette),
     /// Texto para ler: a lista de comandos, os agentes abertos.
     Info(Box<Info>),
+    /// O painel à direita: as mudanças ou os arquivos.
+    Side(Box<SidePanel>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -394,6 +415,15 @@ pub enum Action {
     NewSession,
     /// Conversa solta: um chat que não é de nenhum projeto.
     NewTalk,
+    /// Grava o arquivo aberto no editor do painel.
+    SaveFile,
+    /// Desfaz a última mudança no editor.
+    UndoEdit,
+    /// Um clique no texto do editor.
+    PlaceCursor {
+        line: usize,
+        col: usize,
+    },
     /// Abre o formulário de renomeação da sessão ou do chat selecionado.
     Rename,
     /// Pede a remoção da sessão ou do chat selecionado.
@@ -418,7 +448,7 @@ pub enum Action {
     Approve(crate::acp::chat::Choice),
     /// Interrompe o turno da aba de chat ativa.
     CancelTurn,
-    /// Copia o que o agente respondeu (ver `/copiar`).
+    /// Copia o que o agente respondeu (ver `/copy`).
     CopyAnswer,
     /// A roda do mouse sobre a barra lateral, em linhas.
     ScrollSidebar(isize),
@@ -449,6 +479,9 @@ pub enum Action {
     OverlayCancel,
     CloseTab,
     Quit,
+    /// `Ctrl+C` fora de um agente: sair, mas sempre com confirmação — é uma
+    /// tecla que se aperta por hábito para interromper.
+    AskQuit,
     /// Tecla destinada ao terminal ativo.
     Key(KeyInput),
     /// Texto colado destinado ao terminal ativo.
@@ -531,6 +564,7 @@ pub struct App {
     launcher: Vec<LauncherEntry>,
     /// Perfis de agentes, do mais antigo para o mais novo.
     profiles: Vec<Profile>,
+    roles: Vec<crate::roles::Role>,
     /// Perfil à espera da confirmação de salvar, com o formulário de que
     /// veio (para voltar a ele se a confirmação for negada).
     pending_profile: Option<profiles::PendingProfile>,
@@ -544,6 +578,14 @@ pub struct App {
     agent_home: Option<PathBuf>,
     /// As execuções de planos de equipe, por chat. Só em memória.
     teams: team::Teams,
+    /// As equipes ligadas, por projeto.
+    project_teams: project_team::ProjectTeams,
+    /// O trabalho em equipe de cada chat.
+    flows: flow::Flows,
+    /// Um projeto recém-criado, em que falta perguntar pela equipe.
+    new_project: Option<SessionId>,
+    /// A janela da equipe, à espera de um prompt ser editado.
+    team_draft: Option<Box<Form>>,
     /// O plano conferido que espera a confirmação de `/team run`.
     pending_team: Option<team::PendingTeam>,
     /// Quando o agendador da equipe confere as tarefas de novo.
@@ -628,6 +670,8 @@ impl App {
         let sessions = setup.store.sessions()?;
         let chats = setup.store.chats()?.into_iter().map(Chat::new).collect();
         let (profiles, unreadable) = setup.store.load_profiles()?;
+        let (roles, _) = setup.store.load_roles()?;
+        let project_teams = project_team::load_all(&sessions, &setup.store.team_projects()?);
         let seen_settings = setup.store.seen().unwrap_or_default().into_iter().collect();
         let voice_home = setup
             .worktrees_dir
@@ -647,6 +691,10 @@ impl App {
             agent_path: setup.agent_path,
             agent_home: setup.agent_home,
             teams: team::Teams::new(),
+            project_teams,
+            flows: flow::Flows::default(),
+            new_project: None,
+            team_draft: None,
             pending_team: None,
             team_wake: None,
             home_choice: None,
@@ -681,6 +729,7 @@ impl App {
             overlay: Overlay::None,
             launcher: Vec::new(),
             profiles,
+            roles,
             pending_profile: None,
             launcher_return: None,
             profile_by_command: false,
@@ -701,7 +750,9 @@ impl App {
             click_held_back: false,
             quit: false,
         };
+        app.apply_language();
         let restored = app.restore();
+        app.restore_flows();
         app.select_start()?;
         // O que voltou da última vez. Um problema, se houver, é dito depois
         // e fica por cima: só um aviso cabe na tela.
@@ -710,8 +761,7 @@ impl App {
         }
         if restored.unreadable > 0 {
             app.notify(
-                format!(
-                    "{} aba(s) guardada(s) não puderam ser lidas e foram ignoradas (detalhes no log)",
+                crate::trf!("{} saved tab(s) could not be read and were ignored (details in the log)", "{} aba(s) guardada(s) não puderam ser lidas e foram ignoradas (detalhes no log)",
                     restored.unreadable
                 ),
                 NoticeLevel::Error,
@@ -719,16 +769,25 @@ impl App {
         }
         // O que não pôde ser lido do banco: o CLT abre sem isso.
         if let Some(problem) = &restored.problem {
-            app.notify(format!("{problem} (detalhes no log)"), NoticeLevel::Error);
+            app.notify(
+                crate::trf!(
+                    "{problem} (details in the log)",
+                    "{problem} (detalhes no log)"
+                ),
+                NoticeLevel::Error,
+            );
         }
         // O que não pôde ser lido das configurações: o CLT abre com o resto.
         if let Some(first) = app.settings.problems().first() {
             let more = match app.settings.problems().len() - 1 {
                 0 => String::new(),
-                count => format!(" (e mais {count})"),
+                count => crate::trf!(" (and {count} more)", " (e mais {count})"),
             };
             app.notify(
-                format!("{first}{more} — veja /settings"),
+                crate::trf!(
+                    "{first}{more} — see /settings",
+                    "{first}{more} — veja /settings"
+                ),
                 NoticeLevel::Error,
             );
         }
@@ -737,12 +796,11 @@ impl App {
         match unreadable.len() {
             0 => {}
             1 => app.notify(
-                "1 perfil gravado não pôde ser lido e foi ignorado (detalhes no log)",
+                crate::tr!("1 saved profile could not be read and was ignored (details in the log)", "1 perfil gravado não pôde ser lido e foi ignorado (detalhes no log)"),
                 NoticeLevel::Error,
             ),
             count => app.notify(
-                format!(
-                    "{count} perfis gravados não puderam ser lidos e foram ignorados (detalhes no log)"
+                crate::trf!("{count} saved profiles could not be read and were ignored (details in the log)", "{count} perfis gravados não puderam ser lidos e foram ignorados (detalhes no log)"
                 ),
                 NoticeLevel::Error,
             ),
@@ -895,16 +953,27 @@ impl App {
         self.manager.running_count()
     }
 
+    /// Processos que sair do CLT encerra: os dos terminais e os agentes das
+    /// abas de chat.
+    pub fn closing_count(&self) -> usize {
+        self.manager.running_count() + self.live_talks()
+    }
+
     // -- abertura de terminais ----------------------------------------------
 
     /// Diretório em que um terminal novo do chat selecionado começa.
     fn spawn_dir(&self) -> Result<PathBuf, String> {
         let Some(chat) = self.selected_chat() else {
-            return Err("selecione ou crie um chat (c) para abrir um terminal".to_string());
+            return Err(crate::tr!(
+                "select or create a chat (c) to open a terminal",
+                "selecione ou crie um chat (c) para abrir um terminal"
+            )
+            .to_string());
         };
         let dir = chat.work_dir();
         if !dir.is_dir() {
-            return Err(format!(
+            return Err(crate::trf!(
+                "the chat's working directory no longer exists: {}",
                 "o diretório de trabalho do chat não existe mais: {}",
                 crate::config::display_path(dir)
             ));
@@ -1003,7 +1072,9 @@ impl App {
     pub fn apply(&mut self, action: Action) -> bool {
         // Nomes automáticos que esperavam a vez de serem gravados.
         let renamed = self.save_auto_names(false);
-        self.apply_action(action) || renamed
+        let changed = self.apply_action(action);
+        self.feed_profile_form();
+        changed || renamed
     }
 
     fn apply_action(&mut self, action: Action) -> bool {
@@ -1108,14 +1179,28 @@ impl App {
                 self.set_mode(prev)
             }
             Action::NextAttention => self.next_attention(),
+            Action::SaveFile => self.save_file(),
+            Action::UndoEdit => self.undo_file(),
+            Action::PlaceCursor { line, col } => self.place_cursor(line, col),
+            Action::Edit(op) if matches!(self.overlay, Overlay::Side(_)) => self.edit_file(&op),
             Action::Edit(op) => match &mut self.overlay {
+                Overlay::Form(form) if form.is_team() => match self.team_form_key(&op) {
+                    Some(changed) => changed,
+                    None => match &mut self.overlay {
+                        Overlay::Form(form) => form.edit(&op),
+                        _ => false,
+                    },
+                },
                 Overlay::Form(form) => form.edit(&op),
                 Overlay::Commands(_) => self.edit_palette(&op),
                 _ => self.edit(&op),
             },
             Action::SubmitPrompt if self.dictation.is_some() => {
                 self.notify(
-                    "pare o ditado (F2) e espere o texto antes de enviar",
+                    crate::tr!(
+                        "stop dictation (F2) and wait for the text before sending",
+                        "pare o ditado (F2) e espere o texto antes de enviar"
+                    ),
                     NoticeLevel::Attention,
                 );
                 true
@@ -1154,6 +1239,7 @@ impl App {
                 }
                 Overlay::Commands(_) => self.move_palette(-1),
                 Overlay::Info(_) => self.scroll_info(ScrollTarget::Lines(1)),
+                Overlay::Side(_) => self.move_side(-1),
                 Overlay::Themes { .. } => self.move_themes(-1),
                 _ => self.move_launcher(-1),
             },
@@ -1164,10 +1250,14 @@ impl App {
                 }
                 Overlay::Commands(_) => self.move_palette(1),
                 Overlay::Info(_) => self.scroll_info(ScrollTarget::Lines(-1)),
+                Overlay::Side(_) => self.move_side(1),
                 Overlay::Themes { .. } => self.move_themes(1),
                 _ => self.move_launcher(1),
             },
             Action::OverlayPick(index) => {
+                if matches!(self.overlay, Overlay::Side(_)) {
+                    return self.open_side_entry(Some(index));
+                }
                 if matches!(self.overlay, Overlay::Themes { .. }) {
                     return self.pick_theme(index);
                 }
@@ -1187,13 +1277,11 @@ impl App {
                 self.cancel_overlay()
             }
             Action::CloseTab => self.request_close_tab(),
+            Action::AskQuit => self.set_overlay(Overlay::Confirm(Confirm::Quit)),
             Action::Quit => {
                 // Um plano parado à espera do usuário pode não ter nenhum
                 // processo em execução, e sair o interrompe de vez.
-                if self.manager.running_count() == 0
-                    && self.team_live_count() == 0
-                    && self.live_talks() == 0
-                {
+                if self.closing_count() == 0 && self.team_live_count() == 0 {
                     self.quit = true;
                     true
                 } else {
@@ -1214,6 +1302,9 @@ impl App {
             }
             Action::Mouse(mouse) => self.on_mouse(&mouse),
             Action::Scroll(target) => {
+                if matches!(self.overlay, Overlay::Side(_)) {
+                    return self.scroll_side(target);
+                }
                 if matches!(self.overlay, Overlay::Info(_)) {
                     return self.scroll_info(target);
                 }
@@ -1328,20 +1419,32 @@ impl App {
                     // programa: quase sempre há um diálogo aberto, e o Enter
                     // o confirmaria.
                     HeldPrompt::NoReaction => {
-                        "sem reação ao texto — Enter não enviado. Veja o terminal"
+                        crate::tr!(
+                            "no reaction to the text — Enter not sent. Check the terminal",
+                            "sem reação ao texto — Enter não enviado. Veja o terminal"
+                        )
                     }
                     // O agente abriu um pedido entre o envio do prompt e o
                     // Enter: quem responde é o usuário.
                     HeldPrompt::AwaitingUser => {
-                        "passou a esperar você — Enter não enviado; o texto ficou \
+                        crate::tr!(
+                            "is now waiting for you — Enter not sent; the text stayed in its input. Reply in the terminal",
+                            "passou a esperar você — Enter não enviado; o texto ficou \
                          na entrada dele. Responda no terminal"
+                        )
                     }
                     HeldPrompt::NotSent => {
-                        "passou a esperar você — prompt não enviado. Responda no terminal"
+                        crate::tr!(
+                            "is now waiting for you — prompt not sent. Reply in the terminal",
+                            "passou a esperar você — prompt não enviado. Responda no terminal"
+                        )
                     }
                 };
                 self.notify(
-                    format!("{label}: {what}; ↑ recupera o prompt"),
+                    crate::trf!(
+                        "{label}: {what}; ↑ recovers the prompt",
+                        "{label}: {what}; ↑ recupera o prompt"
+                    ),
                     NoticeLevel::Error,
                 );
                 true
@@ -1354,16 +1457,27 @@ impl App {
                 };
                 let asked = self.find_tab(id).is_some_and(|(_, tab)| tab.stopped);
                 let (text, level) = match &info.signal {
-                    _ if asked => (format!("{label}: encerrado a pedido"), NoticeLevel::Info),
+                    _ if asked => (
+                        crate::trf!("{label}: stopped on request", "{label}: encerrado a pedido"),
+                        NoticeLevel::Info,
+                    ),
                     Some(signal) => (
-                        format!("{label}: encerrado pelo sinal {signal}"),
+                        crate::trf!(
+                            "{label}: terminated by signal {signal}",
+                            "{label}: encerrado pelo sinal {signal}"
+                        ),
                         NoticeLevel::Error,
                     ),
-                    None if info.success() => {
-                        (format!("{label}: processo encerrado"), NoticeLevel::Info)
-                    }
+                    None if info.success() => (
+                        crate::trf!("{label}: process exited", "{label}: processo encerrado"),
+                        NoticeLevel::Info,
+                    ),
                     None => (
-                        format!("{label}: encerrado com código {}", info.code),
+                        crate::trf!(
+                            "{label}: exited with code {}",
+                            "{label}: encerrado com código {}",
+                            info.code
+                        ),
                         NoticeLevel::Error,
                     ),
                 };
@@ -1480,7 +1594,8 @@ impl App {
         };
         if outcome == Outcome::Truncated {
             self.notify(
-                format!(
+                crate::trf!(
+                    "the prompt reached the {} KiB limit; the excess was discarded",
                     "o prompt atingiu o limite de {} KiB; o excedente foi descartado",
                     prompt::MAX_PROMPT_BYTES / 1024
                 ),
@@ -1507,7 +1622,10 @@ impl App {
             Input::Command => return self.submit_command(chat.id(), &typed),
             Input::Passthrough("/") => {
                 self.notify(
-                    "escreva depois de // o que vai para o agente",
+                    crate::tr!(
+                        "after //, write what goes to the agent",
+                        "escreva depois de // o que vai para o agente"
+                    ),
                     NoticeLevel::Info,
                 );
                 return true;
@@ -1529,9 +1647,15 @@ impl App {
         let saved = tab.saved.is_some();
         let Some(terminal) = self.manager.get(tab.terminal).filter(|t| t.is_running()) else {
             let why = if saved {
-                "conversa guardada — retome-a antes (Esc, Enter); o prompt não foi enviado"
+                crate::tr!(
+                    "saved conversation — resume it first (Esc, Enter); the prompt was not sent",
+                    "conversa guardada — retome-a antes (Esc, Enter); o prompt não foi enviado"
+                )
             } else {
-                "o processo já encerrou; o prompt não foi enviado"
+                crate::tr!(
+                    "the process has already exited; the prompt was not sent",
+                    "o processo já encerrou; o prompt não foi enviado"
+                )
             };
             self.notify(format!("{label}: {why}"), NoticeLevel::Error);
             return true;
@@ -1566,7 +1690,10 @@ impl App {
                 self.touch_selected_chat();
             }
             Err(error) => self.notify(
-                format!("{label}: prompt não enviado — {error}"),
+                crate::trf!(
+                    "{label}: prompt not sent — {error}",
+                    "{label}: prompt não enviado — {error}"
+                ),
                 NoticeLevel::Error,
             ),
         }
@@ -1607,7 +1734,10 @@ impl App {
     fn set_mode(&mut self, mode: Mode) -> bool {
         if mode == Mode::Input && self.selected_chat().is_none() {
             self.notify(
-                "selecione um chat para escrever um prompt",
+                crate::tr!(
+                    "select a chat to write a prompt",
+                    "selecione um chat para escrever um prompt"
+                ),
                 NoticeLevel::Info,
             );
             return true;
@@ -1616,7 +1746,7 @@ impl App {
             match self.active_terminal() {
                 None if self.active_is_saved() => {
                     self.notify(
-                        "aba guardada: em Navegação, Enter retoma a conversa (x fecha a aba)",
+                        crate::tr!("saved tab: in Navigation, Enter resumes the conversation (x closes the tab)", "aba guardada: em Navegação, Enter retoma a conversa (x fecha a aba)"),
                         NoticeLevel::Info,
                     );
                     return true;
@@ -1624,9 +1754,15 @@ impl App {
                 None => return false,
                 Some(terminal) if !terminal.is_running() => {
                     let text = if self.active_tab().is_some_and(|tab| tab.agent.is_some()) {
-                        "o processo desta aba já encerrou (/resume-agent retoma a conversa; x fecha a aba)"
+                        crate::tr!(
+                            "this tab's process has exited (/resume-agent resumes the conversation; x closes the tab)",
+                            "o processo desta aba já encerrou (/resume-agent retoma a conversa; x fecha a aba)"
+                        )
                     } else {
-                        "o processo desta aba já encerrou (x fecha a aba)"
+                        crate::tr!(
+                            "this tab's process has exited (x closes the tab)",
+                            "o processo desta aba já encerrou (x fecha a aba)"
+                        )
                     };
                     self.notify(text, NoticeLevel::Info);
                     return true;
@@ -1753,6 +1889,10 @@ impl App {
                 self.remove_profile(id);
                 true
             }
+            Overlay::Confirm(Confirm::RemoveRole(id)) => {
+                self.remove_role(id);
+                true
+            }
             Overlay::Confirm(Confirm::SaveProfile) => {
                 self.save_pending_profile();
                 true
@@ -1765,6 +1905,17 @@ impl App {
             Overlay::Confirm(Confirm::ClearAgent(id)) => {
                 self.overlay = Overlay::None;
                 if let Err(message) = self.clear_agent(id) {
+                    self.notify(message, NoticeLevel::Error);
+                }
+                true
+            }
+            Overlay::Confirm(Confirm::TeamMode(session)) => {
+                self.accept_team_mode(session);
+                true
+            }
+            Overlay::Confirm(Confirm::TeamStart(chat)) => {
+                self.overlay = Overlay::None;
+                if let Err(message) = self.flow_begin(chat) {
                     self.notify(message, NoticeLevel::Error);
                 }
                 true
@@ -1793,6 +1944,7 @@ impl App {
             Overlay::Form(_) => self.submit_form(),
             Overlay::Commands(_) => self.run_palette(),
             Overlay::Info(_) => self.set_overlay(Overlay::None),
+            Overlay::Side(_) => self.open_side_entry(None),
         }
     }
 
@@ -1823,6 +1975,7 @@ impl App {
         // Soltar a conversa encerra o processo do agente.
         self.talks.remove(&id);
         let chat = &mut self.chats[at];
+        let closed_in = chat.id();
         chat.tabs.remove(index);
         if chat.active > index || chat.active >= chat.tabs.len() {
             chat.active = chat.active.saturating_sub(1);
@@ -1840,6 +1993,7 @@ impl App {
         }
         self.clear_attention();
         self.sync_focus();
+        self.flow_tab_closed(closed_in, id);
     }
 
     fn send_key(&mut self, key: &KeyInput) -> bool {
@@ -2015,10 +2169,10 @@ impl App {
 /// Situação do processo de uma aba, para exibição.
 pub fn status_text(terminal: &Terminal) -> String {
     match terminal.status() {
-        ProcessStatus::Running => "em execução".to_string(),
+        ProcessStatus::Running => crate::tr!("running", "em execução").to_string(),
         ProcessStatus::Exited(info) => match info.signal {
-            Some(signal) => format!("encerrado por {signal}"),
-            None => format!("encerrado · código {}", info.code),
+            Some(signal) => crate::trf!("terminated by {signal}", "encerrado por {signal}"),
+            None => crate::trf!("exited · code {}", "encerrado · código {}", info.code),
         },
     }
 }

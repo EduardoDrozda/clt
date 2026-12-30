@@ -9,7 +9,7 @@ use ratatui::widgets::Paragraph;
 
 use super::indicator;
 use super::theme::{self, Theme};
-use super::view::{SEPARATOR, UNAVAILABLE, ViewState};
+use super::view::{SEPARATOR, ViewState, unavailable};
 use crate::acp::usage::Level;
 use crate::agents::{AgentState, Provider, Source};
 use crate::app::{self, App, TabKind};
@@ -36,9 +36,15 @@ pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &V
                 }
                 spans
             }
-            (None, Some(session)) => vec![Span::styled(format!(" Sessão {}", session.name), bar)],
+            (None, Some(session)) => vec![Span::styled(
+                crate::trf!(" Session {}", " Sessão {}", app.session_title(session)),
+                bar,
+            )],
             (None, None) => {
-                let line = Line::from(Span::styled(" nenhuma sessão", bar));
+                let line = Line::from(Span::styled(
+                    crate::tr!(" no session", " nenhuma sessão"),
+                    bar,
+                ));
                 frame.render_widget(Paragraph::new(line), area);
                 return;
             }
@@ -46,7 +52,7 @@ pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &V
         spans.push(separator());
         spans.push(Span::styled("Branch: ", bar));
         spans.push(Span::styled(
-            app.branch().unwrap_or(UNAVAILABLE).to_string(),
+            app.branch().unwrap_or(unavailable()).to_string(),
             bar,
         ));
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -84,8 +90,8 @@ pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &V
         if agent.is_some_and(|agent| !agent.unattended.is_empty()) {
             field(
                 1,
-                "Confirmações",
-                "reduzidas".to_string(),
+                crate::tr!("Confirmations", "Confirmações"),
+                crate::tr!("reduced", "reduzidas").to_string(),
                 theme.style(theme::RED, theme::BG_ALT),
             );
         }
@@ -94,32 +100,35 @@ pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &V
         // marca "(perfil)" avisa que o CLI pode estar usando outro. Sem
         // nenhum dos dois, não se sabe: N/D, nunca uma estimativa.
         let known = |shown: Option<(String, Source)>| match shown {
-            Some((value, Source::Profile)) => (format!("{value} (perfil)"), value_style),
+            Some((value, Source::Profile)) => (
+                crate::trf!("{value} (profile)", "{value} (perfil)"),
+                value_style,
+            ),
             Some((value, _)) => (app::plain_effort(&value).to_string(), value_style),
-            None => (UNAVAILABLE.to_string(), bar),
+            None => (unavailable().to_string(), bar),
         };
         let (model, model_style) = known(agent.and_then(|agent| agent.model_shown()));
-        field(5, "Modelo", model, model_style);
+        field(5, crate::tr!("Model", "Modelo"), model, model_style);
         let (effort, effort_style) = known(agent.and_then(|agent| agent.effort_shown()));
-        field(6, "Esforço", effort, effort_style);
+        field(6, crate::tr!("Effort", "Esforço"), effort, effort_style);
         // Contexto e tokens só existem quando o CLI os informa.
         let measured = |text: Option<String>| match text {
             Some(text) => (text, value_style),
-            None => (UNAVAILABLE.to_string(), bar),
+            None => (unavailable().to_string(), bar),
         };
         let tracking = agent.map(|agent| &agent.tracking);
         let (context, context_style) = measured(tracking.and_then(|t| t.context_brief()));
-        field(7, "Contexto", context, context_style);
+        field(7, crate::tr!("Context", "Contexto"), context, context_style);
         let (tokens, tokens_style) = measured(tracking.and_then(|t| t.tokens_brief()));
         field(8, "Tokens", tokens, tokens_style);
         if let Some(role) = agent.and_then(|agent| agent.role.as_ref()) {
-            field(9, "Papel", role.clone(), bar);
+            field(9, "Role", role.clone(), bar);
         }
     }
     field(
         4,
         "Branch",
-        app.branch().unwrap_or(UNAVAILABLE).to_string(),
+        app.branch().unwrap_or(unavailable()).to_string(),
         if app.branch().is_some() { value } else { bar },
     );
     // O estado é o que o programa informa, ou o fim do processo. Sem
@@ -129,13 +138,23 @@ pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &V
     let agent_state = app.tab_state(tab);
     if agent_state == AgentState::Unknown {
         if matches!(tab.kind, TabKind::Agent(_)) {
-            field(2, "Estado", UNAVAILABLE.to_string(), bar);
+            field(
+                2,
+                crate::tr!("State", "Estado"),
+                unavailable().to_string(),
+                bar,
+            );
         }
-        field(3, "Processo", app::status_text(terminal), value);
+        field(
+            3,
+            crate::tr!("Process", "Processo"),
+            app::status_text(terminal),
+            value,
+        );
     } else {
         field(
             2,
-            "Estado",
+            crate::tr!("State", "Estado"),
             app.state_text(tab),
             theme.style(indicator::text_color(agent_state), theme::BG_ALT),
         );
@@ -205,10 +224,10 @@ fn talk_bar(
             on(theme::PURPLE).add_modifier(Modifier::BOLD),
         ),
         separator(),
-        Span::styled("Estado: ", bar),
+        Span::styled(crate::tr!("State: ", "Estado: "), bar),
         Span::styled(app.state_text(tab), on(indicator::text_color(state))),
         separator(),
-        Span::styled("Contexto: ", bar),
+        Span::styled(crate::tr!("Context: ", "Contexto: "), bar),
     ];
     match talk.context {
         (Some(used), Some(window)) if window > 0 => {
@@ -219,14 +238,17 @@ fn talk_bar(
                 _ => theme::TEXT,
             };
             spans.push(Span::styled(format!("{percent}%"), on(color)));
-            spans.push(Span::styled(format!(" de {} mil", window / 1000), bar));
+            spans.push(Span::styled(
+                crate::trf!(" of {}k", " de {} mil", window / 1000),
+                bar,
+            ));
         }
         // Sem a janela, o que o agente contou.
         (Some(used), _) => spans.push(Span::styled(
-            format!("{} mil tokens", used / 1000),
+            crate::trf!("{}k tokens", "{} mil tokens", used / 1000),
             on(theme::TEXT),
         )),
-        _ => spans.push(Span::styled(UNAVAILABLE, bar)),
+        _ => spans.push(Span::styled(unavailable(), bar)),
     }
     // Os limites da assinatura, da última leitura (sem leitura, nada).
     let limits = app.plan_limits(
@@ -236,7 +258,7 @@ fn talk_bar(
     );
     if tab.agent.is_some() && !limits.is_empty() {
         spans.push(separator());
-        spans.push(Span::styled("Uso: ", bar));
+        spans.push(Span::styled(crate::tr!("Usage: ", "Uso: "), bar));
         for (index, (name, used, level)) in limits.iter().enumerate() {
             if index > 0 {
                 spans.push(Span::styled(" · ", bar));
@@ -254,7 +276,7 @@ fn talk_bar(
     let short = |text: &str| -> String { text.chars().take(24).collect() };
     if let Some(model) = talk.current(SettingKind::Model) {
         spans.push(separator());
-        spans.push(Span::styled("Modelo: ", bar));
+        spans.push(Span::styled(crate::tr!("Model: ", "Modelo: "), bar));
         let effort = talk.current(SettingKind::Effort);
         let shown = match effort {
             Some(effort) => format!("{} · {}", short(model), short(effort)),
@@ -264,18 +286,18 @@ fn talk_bar(
     }
     if let Some(mode) = talk.current(SettingKind::Mode) {
         spans.push(separator());
-        spans.push(Span::styled("Modo: ", bar));
+        spans.push(Span::styled(crate::tr!("Mode: ", "Modo: "), bar));
         spans.push(Span::styled(short(mode), on(theme::TEXT)));
     }
     spans.push(separator());
     spans.push(Span::styled("Branch: ", bar));
     spans.push(Span::styled(
-        app.branch().unwrap_or(UNAVAILABLE).to_string(),
+        app.branch().unwrap_or(unavailable()).to_string(),
         bar,
     ));
     if let Some(role) = tab.agent.as_ref().and_then(|agent| agent.role.as_ref()) {
         spans.push(separator());
-        spans.push(Span::styled(format!("Papel: {role}"), bar));
+        spans.push(Span::styled(format!("Role: {role}"), bar));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }

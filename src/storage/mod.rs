@@ -29,10 +29,11 @@ use crate::agents::{
     ProfileId, ProfileSettings, Provider, Seen,
 };
 use crate::chats::{Chat, ChatId};
+use crate::roles::{BUILTIN, Builtin, Role, RoleId, RoleSettings, same_name};
 use crate::sessions::{Session, SessionId, Timestamp};
 
 /// Versão do esquema que este código conhece (`PRAGMA user_version`).
-const SCHEMA_VERSION: i32 = 8;
+const SCHEMA_VERSION: i32 = 9;
 
 /// `AUTOINCREMENT` garante que um número nunca volta a ser usado, mesmo
 /// depois de a linha de maior número ser apagada. Os instantes são guardados
@@ -205,6 +206,20 @@ CREATE TABLE talks (
 );
 ";
 
+/// Esquema 9: as roles — nome e instruções, sem modelo
+/// ([ADR-131](../../docs/DECISIONS.md#adr-131)). Numa que vem com o CLT
+/// (`builtin`), `instructions` nulo quer dizer "o texto que vem com ele".
+const SCHEMA_V9: &str = "
+CREATE TABLE roles (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT    NOT NULL,
+    instructions TEXT,
+    builtin      TEXT,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+";
+
 /// Tempo de espera por outra instância do CLT que esteja gravando.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 /// Intervalo entre tentativas quando o SQLite não espera por conta própria.
@@ -220,32 +235,85 @@ fn is_busy(error: &rusqlite::Error) -> bool {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("falha no banco de dados do CLT: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("não foi possível preparar {}: {source}", path.display())]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error(
-        "o banco de dados é de uma versão mais nova do CLT \
-         (esquema {found}; esta versão conhece até o {SCHEMA_VERSION})"
-    )]
-    NewerSchema { found: i32 },
-    #[error("já existe a sessão \"{0}\" neste diretório: escolha outro nome")]
+    NewerSchema {
+        found: i32,
+    },
     DuplicateSession(String),
-    #[error("a migração do banco de dados foi interrompida para não perder dados: {0}")]
     UnsafeMigration(&'static str),
-    #[error("o caminho não é texto UTF-8 válido: {}", .0.display())]
     InvalidPath(PathBuf),
-    #[error("o banco de dados contém um identificador fora do intervalo: {0}")]
     InvalidId(i64),
     /// O registro a alterar não está mais no banco — outra instância do CLT
     /// pode tê-lo removido.
-    #[error("{0} não existe mais no banco de dados")]
     Missing(&'static str),
-    #[error("já existe um perfil chamado \"{0}\"")]
     DuplicateProfile(String),
+    DuplicateRole(String),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::Sqlite(error) => crate::trf!(
+                "CLT database failure: {error}",
+                "falha no banco de dados do CLT: {error}"
+            ),
+            Self::Io { path, source } => crate::trf!(
+                "could not prepare {}: {source}",
+                "não foi possível preparar {}: {source}",
+                path.display()
+            ),
+            Self::NewerSchema { found } => crate::trf!(
+                "the database is from a newer CLT version \
+                 (schema {found}; this version knows up to {SCHEMA_VERSION})",
+                "o banco de dados é de uma versão mais nova do CLT \
+                 (esquema {found}; esta versão conhece até o {SCHEMA_VERSION})"
+            ),
+            Self::DuplicateSession(name) => crate::trf!(
+                "session \"{name}\" already exists in this directory: choose another name",
+                "já existe a sessão \"{name}\" neste diretório: escolha outro nome"
+            ),
+            Self::UnsafeMigration(why) => crate::trf!(
+                "the database migration was stopped to avoid losing data: {why}",
+                "a migração do banco de dados foi interrompida para não perder dados: {why}"
+            ),
+            Self::InvalidPath(path) => crate::trf!(
+                "the path is not valid UTF-8 text: {}",
+                "o caminho não é texto UTF-8 válido: {}",
+                path.display()
+            ),
+            Self::InvalidId(id) => crate::trf!(
+                "the database holds an out-of-range identifier: {id}",
+                "o banco de dados contém um identificador fora do intervalo: {id}"
+            ),
+            Self::Missing(what) => {
+                // O valor guardado é o texto em português.
+                let what = match *what {
+                    "o perfil" => crate::tr!("the profile", "o perfil"),
+                    "a sessão" => crate::tr!("the session", "a sessão"),
+                    "o chat" => crate::tr!("the chat", "o chat"),
+                    "a role" => crate::tr!("the role", "a role"),
+                    other => other,
+                };
+                crate::trf!(
+                    "{what} no longer exists in the database",
+                    "{what} não existe mais no banco de dados"
+                )
+            }
+            Self::DuplicateProfile(name) => crate::trf!(
+                "a profile named \"{name}\" already exists",
+                "já existe um perfil chamado \"{name}\""
+            ),
+            Self::DuplicateRole(name) => crate::trf!(
+                "a role named \"{name}\" already exists",
+                "já existe uma role chamada \"{name}\""
+            ),
+        };
+        f.write_str(&text)
+    }
 }
 
 /// Dados de um chat a criar. O número é atribuído pelo banco.
@@ -360,9 +428,10 @@ impl Store {
                 let enforced: i32 =
                     tx.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
                 if enforced != 0 {
-                    return Err(StoreError::UnsafeMigration(
-                        "as chaves estrangeiras continuam ligadas",
-                    ));
+                    return Err(StoreError::UnsafeMigration(crate::tr!(
+                        "foreign keys are still enabled",
+                        "as chaves estrangeiras continuam ligadas"
+                    )));
                 }
                 let chats_before: i64 =
                     tx.query_row("SELECT count(*) FROM chats", [], |row| row.get(0))?;
@@ -376,9 +445,10 @@ impl Store {
                 let chats_after: i64 =
                     tx.query_row("SELECT count(*) FROM chats", [], |row| row.get(0))?;
                 if orphans || chats_after != chats_before {
-                    return Err(StoreError::UnsafeMigration(
-                        "os chats não ficaram como estavam",
-                    ));
+                    return Err(StoreError::UnsafeMigration(crate::tr!(
+                        "the chats did not stay as they were",
+                        "os chats não ficaram como estavam"
+                    )));
                 }
             }
             if found < 5 {
@@ -393,6 +463,19 @@ impl Store {
             if found < 8 {
                 tx.execute_batch(SCHEMA_V8)?;
             }
+            if found < 9 {
+                // Como os perfis: criadas aqui e só aqui. Uma que o usuário
+                // remova não volta.
+                let now = Timestamp::now();
+                tx.execute_batch(SCHEMA_V9)?;
+                for builtin in BUILTIN {
+                    tx.execute(
+                        "INSERT INTO roles (name, builtin, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?3)",
+                        params![builtin.name, builtin.key, now.0],
+                    )?;
+                }
+            }
             if found < SCHEMA_VERSION {
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
@@ -401,9 +484,10 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         let enforced: i32 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
         if enforced != 1 {
-            return Err(StoreError::UnsafeMigration(
-                "as chaves estrangeiras não puderam ser ligadas",
-            ));
+            return Err(StoreError::UnsafeMigration(crate::tr!(
+                "foreign keys could not be enabled",
+                "as chaves estrangeiras não puderam ser ligadas"
+            )));
         }
         Ok(Self { conn })
     }
@@ -418,7 +502,7 @@ impl Store {
             1 => "NORMAL",
             2 => "FULL",
             3 => "EXTRA",
-            _ => "desconhecido",
+            _ => crate::tr!("unknown", "desconhecido"),
         })
     }
 
@@ -526,6 +610,102 @@ impl Store {
     pub fn delete_profile(&mut self, id: ProfileId) -> Result<(), StoreError> {
         self.conn
             .execute("DELETE FROM profiles WHERE id = ?1", params![id.0])?;
+        Ok(())
+    }
+
+    /// As roles, da mais antiga para a mais nova, e o motivo de cada linha
+    /// deixada de fora (como em [`Self::load_profiles`]).
+    pub fn load_roles(&self) -> Result<(Vec<Role>, Vec<String>), StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, name, instructions, builtin FROM roles ORDER BY id")?;
+        let rows = statement.query_map([], |row| Ok(role_from_row(row)))?;
+        let (mut roles, mut skipped) = (Vec::new(), Vec::new());
+        for row in rows {
+            match row? {
+                Ok(role) => roles.push(role),
+                Err(reason) => {
+                    tracing::warn!(%reason, "role gravada ignorada");
+                    skipped.push(reason);
+                }
+            }
+        }
+        Ok((roles, skipped))
+    }
+
+    /// Guarda uma role nova. Os nomes são únicos, sem diferenciar maiúsculas.
+    pub fn create_role(
+        &mut self,
+        settings: &RoleSettings,
+        now: Timestamp,
+    ) -> Result<Role, StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure_free_role_name(&tx, &settings.name, None)?;
+        tx.execute(
+            "INSERT INTO roles (name, instructions, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?3)",
+            params![settings.name, settings.own.as_deref().unwrap_or(""), now.0],
+        )?;
+        let id = id_from(tx.last_insert_rowid())?;
+        tx.commit()?;
+        Ok(Role {
+            id: RoleId(id),
+            name: settings.name.clone(),
+            own: Some(settings.own.clone().unwrap_or_default()),
+            builtin: None,
+        })
+    }
+
+    /// Muda uma role. Os perfis a citam pelo nome: com um nome novo, os que
+    /// a usavam passam a citá-lo, na mesma transação.
+    pub fn update_role(
+        &mut self,
+        id: RoleId,
+        settings: &RoleSettings,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure_free_role_name(&tx, &settings.name, Some(id))?;
+        let before: String = tx
+            .query_row(
+                "SELECT name FROM roles WHERE id = ?1",
+                params![id.0],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::Missing("a role"))?;
+        tx.execute(
+            "UPDATE roles SET name = ?2, instructions = ?3, updated_at = ?4 WHERE id = ?1",
+            params![id.0, settings.name, settings.own, now.0],
+        )?;
+        if before != settings.name {
+            let users: Vec<i64> = tx
+                .prepare("SELECT id, role FROM profiles")?
+                .query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?
+                .collect::<Result<Vec<(i64, String)>, _>>()?
+                .into_iter()
+                .filter(|(_, role)| same_name(role, &before))
+                .map(|(profile, _)| profile)
+                .collect();
+            for profile in users {
+                tx.execute(
+                    "UPDATE profiles SET role = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![profile, settings.name, now.0],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove uma role. Os perfis que a citam ficam só com o nome.
+    pub fn delete_role(&mut self, id: RoleId) -> Result<(), StoreError> {
+        self.conn
+            .execute("DELETE FROM roles WHERE id = ?1", params![id.0])?;
         Ok(())
     }
 
@@ -688,8 +868,15 @@ impl Store {
     /// Remove o registro de um chat. Não toca em arquivos, branches nem
     /// worktrees.
     pub fn delete_chat(&mut self, id: ChatId) -> Result<(), StoreError> {
-        self.conn
-            .execute("DELETE FROM chats WHERE id = ?1", params![id.0])?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM chats WHERE id = ?1", params![id.0])?;
+        tx.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            params![format!("flow:{}", id.0)],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -699,8 +886,17 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM settings WHERE key IN
+             (SELECT 'flow:' || id FROM chats WHERE session_id = ?1)",
+            params![id.0],
+        )?;
         tx.execute("DELETE FROM chats WHERE session_id = ?1", params![id.0])?;
         tx.execute("DELETE FROM sessions WHERE id = ?1", params![id.0])?;
+        tx.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            params![format!("team:{}", id.0)],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -1158,9 +1354,11 @@ impl Store {
 
     /// As configurações mudadas de dentro do CLT: (chave, valor).
     pub fn settings(&self) -> Result<Vec<(String, String)>, StoreError> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT key, value FROM settings WHERE key NOT LIKE 'seen:%' ORDER BY key")?;
+        let mut statement = self.conn.prepare(
+            "SELECT key, value FROM settings 
+                      WHERE key NOT LIKE 'seen:%' AND key NOT LIKE 'team:%'
+                      AND key NOT LIKE 'flow:%' ORDER BY key",
+        )?;
         let mut rows = statement.query([])?;
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
@@ -1180,6 +1378,58 @@ impl Store {
             .prepare("SELECT key, value FROM settings WHERE key LIKE 'seen:%'")?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Os projetos em que o usuário ligou o modo de equipe (chaves `team:`,
+    /// que não são configurações).
+    pub fn team_projects(&self) -> Result<Vec<SessionId>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT key FROM settings WHERE key LIKE 'team:%'")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let keys: Vec<String> = rows.collect::<Result<_, _>>()?;
+        Ok(keys
+            .iter()
+            .filter_map(|key| key.strip_prefix("team:")?.parse().ok())
+            .map(SessionId)
+            .collect())
+    }
+
+    /// O trabalho em equipe de cada chat (chaves `flow:`), como texto.
+    pub fn flows(&self) -> Result<Vec<(ChatId, String)>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT key, value FROM settings WHERE key LIKE 'flow:%'")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let found: Vec<(String, String)> = rows.collect::<Result<_, _>>()?;
+        Ok(found
+            .into_iter()
+            .filter_map(|(key, text)| {
+                Some((ChatId(key.strip_prefix("flow:")?.parse().ok()?), text))
+            })
+            .collect())
+    }
+
+    /// Guarda o trabalho em equipe de um chat.
+    pub fn save_flow(
+        &mut self,
+        chat: ChatId,
+        text: &str,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        self.set_setting(&format!("flow:{}", chat.0), text, now)
+    }
+
+    /// Liga ou desliga o modo de equipe em um projeto.
+    pub fn set_team(&mut self, id: SessionId, on: bool, now: Timestamp) -> Result<(), StoreError> {
+        let key = format!("team:{}", id.0);
+        if on {
+            self.set_setting(&key, "on", now)
+        } else {
+            self.unset_setting(&key)
+        }
     }
 
     pub fn set_setting(
@@ -1348,15 +1598,27 @@ fn save_arrangement(
 /// identificador da sessão volta a ser conferido por quem o usa em uma linha
 /// de comando.
 fn instance_from_row(row: &Row<'_>) -> Result<InstanceRecord, String> {
-    let unreadable = |error: rusqlite::Error| format!("linha ilegível: {error}");
+    let unreadable =
+        |error: rusqlite::Error| crate::trf!("unreadable row: {error}", "linha ilegível: {error}");
     let id: i64 = row.get(0).map_err(unreadable)?;
-    let bad = |what: &str| format!("execução {id}: {what}");
-    let column = |error: rusqlite::Error| format!("execução {id}: coluna ilegível: {error}");
+    let bad = |what: &str| crate::trf!("run {id}: {what}", "execução {id}: {what}");
+    let column = |error: rusqlite::Error| {
+        crate::trf!(
+            "run {id}: unreadable column: {error}",
+            "execução {id}: coluna ilegível: {error}"
+        )
+    };
     let number = |raw: i64| id_from(raw).map_err(|error| bad(&error.to_string()));
     let provider: String = row.get(4).map_err(column)?;
-    let provider = Provider::from_key(&provider).ok_or_else(|| bad("provedor desconhecido"))?;
+    let provider = Provider::from_key(&provider)
+        .ok_or_else(|| bad(crate::tr!("unknown provider", "provedor desconhecido")))?;
     let mode: String = row.get(7).map_err(column)?;
-    let mode = LaunchMode::from_key(&mode).ok_or_else(|| bad("modo de abertura desconhecido"))?;
+    let mode = LaunchMode::from_key(&mode).ok_or_else(|| {
+        bad(crate::tr!(
+            "unknown launch mode",
+            "modo de abertura desconhecido"
+        ))
+    })?;
     let count = |index: usize| -> Result<Option<u64>, String> {
         let raw: Option<i64> = row.get(index).map_err(column)?;
         Ok(raw.and_then(|value| u64::try_from(value).ok()))
@@ -1456,20 +1718,73 @@ fn ensure_free_name(
     Ok(())
 }
 
+/// Recusa um nome que outra role (que não `except`) já usa.
+fn ensure_free_role_name(
+    conn: &Connection,
+    name: &str,
+    except: Option<RoleId>,
+) -> Result<(), StoreError> {
+    let mut statement = conn.prepare("SELECT id, name FROM roles")?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (id, existing) = row?;
+        let itself = except.is_some_and(|except| i64::from(except.0) == id);
+        if !itself && same_name(&existing, name) {
+            return Err(StoreError::DuplicateRole(existing));
+        }
+    }
+    Ok(())
+}
+
+/// Uma role a partir de uma linha da tabela, ou o motivo de ela não servir.
+fn role_from_row(row: &Row<'_>) -> Result<Role, String> {
+    let unreadable =
+        |error: rusqlite::Error| crate::trf!("unreadable role: {error}", "role ilegível: {error}");
+    let id: i64 = row.get(0).map_err(unreadable)?;
+    let name: String = row.get(1).map_err(unreadable)?;
+    let own: Option<String> = row.get(2).map_err(unreadable)?;
+    let builtin: Option<String> = row.get(3).map_err(unreadable)?;
+    let builtin = builtin.as_deref().and_then(Builtin::from_key);
+    // O que vai para um agente passa pela mesma validação do formulário.
+    let settings = RoleSettings::checked(&name, own.as_deref().unwrap_or(""), builtin)
+        .map_err(|error| crate::trf!("role {id}: {error}", "role {id}: {error}"))?;
+    Ok(Role {
+        id: RoleId(id_from(id).map_err(|error| error.to_string())?),
+        name: settings.name,
+        own: settings.own,
+        builtin,
+    })
+}
+
 /// Um perfil a partir de uma linha da tabela, ou o motivo de ela não servir.
 fn profile_from_row(row: &Row<'_>) -> Result<Profile, String> {
-    let unreadable = |error: rusqlite::Error| format!("linha ilegível: {error}");
+    let unreadable =
+        |error: rusqlite::Error| crate::trf!("unreadable row: {error}", "linha ilegível: {error}");
     let id: i64 = row.get(0).map_err(unreadable)?;
     let text = |index: usize| -> Result<String, String> {
-        row.get(index)
-            .map_err(|error| format!("perfil {id}: coluna {index} ilegível: {error}"))
+        row.get(index).map_err(|error| {
+            crate::trf!(
+                "profile {id}: column {index} unreadable: {error}",
+                "perfil {id}: coluna {index} ilegível: {error}"
+            )
+        })
     };
     let provider = text(2)?;
-    let provider = Provider::from_key(&provider)
-        .ok_or_else(|| format!("perfil {id}: provedor desconhecido ({provider})"))?;
+    let provider = Provider::from_key(&provider).ok_or_else(|| {
+        crate::trf!(
+            "profile {id}: unknown provider ({provider})",
+            "perfil {id}: provedor desconhecido ({provider})"
+        )
+    })?;
     let interface = text(12)?;
-    let interface = Interface::from_key(&interface)
-        .ok_or_else(|| format!("perfil {id}: interface desconhecida ({interface})"))?;
+    let interface = Interface::from_key(&interface).ok_or_else(|| {
+        crate::trf!(
+            "profile {id}: unknown interface ({interface})",
+            "perfil {id}: interface desconhecida ({interface})"
+        )
+    })?;
     let settings = ProfileSettings {
         name: text(1)?,
         provider,
@@ -1487,7 +1802,7 @@ fn profile_from_row(row: &Row<'_>) -> Result<Profile, String> {
     // O motivo não cita os valores: podem ser exatamente o problema.
     let settings = settings
         .validated()
-        .map_err(|error| format!("perfil {id}: {error}"))?;
+        .map_err(|error| crate::trf!("profile {id}: {error}", "perfil {id}: {error}"))?;
     let id = id_from(id).map_err(|error| error.to_string())?;
     Ok(Profile {
         id: ProfileId(id),
@@ -2671,6 +2986,27 @@ mod tests {
     }
 
     #[test]
+    fn the_team_mode_is_kept_by_project_and_leaves_with_it() {
+        let mut store = store();
+        let session = |store: &mut Store, name: &str| {
+            store
+                .create_session(name, Path::new("/projeto"), Timestamp(1))
+                .unwrap()
+                .id
+        };
+        let (a, b) = (session(&mut store, "a"), session(&mut store, "b"));
+        for id in [a, b] {
+            store.set_team(id, true, Timestamp(2)).unwrap();
+        }
+        assert_eq!(store.team_projects().unwrap(), [a, b]);
+        // Não é uma configuração.
+        assert!(store.settings().unwrap().is_empty());
+        store.set_team(a, false, Timestamp(3)).unwrap();
+        store.delete_session(b).unwrap();
+        assert!(store.team_projects().unwrap().is_empty());
+    }
+
+    #[test]
     fn settings_changed_inside_the_clt_are_kept_by_key() {
         let mut store = store();
         assert!(store.settings().unwrap().is_empty());
@@ -3100,5 +3436,54 @@ mod tests {
         assert_eq!(store.talk(new).unwrap().as_deref(), Some("[3]"));
         store.drop_talk(new).unwrap();
         assert_eq!(store.talk(new).unwrap(), None);
+    }
+
+    #[test]
+    fn a_database_from_version_8_gains_the_roles_and_keeps_its_profiles() {
+        let dir = std::env::temp_dir().join(format!("clt-store-v8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clt.db");
+        {
+            let mut store = Store::open(&path).unwrap();
+            store
+                .create_profile(&custom_profile(), Timestamp(1))
+                .unwrap();
+            // Como a versão anterior deixou: sem a tabela.
+            store.conn.execute_batch("DROP TABLE roles").unwrap();
+            store.conn.pragma_update(None, "user_version", 8).unwrap();
+        }
+        let mut store = Store::open(&path).expect("migrar");
+        assert_eq!(store.profiles().unwrap().len(), 4);
+        let (roles, skipped) = store.load_roles().unwrap();
+        assert_eq!(roles.len(), BUILTIN.len());
+        assert!(roles.iter().all(Role::is_original) && skipped.is_empty());
+        // Uma removida não volta ao reabrir.
+        store.delete_role(roles[0].id).unwrap();
+        drop(store);
+        let store = Store::open(&path).expect("reabrir");
+        assert_eq!(store.load_roles().unwrap().0.len(), BUILTIN.len() - 1);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stored_role_that_does_not_pass_the_check_is_left_out() {
+        let mut store = Store::open_in_memory().unwrap();
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO roles (name, instructions, builtin, created_at, updated_at)
+                 VALUES ('Vazia', NULL, 'de-outra-versao', 1, 1), ('Boa', 'Faça.', NULL, 1, 1);",
+            )
+            .unwrap();
+        let (roles, skipped) = store.load_roles().unwrap();
+        assert_eq!(roles.last().map(|role| role.name.as_str()), Some("Boa"));
+        assert_eq!((roles.len(), skipped.len()), (BUILTIN.len() + 1, 1));
+        let settings = RoleSettings::checked("Outra", "x", None).unwrap();
+        assert!(matches!(
+            store.update_role(RoleId(999), &settings, Timestamp(1)),
+            Err(StoreError::Missing(_))
+        ));
     }
 }

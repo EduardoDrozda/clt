@@ -87,16 +87,16 @@ pub fn below(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     let hints: Vec<Span> = if app.mode() == Mode::Input {
         vec![
             Span::styled("tab", key),
-            Span::styled(" agentes  ", dim),
+            Span::styled(crate::tr!(" agents  ", " agentes  "), dim),
             Span::styled("/", key),
-            Span::styled(" comandos ", dim),
+            Span::styled(crate::tr!(" commands ", " comandos "), dim),
         ]
     } else {
         vec![
             Span::styled("i", key),
-            Span::styled(" escrever  ", dim),
+            Span::styled(crate::tr!(" write  ", " escrever  "), dim),
             Span::styled("n", key),
-            Span::styled(" escolher ", dim),
+            Span::styled(crate::tr!(" choose ", " escolher "), dim),
         ]
     };
     let hints_width: usize = hints.iter().map(Span::width).sum();
@@ -113,25 +113,42 @@ pub fn below(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
                     .add_modifier(Modifier::BOLD),
             ));
             let installed = app.profile_installed(profile);
-            let mut parts = vec![settings.provider.adapter().display_name().to_string()];
+            // A role e a equipe vêm antes: não podem ser cortadas.
+            let mut parts = Vec::new();
+            if !settings.role.trim().is_empty() {
+                parts.push(settings.role.clone());
+            }
+            if app
+                .selected_chat()
+                .is_some_and(|chat| app.chat_has_team(chat.id()))
+            {
+                parts.push(crate::tr!("with the team", "com a equipe").to_string());
+            }
+            parts.push(settings.provider.adapter().display_name().to_string());
             parts.extend(app.home_summary(profile));
             if app
                 .chosen_default_agent()
                 .is_some_and(|chosen| chosen.id == profile.id)
             {
-                parts.push("padrão".to_string());
+                parts.push(crate::tr!("default", "padrão").to_string());
             }
             let detail = format!(" · {}", parts.join(" · "));
             if installed {
                 agent.push(Span::styled(detail, dim));
             } else {
                 agent.push(Span::styled(
-                    " · indisponível: o CLI não está instalado",
+                    crate::tr!(
+                        " · unavailable: CLI not installed",
+                        " · indisponível: o CLI não está instalado"
+                    ),
                     theme.style(theme::ORANGE, theme::BG),
                 ));
             }
         }
-        None => agent.push(Span::styled("nenhum perfil de agente", dim)),
+        None => agent.push(Span::styled(
+            crate::tr!("no agent profile", "nenhum perfil de agente"),
+            dim,
+        )),
     }
     // O que não couber do agente é cortado; as teclas ficam.
     let mut used = 0;
@@ -158,20 +175,26 @@ pub fn below(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
         let green = theme.style(theme::GREEN, theme::BG);
         let mut tips: Vec<Span> = vec![Span::raw(" ")];
         // As teclas que valem agora: escrevendo, as letras são texto.
-        let keys: &[(&str, &str)] = if app.mode() == Mode::Input {
-            &[
-                ("Enter", "abre o agente e envia"),
-                ("Esc", "volta à navegação"),
+        let keys: Vec<(&str, &str)> = if app.mode() == Mode::Input {
+            vec![
+                (
+                    "Enter",
+                    crate::tr!("open agent and send", "abre o agente e envia"),
+                ),
+                ("Esc", crate::tr!("back to navigation", "volta à navegação")),
             ]
         } else {
-            &[
-                ("n", "abrir um agente ou shell"),
-                ("c", "novo chat"),
-                ("?", "ajuda"),
-                ("q", "sair"),
+            vec![
+                (
+                    "n",
+                    crate::tr!("open an agent or shell", "abrir um agente ou shell"),
+                ),
+                ("c", crate::tr!("new chat", "novo chat")),
+                ("?", crate::tr!("help", "ajuda")),
+                ("q", crate::tr!("quit", "sair")),
             ]
         };
-        for (key, action) in keys.iter().copied() {
+        for (key, action) in keys.into_iter() {
             tips.push(Span::styled(key, green));
             tips.push(Span::styled(format!(" {action}   "), dim));
         }

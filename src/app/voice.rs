@@ -66,19 +66,31 @@ impl App {
     pub(super) fn toggle_dictation(&mut self) -> bool {
         if let Some(on) = &self.dictation {
             if on.stop.swap(true, Ordering::Relaxed) {
-                self.notify("ainda transcrevendo o que você disse", NoticeLevel::Info);
+                self.notify(
+                    crate::tr!(
+                        "still transcribing what you said",
+                        "ainda transcrevendo o que você disse"
+                    ),
+                    NoticeLevel::Info,
+                );
             }
             return true;
         }
         if let Some(percent) = self.voice_download {
             self.notify(
-                format!("o modelo de voz ainda está baixando ({percent}%)"),
+                crate::trf!(
+                    "the voice model is still downloading ({percent}%)",
+                    "o modelo de voz ainda está baixando ({percent}%)"
+                ),
                 NoticeLevel::Info,
             );
             return true;
         }
         let Some(chat) = self.selected_chat().map(super::Chat::id) else {
-            self.notify("selecione um chat para ditar", NoticeLevel::Info);
+            self.notify(
+                crate::tr!("select a chat to dictate", "selecione um chat para ditar"),
+                NoticeLevel::Info,
+            );
             return true;
         };
         if !self.voice_engine.ready() {
@@ -108,12 +120,17 @@ impl App {
     /// O que a confirmação do download diz.
     pub fn voice_download_question(&self) -> Vec<String> {
         vec![
-            format!(
+            crate::trf!(
+                "Dictation transcribes on this machine, without sending audio to anyone. It downloads the Whisper model ({}) once.",
                 "O ditado transcreve nesta máquina, sem enviar o áudio a ninguém. Para isso, \
                  baixa uma vez o modelo Whisper ({}).",
                 model::SIZE
             ),
-            "Em uso, ocupa cerca de 3 GB de memória.".to_string(),
+            crate::tr!(
+                "While in use, it takes about 3 GB of memory.",
+                "Em uso, ocupa cerca de 3 GB de memória."
+            )
+            .to_string(),
         ]
     }
 
@@ -124,7 +141,10 @@ impl App {
                 self.voice_download = None;
                 match done {
                     Ok(()) => self.notify(
-                        "modelo de voz pronto: F2 para ditar",
+                        crate::tr!(
+                            "voice model ready: F2 to dictate",
+                            "modelo de voz pronto: F2 para ditar"
+                        ),
                         NoticeLevel::Attention,
                     ),
                     Err(why) => self.notify(why, NoticeLevel::Error),
@@ -158,7 +178,10 @@ impl App {
                 match why {
                     Some(why) => self.notify(why, NoticeLevel::Error),
                     None if !heard => self.notify(
-                        "não ouvi nenhuma fala: confira o microfone",
+                        crate::tr!(
+                            "no speech heard: check the microphone",
+                            "não ouvi nenhuma fala: confira o microfone"
+                        ),
                         NoticeLevel::Info,
                     ),
                     None => {}

@@ -13,8 +13,12 @@ use super::segment::RATE;
 
 /// Entrega o que o microfone ouve, em pedaços de 100 ms, até `stop`.
 pub fn record(stop: &AtomicBool, mut heard: impl FnMut(&[i16])) -> Result<(), String> {
-    let fail = |error: &dyn std::fmt::Display| format!("microfone: {error}");
-    let path = pulseaudio::socket_path_from_env().ok_or("nenhum servidor de áudio encontrado")?;
+    let fail =
+        |error: &dyn std::fmt::Display| crate::trf!("microphone: {error}", "microfone: {error}");
+    let path = pulseaudio::socket_path_from_env().ok_or(crate::tr!(
+        "no audio server found",
+        "nenhum servidor de áudio encontrado"
+    ))?;
     let mut sock = BufReader::new(UnixStream::connect(path).map_err(|e| fail(&e))?);
     sock.get_ref()
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -77,7 +81,11 @@ pub fn record(stop: &AtomicBool, mut heard: impl FnMut(&[i16])) -> Result<(), St
         }
         // O tamanho vem do servidor: nada de reservar o que ele mandar.
         if message.length > 1 << 20 {
-            return Err("microfone: pedaço de áudio grande demais".to_string());
+            return Err(crate::tr!(
+                "microphone: audio chunk too large",
+                "microfone: pedaço de áudio grande demais"
+            )
+            .to_string());
         }
         bytes.resize(message.length as usize, 0);
         sock.read_exact(&mut bytes).map_err(|e| fail(&e))?;

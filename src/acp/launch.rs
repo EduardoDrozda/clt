@@ -50,7 +50,7 @@ pub fn chat_at(provider: Provider, program: std::path::PathBuf) -> Launch {
 /// Como instalar o que falta para o chat.
 pub fn chat_hint(provider: Provider) -> &'static str {
     match provider {
-        Provider::Claude => "instale o Claude Code",
+        Provider::Claude => crate::tr!("install Claude Code", "instale o Claude Code"),
         other => install_hint(other),
     }
 }
@@ -58,12 +58,19 @@ pub fn chat_hint(provider: Provider) -> &'static str {
 /// Como instalar o que falta.
 pub fn install_hint(provider: Provider) -> &'static str {
     match provider {
-        Provider::Codex => "instale o Codex CLI",
+        Provider::Codex => crate::tr!("install Codex CLI", "instale o Codex CLI"),
         Provider::Claude => {
-            "binário em github.com/agentclientprotocol/claude-agent-acp/releases, \
-             ou npm install -g @agentclientprotocol/claude-agent-acp"
+            crate::tr!(
+                "binary at github.com/agentclientprotocol/claude-agent-acp/releases, \
+                 or npm install -g @agentclientprotocol/claude-agent-acp",
+                "binário em github.com/agentclientprotocol/claude-agent-acp/releases, \
+                 ou npm install -g @agentclientprotocol/claude-agent-acp"
+            )
         }
-        Provider::Antigravity => "instale o Antigravity CLI (agy)",
+        Provider::Antigravity => crate::tr!(
+            "install Antigravity CLI (agy)",
+            "instale o Antigravity CLI (agy)"
+        ),
     }
 }
 

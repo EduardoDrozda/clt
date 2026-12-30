@@ -151,8 +151,8 @@ modelo novo, a escolha vai com o próximo turno e não se repete, o acesso
 total aparece e não se escolhe, a conversa abre sem a lista). De
 integração, nos dois protocolos: escolher, o agente usar, e a recusa de um
 valor que não existe. De aplicação: o perfil aplicado ao abrir (e nunca o
-modo), `/model`, `/effort` e `/modo` na conversa em andamento, o que fica
-no perfil, a espera pelo fim do turno e `/modo` fora do chat. De tela: a
+modo), `/model`, `/effort` e `/mode` na conversa em andamento, o que fica
+no perfil, a espera pelo fim do turno e `/mode` fora do chat. De tela: a
 barra de contexto.
 
 Com a retomada sozinha da aba guardada

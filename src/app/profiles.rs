@@ -89,8 +89,13 @@ impl App {
         let cwd = self.spawn_dir()?;
         match target {
             LaunchTarget::Shell => {
-                let shell = user_shell()
-                    .ok_or_else(|| "Shell: indisponível: nenhum shell encontrado".to_string())?;
+                let shell = user_shell().ok_or_else(|| {
+                    crate::tr!(
+                        "Shell: unavailable: no shell found",
+                        "Shell: indisponível: nenhum shell encontrado"
+                    )
+                    .to_string()
+                })?;
                 let spec = SpawnSpec::new(shell.to_string_lossy()).cwd(&cwd);
                 self.spawn_tab(
                     TabKind::Shell,
@@ -102,13 +107,17 @@ impl App {
                 .map_err(|error| error.to_string())
             }
             LaunchTarget::Profile(id) => {
-                let index = self
-                    .chat_index()
-                    .ok_or_else(|| "selecione um chat para abrir um agente".to_string())?;
-                let profile = self
-                    .profile(id)
-                    .cloned()
-                    .ok_or_else(|| "o perfil não existe mais".to_string())?;
+                let index = self.chat_index().ok_or_else(|| {
+                    crate::tr!(
+                        "select a chat to open an agent",
+                        "selecione um chat para abrir um agente"
+                    )
+                    .to_string()
+                })?;
+                let profile = self.profile(id).cloned().ok_or_else(|| {
+                    crate::tr!("the profile no longer exists", "o perfil não existe mais")
+                        .to_string()
+                })?;
                 self.launch_profile(index, &profile, mode, true).map(drop)
             }
         }
@@ -129,14 +138,16 @@ impl App {
         let chat = &self.chats[index];
         let cwd = chat.work_dir().to_path_buf();
         if !cwd.is_dir() {
-            return Err(format!(
+            return Err(crate::trf!(
+                "the chat's working directory no longer exists: {}",
                 "o diretório de trabalho do chat não existe mais: {}",
                 crate::config::display_path(&cwd)
             ));
         }
         if profile.settings.interface == crate::agents::Interface::Chat {
-            return self.open_talk(index, profile, mode, focus);
+            return self.open_talk(index, profile, mode, focus, &profile.settings.name);
         }
+        let profile = &self.staffed(chat.session(), profile);
         let project = self
             .session(chat.session())
             .map(|session| session.project_dir.clone());
@@ -144,7 +155,13 @@ impl App {
         let (path, home) = (self.agent_search_path(), env::var_os("HOME"));
         let executable = settings
             .resolve_executable(path.as_deref(), home.as_deref())
-            .map_err(|reason| format!("{}: indisponível: {reason}", settings.name))?;
+            .map_err(|reason| {
+                crate::trf!(
+                    "{}: unavailable: {reason}",
+                    "{}: indisponível: {reason}",
+                    settings.name
+                )
+            })?;
         // O que o CLT acrescenta para acompanhar o consumo desta
         // abertura, e por onde ele vai chegar.
         let plan = settings.track(mode, agents::fresh_session_id());
@@ -209,7 +226,8 @@ impl App {
                 .iter()
                 .find(|profile| profile.settings.provider == provider)
                 .ok_or_else(|| {
-                    format!(
+                    crate::trf!(
+                        "no profile uses {}; create one in the picker (n, a)",
                         "nenhum perfil usa o {}; crie um no seletor (n, a)",
                         provider.adapter().display_name()
                     )
@@ -221,7 +239,8 @@ impl App {
                 .iter()
                 .map(|profile| profile.settings.name.as_str())
                 .collect();
-            return Err(format!(
+            return Err(crate::trf!(
+                "no profile named \"{name}\" (profiles: {}; or shell)",
                 "nenhum perfil chamado \"{name}\" (perfis: {}; ou shell)",
                 names.join(", ")
             ));
@@ -245,6 +264,9 @@ impl App {
                 let detail = match &executable {
                     Ok(found) => {
                         let mut parts = vec![adapter.display_name().to_string()];
+                        if !settings.role.is_empty() {
+                            parts.push(settings.role.clone());
+                        }
                         let asked = settings.summary();
                         if asked.is_empty() {
                             // Nada pedido: mostra onde o CLI está.
@@ -254,7 +276,7 @@ impl App {
                         }
                         parts.join(" · ")
                     }
-                    Err(reason) => format!("indisponível: {reason}"),
+                    Err(reason) => crate::trf!("unavailable: {reason}", "indisponível: {reason}"),
                 };
                 LauncherEntry {
                     target: LaunchTarget::Profile(profile.id),
@@ -274,7 +296,11 @@ impl App {
             label: "Shell".to_string(),
             detail: match &shell {
                 Some(path) => display_path(path),
-                None => "indisponível: nenhum shell encontrado".to_string(),
+                None => crate::tr!(
+                    "unavailable: no shell found",
+                    "indisponível: nenhum shell encontrado"
+                )
+                .to_string(),
             },
             unattended: Vec::new(),
             executable: shell,
@@ -309,7 +335,10 @@ impl App {
         match self.launcher_target() {
             None => return false,
             Some(LaunchTarget::Shell) => self.notify(
-                "continuar uma conversa vale para agentes; o shell abre sempre novo",
+                crate::tr!(
+                    "continuing a conversation applies to agents; the shell always opens new",
+                    "continuar uma conversa vale para agentes; o shell abre sempre novo"
+                ),
                 NoticeLevel::Info,
             ),
             Some(target) => {
@@ -317,7 +346,8 @@ impl App {
                 // aviso diz o que foi pedido, não o que ele fez.
                 let asked = match target {
                     LaunchTarget::Profile(id) => self.profile(id).map(|profile| {
-                        format!(
+                        crate::trf!(
+                            "{}: asked the CLI to continue {}",
                             "{}: pedido ao CLI — continuar {}",
                             profile.settings.name,
                             profile.settings.provider.adapter().continue_scope()
@@ -353,7 +383,10 @@ impl App {
             (true, Some(profile)) => Form::edit_profile(profile),
             (true, None) => {
                 self.notify(
-                    "o shell não é um perfil: não há o que editar",
+                    crate::tr!(
+                        "the shell is not a profile: there is nothing to edit",
+                        "o shell não é um perfil: não há o que editar"
+                    ),
                     NoticeLevel::Info,
                 );
                 return true;
@@ -378,7 +411,10 @@ impl App {
     ) -> bool {
         if settings.name.eq_ignore_ascii_case("shell") {
             if let Overlay::Form(form) = &mut self.overlay {
-                form.set_error("o nome \"Shell\" é reservado ao terminal comum");
+                form.set_error(crate::tr!(
+                    "the name \"Shell\" is reserved for the plain terminal",
+                    "o nome \"Shell\" é reservado ao terminal comum"
+                ));
             }
             return true;
         }
@@ -401,7 +437,10 @@ impl App {
         if added.is_empty() {
             match self.store_profile(id, settings) {
                 Ok(saved) => {
-                    self.end_profile_flow(Some(LaunchTarget::Profile(saved)), "salvo");
+                    self.end_profile_flow(
+                        Some(LaunchTarget::Profile(saved)),
+                        crate::tr!("saved", "salvo"),
+                    );
                 }
                 Err(message) => {
                     if let Overlay::Form(form) = &mut self.overlay {
@@ -438,7 +477,10 @@ impl App {
                     options = ?pending.added,
                     "perfil salvo com confirmações reduzidas, a pedido do usuário"
                 );
-                self.end_profile_flow(Some(LaunchTarget::Profile(saved)), "salvo");
+                self.end_profile_flow(
+                    Some(LaunchTarget::Profile(saved)),
+                    crate::tr!("saved", "salvo"),
+                );
             }
             Err(message) => {
                 let mut form = pending.form;
@@ -483,7 +525,10 @@ impl App {
             None => false,
             Some(LaunchTarget::Shell) => {
                 self.notify(
-                    "o shell não é um perfil: não há o que remover",
+                    crate::tr!(
+                        "the shell is not a profile: there is nothing to remove",
+                        "o shell não é um perfil: não há o que remover"
+                    ),
                     NoticeLevel::Info,
                 );
                 true
@@ -505,13 +550,18 @@ impl App {
         match self.store.delete_profile(id) {
             Ok(()) => {
                 self.profiles.retain(|profile| profile.id != id);
-                let done = name.map(|name| format!("perfil \"{name}\" removido"));
+                let done = name.map(|name| {
+                    crate::trf!("profile \"{name}\" removed", "perfil \"{name}\" removido")
+                });
                 self.close_profile_flow(None, done);
             }
             Err(error) => {
                 self.close_profile_flow(None, None);
                 self.notify(
-                    format!("o perfil não foi removido: {error}"),
+                    crate::trf!(
+                        "the profile was not removed: {error}",
+                        "o perfil não foi removido: {error}"
+                    ),
                     NoticeLevel::Error,
                 );
             }
@@ -533,7 +583,13 @@ impl App {
             Some(LaunchTarget::Profile(id)) => self.profile(id),
             _ => None,
         };
-        let notice = saved.map(|profile| format!("perfil \"{}\" {done}", profile.settings.name));
+        let notice = saved.map(|profile| {
+            crate::trf!(
+                "profile \"{}\" {done}",
+                "perfil \"{}\" {done}",
+                profile.settings.name
+            )
+        });
         self.close_profile_flow(select, notice)
     }
 
@@ -553,6 +609,9 @@ impl App {
     /// Esc (ou uma negativa) na janela aberta. O que saiu do seletor volta a
     /// ele; um formulário de perfil com alterações avisa antes de fechar.
     pub(super) fn cancel_overlay(&mut self) -> bool {
+        if matches!(self.overlay, Overlay::Side(_)) {
+            return self.leave_side();
+        }
         if matches!(self.overlay, Overlay::Themes { .. }) {
             return self.cancel_themes();
         }
@@ -562,6 +621,16 @@ impl App {
                     return true;
                 }
                 self.close_profile_flow(None, None)
+            }
+            Overlay::Form(form) if form.is_role() => {
+                if !form.try_cancel() {
+                    return true;
+                }
+                // O prompt de uma role da equipe volta à janela dela.
+                self.back_to_team(None) || self.set_overlay(Overlay::None)
+            }
+            Overlay::Form(form) if form.is_team() => {
+                form.try_cancel() && self.set_overlay(Overlay::None) || true
             }
             Overlay::Confirm(Confirm::SaveProfile) => match self.pending_profile.take() {
                 Some(pending) => self.set_overlay(Overlay::Form(pending.form)),

@@ -50,8 +50,8 @@ impl Level {
     pub fn warning(self) -> Option<&'static str> {
         match self {
             Level::Ok => None,
-            Level::Warn => Some("perto do limite"),
-            Level::Critical => Some("quase esgotado"),
+            Level::Warn => Some(crate::tr!("near the limit", "perto do limite")),
+            Level::Critical => Some(crate::tr!("almost used up", "quase esgotado")),
         }
     }
 
@@ -190,21 +190,31 @@ pub fn read_all(sources: &Sources, now: i64) -> Snapshot {
     let found = sources.codex.clone();
     let codex = thread::spawn(move || match found {
         Some(launch) => super::appserver::read(&launch),
-        None => AgentUsage::missing(Provider::Codex, "codex não encontrado"),
+        None => AgentUsage::missing(
+            Provider::Codex,
+            crate::tr!("codex not found", "codex não encontrado"),
+        ),
     });
     let (found, probe) = (sources.claude.clone(), sources.probe_dir.clone());
     let claude = thread::spawn(move || match found {
         Some(launch) => read_claude(&launch, probe.as_deref()),
-        None => AgentUsage::missing(Provider::Claude, "claude não encontrado"),
+        None => AgentUsage::missing(
+            Provider::Claude,
+            crate::tr!("claude not found", "claude não encontrado"),
+        ),
     });
     let agy = sources.antigravity.clone();
     let antigravity = thread::spawn(move || match agy {
         Some(program) => read_agy(&program),
-        None => AgentUsage::missing(Provider::Antigravity, "agy não encontrado"),
+        None => AgentUsage::missing(
+            Provider::Antigravity,
+            crate::tr!("agy not found", "agy não encontrado"),
+        ),
     });
     let done = |job: thread::JoinHandle<AgentUsage>, provider| {
-        job.join()
-            .unwrap_or_else(|_| AgentUsage::missing(provider, "a leitura falhou"))
+        job.join().unwrap_or_else(|_| {
+            AgentUsage::missing(provider, crate::tr!("the read failed", "a leitura falhou"))
+        })
     };
     Snapshot {
         read_at: now,
@@ -247,16 +257,19 @@ pub fn read_claude(launch: &Launch, probe_dir: Option<&Path>) -> AgentUsage {
         let until = Instant::now() + CALL;
         loop {
             let left = until.saturating_duration_since(Instant::now());
-            let message = incoming
-                .recv_timeout(left)
-                .map_err(|_| "sem resposta do claude".to_string())?;
+            let message = incoming.recv_timeout(left).map_err(|_| {
+                crate::tr!("no reply from claude", "sem resposta do claude").to_string()
+            })?;
             let answer = &message["response"];
             if message["type"] != "control_response" || answer["request_id"] != id {
                 continue;
             }
             return match answer["subtype"].as_str() {
                 Some("success") => Ok(answer["response"].clone()),
-                _ => Err(answer["error"].as_str().unwrap_or("recusado").to_string()),
+                _ => Err(answer["error"]
+                    .as_str()
+                    .unwrap_or(crate::tr!("refused", "recusado"))
+                    .to_string()),
             };
         }
     };
@@ -276,7 +289,13 @@ pub fn read_claude(launch: &Launch, probe_dir: Option<&Path>) -> AgentUsage {
         .map(|plan| crate::agents::usage::clean(plan, 30))
         .filter(|plan| !plan.is_empty());
     let Some(plan) = plan.filter(|_| first_party) else {
-        usage.note = Some("o login do Claude Code não é o de uma assinatura".to_string());
+        usage.note = Some(
+            crate::tr!(
+                "Claude Code is not signed in with a subscription",
+                "o login do Claude Code não é o de uma assinatura"
+            )
+            .to_string(),
+        );
         return usage;
     };
     let mut letters = plan.chars();
@@ -290,10 +309,16 @@ pub fn read_claude(launch: &Launch, probe_dir: Option<&Path>) -> AgentUsage {
         Ok(answer) => {
             read_claude_limits(&answer, &mut usage);
             if usage.windows.is_empty() {
-                usage.note = Some("o claude não informou nenhum limite".to_string());
+                usage.note = Some(
+                    crate::tr!(
+                        "claude reported no limits",
+                        "o claude não informou nenhum limite"
+                    )
+                    .to_string(),
+                );
             }
         }
-        Err(error) => usage.note = Some(brief(&format!("cota: {error}"))),
+        Err(error) => usage.note = Some(brief(&crate::trf!("quota: {error}", "cota: {error}"))),
     }
     usage
 }
@@ -315,8 +340,16 @@ fn read_claude_limits(answer: &Value, usage: &mut AgentUsage) {
             resets_at: window["resets_at"].as_str().and_then(parse_rfc3339),
         });
     };
-    push("Plano", "limite de 5 h", &limits["five_hour"]);
-    push("Plano", "limite semanal", &limits["seven_day"]);
+    push(
+        crate::tr!("Plan", "Plano"),
+        crate::tr!("5 h limit", "limite de 5 h"),
+        &limits["five_hour"],
+    );
+    push(
+        crate::tr!("Plan", "Plano"),
+        crate::tr!("weekly limit", "limite semanal"),
+        &limits["seven_day"],
+    );
     // O limite semanal de cada modelo: a lista, quando vem; senão, os
     // campos de Opus e Sonnet.
     match limits["model_scoped"]
@@ -328,17 +361,32 @@ fn read_claude_limits(answer: &Value, usage: &mut AgentUsage) {
                 let name =
                     crate::agents::usage::clean(row["display_name"].as_str().unwrap_or(""), 30);
                 if !name.is_empty() {
-                    push(&name, "limite semanal", row);
+                    push(&name, crate::tr!("weekly limit", "limite semanal"), row);
                 }
             }
         }
         None => {
-            push("Opus", "limite semanal", &limits["seven_day_opus"]);
-            push("Sonnet", "limite semanal", &limits["seven_day_sonnet"]);
+            push(
+                "Opus",
+                crate::tr!("weekly limit", "limite semanal"),
+                &limits["seven_day_opus"],
+            );
+            push(
+                "Sonnet",
+                crate::tr!("weekly limit", "limite semanal"),
+                &limits["seven_day_sonnet"],
+            );
         }
     }
     if let Some(enabled) = limits["extra_usage"]["is_enabled"].as_bool() {
-        usage.extra_usage = Some(if enabled { "ativado" } else { "desativado" }.to_string());
+        usage.extra_usage = Some(
+            if enabled {
+                crate::tr!("on", "ativado")
+            } else {
+                crate::tr!("off", "desativado")
+            }
+            .to_string(),
+        );
     }
 }
 
@@ -376,13 +424,29 @@ pub fn read_acp(provider: Provider, launch: &Launch, probe_dir: Option<&Path>) -
         }
         match status["state"].as_str() {
             Some("authenticated") => usage.plan = plan_label(&status),
-            Some("unauthenticated") => {
-                notes.push("sem login: entre pelo CLI do agente".to_string())
-            }
-            _ => notes.push("o agente não informou a conta".to_string()),
+            Some("unauthenticated") => notes.push(
+                crate::tr!(
+                    "not signed in: use the agent's CLI",
+                    "sem login: entre pelo CLI do agente"
+                )
+                .to_string(),
+            ),
+            _ => notes.push(
+                crate::tr!(
+                    "the agent reported no account",
+                    "o agente não informou a conta"
+                )
+                .to_string(),
+            ),
         }
     } else {
-        notes.push("o agente não informa a conta".to_string());
+        notes.push(
+            crate::tr!(
+                "the agent does not report the account",
+                "o agente não informa a conta"
+            )
+            .to_string(),
+        );
     }
 
     if init.has(&["quota"]) {
@@ -415,13 +479,25 @@ pub fn read_acp(provider: Provider, launch: &Launch, probe_dir: Option<&Path>) -
             Ok(value) => {
                 read_pools(&value, &mut usage);
                 if usage.windows.is_empty() {
-                    notes.push("o agente não informou nenhum limite".to_string());
+                    notes.push(
+                        crate::tr!(
+                            "the agent reported no limits",
+                            "o agente não informou nenhum limite"
+                        )
+                        .to_string(),
+                    );
                 }
             }
-            Err(error) => notes.push(brief(&format!("cota: {error}"))),
+            Err(error) => notes.push(brief(&crate::trf!("quota: {error}", "cota: {error}"))),
         }
     } else {
-        notes.push("o agente não informa a cota".to_string());
+        notes.push(
+            crate::tr!(
+                "the agent does not report quota",
+                "o agente não informa a cota"
+            )
+            .to_string(),
+        );
     }
     usage.note = (!notes.is_empty()).then(|| notes.join("; "));
     usage
@@ -466,11 +542,11 @@ fn read_pools(quota: &Value, usage: &mut AgentUsage) {
             "extra_usage" => {
                 usage.extra_usage = Some(if pool["state"] == "unavailable" {
                     match text(&pool["description"]) {
-                        Some(why) => format!("desativado ({why})"),
-                        None => "desativado".to_string(),
+                        Some(why) => crate::trf!("off ({why})", "desativado ({why})"),
+                        None => crate::tr!("off", "desativado").to_string(),
                     }
                 } else {
-                    "ativado".to_string()
+                    crate::tr!("on", "ativado").to_string()
                 });
             }
             _ => {}
@@ -537,7 +613,10 @@ pub fn read_agy(program: &Path) -> AgentUsage {
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            usage.note = Some(brief(&format!("não foi possível abrir o agy: {error}")));
+            usage.note = Some(brief(&crate::trf!(
+                "could not start agy: {error}",
+                "não foi possível abrir o agy: {error}"
+            )));
             return usage;
         }
     };
@@ -556,8 +635,15 @@ pub fn read_agy(program: &Path) -> AgentUsage {
         let _ = child.kill();
         let _ = child.wait();
         usage.note = Some(match status {
-            Some(status) => format!("agy usage terminou com {status}"),
-            None => "agy usage não respondeu a tempo".to_string(),
+            Some(status) => crate::trf!(
+                "agy usage ended with {status}",
+                "agy usage terminou com {status}"
+            ),
+            None => crate::tr!(
+                "agy usage did not answer in time",
+                "agy usage não respondeu a tempo"
+            )
+            .to_string(),
         });
         return usage;
     }
@@ -569,9 +655,13 @@ pub fn read_agy(program: &Path) -> AgentUsage {
     usage.source = Some("agy usage".to_string());
     usage.windows = parse_agy(&String::from_utf8_lossy(&bytes));
     usage.note = Some(if usage.windows.is_empty() {
-        "o agy não informou nenhum limite".to_string()
+        crate::tr!("agy reported no limits", "o agy não informou nenhum limite").to_string()
     } else {
-        "o agy não informa o plano nem os créditos".to_string()
+        crate::tr!(
+            "agy does not report plan or credits",
+            "o agy não informa o plano nem os créditos"
+        )
+        .to_string()
     });
     usage
 }
@@ -626,7 +716,13 @@ impl Snapshot {
             .map(|window| window.name().chars().count())
             .max()
             .unwrap_or(0);
-        let mut out = format!("\n  {}\n", paint("1;35", "USO DAS ASSINATURAS"));
+        let mut out = format!(
+            "\n  {}\n",
+            paint(
+                "1;35",
+                crate::tr!("SUBSCRIPTION USAGE", "USO DAS ASSINATURAS")
+            )
+        );
         for agent in &self.agents {
             let tone = match agent.level() {
                 Level::Ok if agent.windows.is_empty() => "2",
@@ -662,7 +758,10 @@ impl Snapshot {
                         );
                         (bar, percent(used))
                     }
-                    None => (paint("2", &"░".repeat(BAR)), "N/D".to_string()),
+                    None => (
+                        paint("2", &"░".repeat(BAR)),
+                        crate::tr!("N/A", "N/D").to_string(),
+                    ),
                 };
                 let mut line = format!(
                     "    {label}{pad}  {bar}  {}",
@@ -671,7 +770,7 @@ impl Snapshot {
                 if let Some(at) = window.resets_at {
                     line.push_str(&paint(
                         "2",
-                        &format!("  volta em {}", span(at - self.read_at)),
+                        &crate::trf!("  resets in {}", "  volta em {}", span(at - self.read_at)),
                     ));
                 }
                 if let Some(warning) = level.warning() {
@@ -684,13 +783,16 @@ impl Snapshot {
                 out.push_str(&format!("    {} {value}\n", paint("2", label)));
             };
             if let Some(credits) = &agent.credits {
-                detail("créditos", credits);
+                detail(crate::tr!("credits", "créditos"), credits);
             }
             if let Some(extra) = &agent.extra_usage {
-                detail("uso extra", extra);
+                detail(crate::tr!("extra usage", "uso extra"), extra);
             }
             if let Some(note) = &agent.note {
-                out.push_str(&format!("    {}\n", paint("2", &format!("N/D: {note}"))));
+                out.push_str(&format!(
+                    "    {}\n",
+                    paint("2", &crate::trf!("N/A: {note}", "N/D: {note}"))
+                ));
             }
         }
         out

@@ -204,13 +204,16 @@ mod tests {
             } else {
                 format!("{glyph} {color}")
             };
-            assert_eq!(*shown, expected, "{state:?}");
+            assert_eq!(shown.pt, expected, "{state:?}");
             // O significado começa pelo nome do estado; quem não tem estado
             // informado é descrito pelo que se sabe dele.
             if state == AgentState::Unknown {
-                assert!(meaning.contains("N/D"), "{meaning}");
+                assert!(meaning.pt.contains("N/D"), "{meaning}");
             } else {
-                assert!(meaning.starts_with(state.label()), "{state:?}: {meaning}");
+                assert!(
+                    meaning.get().starts_with(state.label()),
+                    "{state:?}: {meaning}"
+                );
             }
         }
     }

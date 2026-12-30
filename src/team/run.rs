@@ -112,13 +112,31 @@ pub enum Failure {
 impl Failure {
     pub fn describe(self) -> &'static str {
         match self {
-            Failure::Launch => "o agente não pôde ser aberto",
-            Failure::Exited => "o agente encerrou sem entregar o resultado",
-            Failure::Closed => "a aba do agente foi fechada sem o resultado",
-            Failure::TimedOut => "passou do limite de tempo; o agente foi encerrado",
-            Failure::NotReady => "o agente não ficou pronto para receber o pedido",
-            Failure::NotSent => "o pedido não pôde ser entregue",
-            Failure::Cancelled => "cancelada com o plano",
+            Failure::Launch => crate::tr!(
+                "the agent could not be opened",
+                "o agente não pôde ser aberto"
+            ),
+            Failure::Exited => crate::tr!(
+                "the agent exited without delivering the result",
+                "o agente encerrou sem entregar o resultado"
+            ),
+            Failure::Closed => crate::tr!(
+                "the agent tab was closed without the result",
+                "a aba do agente foi fechada sem o resultado"
+            ),
+            Failure::TimedOut => crate::tr!(
+                "exceeded the time limit; the agent was stopped",
+                "passou do limite de tempo; o agente foi encerrado"
+            ),
+            Failure::NotReady => crate::tr!(
+                "the agent did not get ready to receive the request",
+                "o agente não ficou pronto para receber o pedido"
+            ),
+            Failure::NotSent => crate::tr!(
+                "the request could not be delivered",
+                "o pedido não pôde ser entregue"
+            ),
+            Failure::Cancelled => crate::tr!("cancelled with the plan", "cancelada com o plano"),
         }
     }
 }
@@ -162,13 +180,33 @@ pub enum Hold {
 impl Hold {
     pub fn describe(self) -> &'static str {
         match self {
-            Hold::User(AgentState::AwaitingApproval) => "o agente pede aprovação",
-            Hold::User(_) => "o agente espera uma resposta",
-            Hold::AgentError => "o agente informou um erro",
-            Hold::NoResult => "o agente parou sem escrever o resultado",
-            Hold::Unsent => "o pedido está escrito no agente, sem o Enter",
-            Hold::Quiet => "o agente não reagiu ao pedido",
-            Hold::OddResult => "o resultado não é um arquivo comum",
+            Hold::User(AgentState::AwaitingApproval) => crate::tr!(
+                "the agent is asking for approval",
+                "o agente pede aprovação"
+            ),
+            Hold::User(_) => crate::tr!(
+                "the agent is waiting for an answer",
+                "o agente espera uma resposta"
+            ),
+            Hold::AgentError => {
+                crate::tr!("the agent reported an error", "o agente informou um erro")
+            }
+            Hold::NoResult => crate::tr!(
+                "the agent stopped without writing the result",
+                "o agente parou sem escrever o resultado"
+            ),
+            Hold::Unsent => crate::tr!(
+                "the request is written in the agent, without Enter",
+                "o pedido está escrito no agente, sem o Enter"
+            ),
+            Hold::Quiet => crate::tr!(
+                "the agent did not react to the request",
+                "o agente não reagiu ao pedido"
+            ),
+            Hold::OddResult => crate::tr!(
+                "the result is not a regular file",
+                "o resultado não é um arquivo comum"
+            ),
         }
     }
 }
@@ -709,14 +747,20 @@ impl Run {
     /// resultado. O agente dela, se houver, continua aberto.
     pub fn mark_done(&mut self, index: usize) -> Result<(), String> {
         if self.ended.is_some() {
-            return Err("a execução já terminou".to_string());
+            return Err(
+                crate::tr!("the run has already ended", "a execução já terminou").to_string(),
+            );
         }
         let task = self
             .tasks
             .get_mut(index)
-            .ok_or_else(|| "tarefa desconhecida".to_string())?;
+            .ok_or_else(|| crate::tr!("unknown task", "tarefa desconhecida").to_string())?;
         if task.is_done() {
-            return Err(format!("a tarefa {} já terminou", task.spec.id));
+            return Err(crate::trf!(
+                "task {} has already finished",
+                "a tarefa {} já terminou",
+                task.spec.id
+            ));
         }
         task.phase = Phase::Done { manual: true };
         task.hold = None;
@@ -727,23 +771,28 @@ impl Run {
     /// agente será aberto para ela.
     pub fn retry(&mut self, index: usize) -> Result<(), String> {
         if self.ended.is_some() {
-            return Err("a execução já terminou".to_string());
+            return Err(
+                crate::tr!("the run has already ended", "a execução já terminou").to_string(),
+            );
         }
         let task = self
             .tasks
             .get_mut(index)
-            .ok_or_else(|| "tarefa desconhecida".to_string())?;
+            .ok_or_else(|| crate::tr!("unknown task", "tarefa desconhecida").to_string())?;
         if !matches!(task.phase, Phase::Failed(_)) {
-            return Err(format!(
+            return Err(crate::trf!(
+                "task {} did not fail: there is nothing to retry",
                 "a tarefa {} não falhou: não há o que tentar de novo",
                 task.spec.id
             ));
         }
         if task.attempts >= MAX_ATTEMPTS {
-            return Err(format!(
+            return Err(crate::trf!(
+                "task {} has already had {MAX_ATTEMPTS} attempts; mark it done yourself (/team done {}) or cancel the plan",
                 "a tarefa {} já teve {MAX_ATTEMPTS} tentativas; conclua-a você \
                  (/team done {}) ou cancele o plano",
-                task.spec.id, task.spec.id
+                task.spec.id,
+                task.spec.id
             ));
         }
         task.phase = Phase::Pending;

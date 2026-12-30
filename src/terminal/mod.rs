@@ -114,16 +114,44 @@ pub enum HeldPrompt {
 /// Erros do motor de terminais.
 #[derive(Debug, thiserror::Error)]
 pub enum TerminalError {
-    #[error("falha ao abrir o pseudoterminal: {0}")]
     OpenPty(String),
-    #[error("falha ao iniciar `{program}`: {reason}")]
     Spawn { program: String, reason: String },
-    #[error("falha de E/S no terminal: {0}")]
     Io(#[from] std::io::Error),
-    #[error("falha ao preparar o terminal: {0}")]
     Setup(String),
-    #[error("a fila de entrada do terminal está cheia (o processo não está lendo)")]
     InputQueueFull,
-    #[error("o terminal já foi encerrado")]
     Closed,
+}
+
+impl std::fmt::Display for TerminalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::OpenPty(why) => crate::trf!(
+                "failed to open the pseudoterminal: {why}",
+                "falha ao abrir o pseudoterminal: {why}"
+            ),
+            Self::Spawn { program, reason } => crate::trf!(
+                "failed to start `{program}`: {reason}",
+                "falha ao iniciar `{program}`: {reason}"
+            ),
+            Self::Io(error) => crate::trf!(
+                "terminal I/O failure: {error}",
+                "falha de E/S no terminal: {error}"
+            ),
+            Self::Setup(why) => crate::trf!(
+                "failed to set up the terminal: {why}",
+                "falha ao preparar o terminal: {why}"
+            ),
+            Self::InputQueueFull => crate::tr!(
+                "the terminal input queue is full (the process is not reading)",
+                "a fila de entrada do terminal está cheia (o processo não está lendo)"
+            )
+            .to_string(),
+            Self::Closed => crate::tr!(
+                "the terminal has already been closed",
+                "o terminal já foi encerrado"
+            )
+            .to_string(),
+        };
+        f.write_str(&text)
+    }
 }

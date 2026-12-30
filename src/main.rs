@@ -13,7 +13,7 @@ use clt::agents;
 use clt::app::{self, App, Setup};
 use clt::cli::{Cli, Command, LogLevel, ThemeName};
 use clt::config;
-use clt::config::settings::{Overrides, Settings};
+use clt::config::settings::{Key, Overrides, Settings, Source, Value};
 use clt::profile_cli;
 use clt::sim;
 use clt::storage::Store;
@@ -22,6 +22,7 @@ use clt::tui::layout::Side;
 use clt::tui::{Ui, UiOptions};
 
 fn main() -> ExitCode {
+    clt::i18n::start_program();
     let mut cli = Cli::parse();
     let result = match cli.command.take() {
         Some(Command::Sim(args)) => sim::run(args).map_err(anyhow::Error::from),
@@ -75,11 +76,14 @@ fn usage(args: &clt::cli::UsageArgs) -> anyhow::Result<i32> {
             print!("{}", snapshot.render(color));
         }
         if let Some(file) = &file {
-            snapshot
-                .write(file)
-                .with_context(|| format!("gravar {}", config::display_path(file)))?;
+            snapshot.write(file).with_context(|| {
+                clt::trf!("writing {}", "gravar {}", config::display_path(file))
+            })?;
             if !args.json {
-                println!("\nGuardado em {}", config::display_path(file));
+                println!(
+                    "\n{}",
+                    clt::trf!("Saved to {}", "Guardado em {}", config::display_path(file))
+                );
             }
         }
         let Some(seconds) = args.watch else {
@@ -98,10 +102,14 @@ fn usage(args: &clt::cli::UsageArgs) -> anyhow::Result<i32> {
 /// Um pedido recusado sai com código 2, sem nada guardado.
 fn profiles(run: impl FnOnce(&mut Store) -> Result<String, String>) -> anyhow::Result<i32> {
     let Some(database) = config::database_path() else {
-        anyhow::bail!("não há onde guardar os dados: defina HOME ou CLT_HOME");
+        anyhow::bail!(clt::tr!(
+            "nowhere to store the data: set HOME or CLT_HOME",
+            "não há onde guardar os dados: defina HOME ou CLT_HOME"
+        ));
     };
     let mut store = Store::open(&database)
-        .with_context(|| format!("abrir {}", config::display_path(&database)))?;
+        .with_context(|| clt::trf!("opening {}", "abrir {}", config::display_path(&database)))?;
+    use_stored_language(&store);
     match run(&mut store) {
         Ok(text) => {
             println!("{text}");
@@ -114,22 +122,42 @@ fn profiles(run: impl FnOnce(&mut Store) -> Result<String, String>) -> anyhow::R
     }
 }
 
+/// Os comandos de perfis seguem o idioma das configurações, como a interface.
+fn use_stored_language(store: &Store) {
+    let stored = store.settings().unwrap_or_default();
+    let settings = Settings::read(
+        config::config_path().as_deref(),
+        &stored,
+        &Overrides::default(),
+    );
+    if let (Value::Choice(code), source) = settings.value(Key::Language)
+        && source != Source::Default
+    {
+        clt::i18n::choose(Some(code));
+    }
+}
+
 /// Informa quais CLIs de agentes estão instalados.
 fn list_agents() {
     for detected in agents::detect_all() {
         let adapter = detected.provider.adapter();
         match &detected.executable {
             Some(path) => println!(
-                "{} {:<24} disponível    {}",
+                "{} {:<24} {}    {}",
                 adapter.icon(),
                 adapter.display_name(),
+                clt::tr!("available", "disponível"),
                 path.display()
             ),
             None => println!(
-                "{} {:<24} indisponível  `{}` não encontrado no PATH",
+                "{} {:<24} {}",
                 adapter.icon(),
                 adapter.display_name(),
-                adapter.executables().join("` / `")
+                clt::trf!(
+                    "unavailable  `{}` not found in PATH",
+                    "indisponível  `{}` não encontrado no PATH",
+                    adapter.executables().join("` / `")
+                )
             ),
         }
     }
@@ -139,25 +167,46 @@ fn run_tui(cli: &Cli) -> anyhow::Result<()> {
     // A forma canônica é a que identifica a sessão do diretório.
     let cwd = match &cli.cwd {
         Some(dir) => dir.clone(),
-        None => std::env::current_dir().context("obter o diretório atual")?,
+        None => std::env::current_dir().context(clt::tr!(
+            "getting the current directory",
+            "obter o diretório atual"
+        ))?,
     };
-    let cwd =
-        fs::canonicalize(&cwd).with_context(|| format!("diretório inválido: {}", cwd.display()))?;
-    anyhow::ensure!(cwd.is_dir(), "não é um diretório: {}", cwd.display());
+    let cwd = fs::canonicalize(&cwd).with_context(|| {
+        clt::trf!(
+            "invalid directory: {}",
+            "diretório inválido: {}",
+            cwd.display()
+        )
+    })?;
+    anyhow::ensure!(
+        cwd.is_dir(),
+        clt::trf!(
+            "not a directory: {}",
+            "não é um diretório: {}",
+            cwd.display()
+        )
+    );
 
     anyhow::ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
-        "a interface precisa de um terminal interativo (entrada e saída padrão)"
+        clt::tr!(
+            "the interface needs an interactive terminal (standard input and output)",
+            "a interface precisa de um terminal interativo (entrada e saída padrão)"
+        )
     );
 
     // O banco é aberto antes de a interface tomar o terminal: uma falha
     // aqui ainda pode ser lida normalmente.
     let (Some(database), Some(worktrees_dir)) = (config::database_path(), config::worktrees_dir())
     else {
-        anyhow::bail!("não há onde guardar os dados: defina HOME ou CLT_HOME");
+        anyhow::bail!(clt::tr!(
+            "nowhere to store the data: set HOME or CLT_HOME",
+            "não há onde guardar os dados: defina HOME ou CLT_HOME"
+        ));
     };
     let store = Store::open(&database)
-        .with_context(|| format!("abrir {}", config::display_path(&database)))?;
+        .with_context(|| clt::trf!("opening {}", "abrir {}", config::display_path(&database)))?;
 
     // As configurações: a linha de comando, o `config.toml` (só lido) e o
     // que foi mudado de dentro do CLT, nessa ordem. Um arquivo com erro não
@@ -180,7 +229,8 @@ fn run_tui(cli: &Cli) -> anyhow::Result<()> {
         },
     );
     if let Some(error) = &unread {
-        settings.report(format!(
+        settings.report(clt::trf!(
+            "settings saved by /settings could not be read: {error}",
             "as configurações guardadas pelo /settings não puderam ser lidas: {error}"
         ));
     }
@@ -205,12 +255,15 @@ fn run_tui(cli: &Cli) -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .context("iniciar o runtime assíncrono")?;
+        .context(clt::tr!(
+            "starting the async runtime",
+            "iniciar o runtime assíncrono"
+        ))?;
 
     let mut ui = Ui::init(UiOptions {
         mouse: settings.mouse(),
     })
-    .context("preparar o terminal")?;
+    .context(clt::tr!("setting up the terminal", "preparar o terminal"))?;
     // O tamanho inicial dos PTYs já conta com a barra lateral, como as
     // configurações a pedem.
     let side = Side {
@@ -218,7 +271,10 @@ fn run_tui(cli: &Cli) -> anyhow::Result<()> {
         width: settings.sidebar_width(),
         right: settings.sidebar_right(),
     };
-    let panel = ui.panel_size(side).context("obter o tamanho do terminal")?;
+    let panel = ui.panel_size(side).context(clt::tr!(
+        "getting the terminal size",
+        "obter o tamanho do terminal"
+    ))?;
     let (mut app, events) = App::new(Setup {
         engine: config,
         store,
@@ -230,7 +286,10 @@ fn run_tui(cli: &Cli) -> anyhow::Result<()> {
         config_file,
         panel,
     })
-    .context("carregar sessões, chats e perfis")?;
+    .context(clt::tr!(
+        "loading sessions, chats and profiles",
+        "carregar sessões, chats e perfis"
+    ))?;
 
     // Falhas ao abrir os terminais pedidos na linha de comando não impedem
     // a interface de subir; são reunidas e mostradas ao sair.
@@ -268,7 +327,13 @@ fn run_tui(cli: &Cli) -> anyhow::Result<()> {
     drop(ui);
     let running = app.running_count();
     if running > 0 {
-        eprintln!("clt: encerrando {running} processo(s)…");
+        eprintln!(
+            "clt: {}",
+            clt::trf!(
+                "closing {running} process(es)…",
+                "encerrando {running} processo(s)…"
+            )
+        );
     }
     app.shutdown();
     for failure in failures {

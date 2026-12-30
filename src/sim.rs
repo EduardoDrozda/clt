@@ -494,8 +494,11 @@ fn worker_reads(request: &str) -> (WorkerPlan, Option<String>, Vec<String>) {
         let path: String = text.chars().take_while(|c| !c.is_whitespace()).collect();
         (!path.is_empty()).then_some(path)
     };
-    let result = request
-        .split_once(crate::team::text::RESULT_CUE)
+    // Outro processo, que só vê o ambiente: aceita o pedido nos dois idiomas.
+    let cue = crate::team::text::RESULT_CUE;
+    let result = [cue.en, cue.pt]
+        .iter()
+        .find_map(|cue| request.split_once(cue))
         .and_then(|(_, after)| path_in(after));
     // As dependências: linhas `- "id": caminho`.
     let needs = request

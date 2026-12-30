@@ -47,23 +47,32 @@ pub fn parse_models(output: &str) -> Result<Vec<ModelEntry>, String> {
         .take(MAX_MODELS)
         .collect();
     if entries.is_empty() {
-        return Err("a lista de modelos veio vazia".to_string());
+        return Err(
+            crate::tr!("the model list came empty", "a lista de modelos veio vazia").to_string(),
+        );
     }
     Ok(entries)
 }
 
 pub fn parse_limits(output: &str) -> Result<Vec<LimitGroup>, String> {
-    let value: Value =
-        serde_json::from_str(output).map_err(|_| "a resposta não é JSON".to_string())?;
+    let value: Value = serde_json::from_str(output)
+        .map_err(|_| crate::tr!("the answer is not JSON", "a resposta não é JSON").to_string())?;
     if let Some(status) = value["status"]
         .as_str()
         .filter(|status| *status != "SUCCESS")
     {
-        return Err(format!("o CLI respondeu \"{}\"", clean(status, MAX_NAME)));
+        return Err(crate::trf!(
+            "the CLI answered \"{}\"",
+            "o CLI respondeu \"{}\"",
+            clean(status, MAX_NAME)
+        ));
     }
     let groups = value["command"]["data"]["groups"]
         .as_array()
-        .ok_or("a resposta não tem os grupos de limites")?;
+        .ok_or(crate::tr!(
+            "the answer has no limit groups",
+            "a resposta não tem os grupos de limites"
+        ))?;
     let text = |value: &Value, max: usize| value.as_str().map(|text| clean(text, max));
     let groups: Vec<LimitGroup> = groups
         .iter()
@@ -97,7 +106,11 @@ pub fn parse_limits(output: &str) -> Result<Vec<LimitGroup>, String> {
         .take(MAX_GROUPS)
         .collect();
     if groups.is_empty() {
-        return Err("a resposta não traz nenhum limite".to_string());
+        return Err(crate::tr!(
+            "the answer has no limit",
+            "a resposta não traz nenhum limite"
+        )
+        .to_string());
     }
     Ok(groups)
 }

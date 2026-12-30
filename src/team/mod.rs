@@ -13,6 +13,12 @@
 //! dependências do plano. Sem ciclos no plano e sem reenvio automático, não
 //! há como uma conversa entre agentes se repetir sem fim.
 //!
+//! A **equipe** de um projeto ([`members`]) diz que agente faz cada role e com
+//! que prompt; com ela, uma tarefa cita a role em vez do perfil.
+//!
+//! Sem plano escrito, o trabalho anda pela conversa ([`flow`]): o pedido sai
+//! do chat principal, vai para quem lidera e dela para os demais.
+//!
 //! Este módulo não conhece a interface nem os terminais: o agendador recebe
 //! o que foi observado de cada agente e devolve o que deve ser feito. Tudo o
 //! que vem dos arquivos — o plano e os resultados — é dado não confiável: o
@@ -20,6 +26,8 @@
 //! nunca são copiados para dentro de um pedido.
 
 pub mod files;
+pub mod flow;
+pub mod members;
 pub mod plan;
 pub mod run;
 pub mod text;

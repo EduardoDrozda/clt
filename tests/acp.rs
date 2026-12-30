@@ -275,6 +275,7 @@ fn the_usage_command_prints_and_saves_without_agents_installed() {
         .env_clear()
         .env("PATH", &empty)
         .env("CLT_HOME", dir.join("clt"))
+        .env("CLT_LANG", "pt")
         .output()
         .expect("rodar");
     assert!(output.status.success());

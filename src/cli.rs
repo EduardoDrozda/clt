@@ -8,42 +8,42 @@ use crate::agents::{Interface, Provider};
 use crate::profile_cli::{parse_interface, parse_provider};
 use crate::sim::SimArgs;
 
-/// CLT — Command Line Team. Contrate agentes, não funcionários.
+/// CLT — Command Line Team. Hire agents, not employees.
 #[derive(Debug, Parser)]
 #[command(name = "clt", version, about, long_about = None)]
 pub struct Cli {
-    /// Diretório em que o CLT é aberto (padrão: o atual): define a sessão e
-    /// onde nascem os terminais de --open e --exec.
+    /// Directory CLT opens in (default: the current one): sets the session and
+    /// where the --open and --exec terminals start.
     #[arg(short = 'C', long, value_name = "DIR")]
     pub cwd: Option<PathBuf>,
 
-    /// Abre um agente ou shell ao iniciar (pode ser repetido): o nome de um
-    /// perfil, `codex`, `claude` ou `antigravity` (o primeiro perfil do
-    /// provedor), ou `shell`.
-    #[arg(short, long, value_name = "PERFIL")]
+    /// Open an agent or shell on startup (repeatable): a profile name,
+    /// `codex`, `claude` or `antigravity` (the provider's first profile),
+    /// or `shell`.
+    #[arg(short, long, value_name = "PROFILE")]
     pub open: Vec<String>,
 
-    /// Abre um terminal executando o comando via `sh -c` (pode ser repetido).
-    #[arg(short, long, value_name = "COMANDO")]
+    /// Open a terminal running the command via `sh -c` (repeatable).
+    #[arg(short, long, value_name = "COMMAND")]
     pub exec: Vec<String>,
 
-    /// Linhas de scrollback mantidas por terminal, só nesta execução
-    /// (sem a opção: a configuração `terminal.scrollback`, padrão 2000).
-    #[arg(long, value_name = "LINHAS")]
+    /// Scrollback lines kept per terminal, for this run only (without it:
+    /// the `terminal.scrollback` setting, default 2000).
+    #[arg(long, value_name = "LINES")]
     pub scrollback: Option<usize>,
 
-    /// Não captura o mouse (a seleção nativa do terminal volta a funcionar).
+    /// Do not capture the mouse (the terminal's native selection works again).
     #[arg(long)]
     pub no_mouse: bool,
 
-    /// Nível de log gravado em ~/.clt/logs/clt.log, só nesta execução (sem
-    /// a opção: a configuração `log.level`, padrão info).
-    #[arg(long, value_enum, value_name = "NÍVEL")]
+    /// Level of the log in ~/.clt/logs/clt.log, for this run only (without
+    /// it: the `log.level` setting, default info).
+    #[arg(long, value_enum, value_name = "LEVEL")]
     pub log_level: Option<LogLevel>,
 
-    /// Tema de cores, só nesta execução (sem a opção: a configuração
-    /// `interface.theme`).
-    #[arg(long, value_enum, value_name = "TEMA")]
+    /// Color theme, for this run only (without it: the `interface.theme`
+    /// setting).
+    #[arg(long, value_enum, value_name = "THEME")]
     pub theme: Option<ThemeName>,
 
     #[command(subcommand)]
@@ -96,35 +96,35 @@ impl LogLevel {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Lista os CLIs de agentes suportados e se estão instalados.
+    /// List the supported agent CLIs and whether they are installed.
     Agents,
-    /// Lista os perfis de agentes guardados.
+    /// List the saved agent profiles.
     ListAgents,
-    /// Cria um perfil de agente (o mesmo que `/create-agent`, sem a interface).
+    /// Create an agent profile (same as `/create-agent`, without the interface).
     CreateAgent(CreateAgentArgs),
-    /// Altera um perfil de agente: só os campos informados mudam.
+    /// Edit an agent profile: only the given fields change.
     EditAgent(EditAgentArgs),
-    /// Remove um perfil de agente (pede --yes).
+    /// Remove an agent profile (requires --yes).
     RemoveAgent(RemoveAgentArgs),
-    /// Mostra o uso das assinaturas dos agentes, sem enviar prompt algum,
-    /// e guarda a leitura em ~/.clt/usage.json.
+    /// Show the agents' subscription usage, without sending any prompt,
+    /// and save the reading to ~/.clt/usage.json.
     Usage(UsageArgs),
-    /// Simulador determinístico de agente (usado pelos testes).
+    /// Deterministic agent simulator (used by tests).
     #[command(hide = true)]
     Sim(SimArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct UsageArgs {
-    /// Imprime a leitura em JSON, como ela vai para o arquivo.
+    /// Print the reading as JSON, as written to the file.
     #[arg(long)]
     pub json: bool,
 
-    /// Repete a leitura a cada tantos segundos (no mínimo 60), até Ctrl+C.
-    #[arg(long, value_name = "SEGUNDOS")]
+    /// Repeat the reading every this many seconds (at least 60), until Ctrl+C.
+    #[arg(long, value_name = "SECONDS")]
     pub watch: Option<u64>,
 
-    /// Não grava o arquivo.
+    /// Do not write the file.
     #[arg(long)]
     pub no_file: bool,
 }
@@ -133,64 +133,64 @@ pub struct UsageArgs {
 /// não vem fica como está (ao editar) ou vazio (ao criar).
 #[derive(Debug, Default, Args)]
 pub struct ProfileFields {
-    /// Como o agente aparece: chat (o chat do CLT) ou terminal (o do CLI).
-    /// Um perfil novo nasce em chat.
-    #[arg(long, value_name = "MODO", value_parser = parse_interface)]
+    /// How the agent appears: chat (CLT's chat) or terminal (the CLI's).
+    /// A new profile starts as chat.
+    #[arg(long, value_name = "MODE", value_parser = parse_interface)]
     pub interface: Option<Interface>,
 
-    /// Modelo pedido ao CLI (vazio: o padrão do CLI).
-    #[arg(short, long, value_name = "MODELO")]
+    /// Model requested from the CLI (empty: the CLI's default).
+    #[arg(short, long, value_name = "MODEL")]
     pub model: Option<String>,
 
-    /// Esforço de raciocínio pedido ao CLI.
-    #[arg(long, value_name = "NÍVEL")]
+    /// Reasoning effort requested from the CLI.
+    #[arg(long, value_name = "LEVEL")]
     pub effort: Option<String>,
 
-    /// Papel do agente, em uma linha (ex.: "Líder técnico").
-    #[arg(long, value_name = "TEXTO")]
+    /// Agent role, in one line (e.g. "Tech lead").
+    #[arg(long, value_name = "TEXT")]
     pub role: Option<String>,
 
-    /// Instruções do agente.
-    #[arg(long, value_name = "TEXTO", conflicts_with = "prompt_file")]
+    /// Agent instructions.
+    #[arg(long, value_name = "TEXT", conflicts_with = "prompt_file")]
     pub prompt: Option<String>,
 
-    /// Instruções do agente, lidas de um arquivo.
-    #[arg(long, value_name = "ARQUIVO")]
+    /// Agent instructions, read from a file.
+    #[arg(long, value_name = "FILE")]
     pub prompt_file: Option<PathBuf>,
 
-    /// Permissão do CLI, no formato chave=valor (pode ser repetido; ex.:
-    /// sandbox=read-only). As informadas substituem as do perfil.
-    #[arg(long = "permission", value_name = "CHAVE=VALOR")]
+    /// CLI permission as key=value (repeatable; e.g. sandbox=read-only).
+    /// The ones given replace the profile's.
+    #[arg(long = "permission", value_name = "KEY=VALUE")]
     pub permissions: Vec<String>,
 
-    /// Argumentos repassados ao CLI como escritos (use --args="...").
-    #[arg(long, value_name = "ARGUMENTOS", allow_hyphen_values = true)]
+    /// Arguments passed to the CLI as written (use --args="...").
+    #[arg(long, value_name = "ARGS", allow_hyphen_values = true)]
     pub args: Option<String>,
 
-    /// Variável de ambiente a mais para o agente (pode ser repetido).
-    #[arg(long = "env", value_name = "NOME=VALOR")]
+    /// Extra environment variable for the agent (repeatable).
+    #[arg(long = "env", value_name = "NAME=VALUE")]
     pub env: Vec<String>,
 
-    /// Executável do CLI: um nome de comando ou um caminho absoluto.
-    #[arg(long, value_name = "COMANDO")]
+    /// CLI executable: a command name or an absolute path.
+    #[arg(long, value_name = "COMMAND")]
     pub executable: Option<String>,
 
-    /// Ícone do perfil: um caractere.
-    #[arg(long, value_name = "CARACTERE")]
+    /// Profile icon: one character.
+    #[arg(long, value_name = "CHAR")]
     pub icon: Option<String>,
 
-    /// Aceita guardar opções que dispensam as confirmações do agente.
+    /// Agree to save options that skip the agent's confirmations.
     #[arg(long)]
     pub allow_unattended: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct CreateAgentArgs {
-    /// Nome do perfil (ex.: "Tech Lead").
-    #[arg(short, long, value_name = "NOME")]
+    /// Profile name (e.g. "Tech Lead").
+    #[arg(short, long, value_name = "NAME")]
     pub name: String,
 
-    /// O CLI do agente: codex, claude ou antigravity.
+    /// The agent's CLI: codex, claude or antigravity.
     #[arg(short, long, value_name = "CLI", value_parser = parse_provider)]
     pub provider: Provider,
 
@@ -200,15 +200,15 @@ pub struct CreateAgentArgs {
 
 #[derive(Debug, Args)]
 pub struct EditAgentArgs {
-    /// O perfil a alterar, pelo nome (sem distinguir maiúsculas).
-    #[arg(value_name = "PERFIL")]
+    /// Profile to edit, by name (case-insensitive).
+    #[arg(value_name = "PROFILE")]
     pub profile: String,
 
-    /// Novo nome do perfil.
-    #[arg(short, long, value_name = "NOME")]
+    /// New profile name.
+    #[arg(short, long, value_name = "NAME")]
     pub name: Option<String>,
 
-    /// Troca o CLI do perfil: codex, claude ou antigravity.
+    /// Change the profile's CLI: codex, claude or antigravity.
     #[arg(short, long, value_name = "CLI", value_parser = parse_provider)]
     pub provider: Option<Provider>,
 
@@ -218,11 +218,11 @@ pub struct EditAgentArgs {
 
 #[derive(Debug, Args)]
 pub struct RemoveAgentArgs {
-    /// O perfil a remover, pelo nome (sem distinguir maiúsculas).
-    #[arg(value_name = "PERFIL")]
+    /// Profile to remove, by name (case-insensitive).
+    #[arg(value_name = "PROFILE")]
     pub profile: String,
 
-    /// Confirma a remoção.
+    /// Confirm the removal.
     #[arg(long)]
     pub yes: bool,
 }

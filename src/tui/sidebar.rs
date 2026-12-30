@@ -36,7 +36,7 @@ use crate::terminal::Rgb;
 const HEADER_ROWS: u16 = 1;
 /// Colunas do começo da linha: seleção, situação, espaço, id (2), espaço.
 const PREFIX_COLS: usize = 6;
-const TITLE: &str = " SESSÕES";
+const TITLE: crate::i18n::Text = crate::tx!(" SESSIONS", " SESSÕES");
 
 pub fn render(
     frame: &mut Frame,
@@ -95,10 +95,10 @@ pub fn render(
     state.sidebar_offset = offset;
 
     // Título e, quando a lista não cabe, a posição dentro dela.
-    let mut title = vec![Span::styled(TITLE, theme.dim())];
+    let mut title = vec![Span::styled(TITLE.get(), theme.dim())];
     if shown.len() > visible {
         let position = format!("{}/{} ", selected.map_or(0, |s| s + 1), rows.len());
-        let gap = usize::from(area.width).saturating_sub(TITLE.width() + position.width());
+        let gap = usize::from(area.width).saturating_sub(TITLE.get().width() + position.width());
         title.push(Span::styled(" ".repeat(gap), theme.dim()));
         title.push(Span::styled(position, theme.dim()));
     }
@@ -107,7 +107,10 @@ pub fn render(
         Rect::new(area.x, area.y, area.width, 1),
     );
     if rows.is_empty() && visible > 0 {
-        let hint = Line::from(Span::styled(" nenhuma · S cria uma", theme.dim()));
+        let hint = Line::from(Span::styled(
+            crate::tr!(" none · S creates one", " nenhuma · S cria uma"),
+            theme.dim(),
+        ));
         frame.render_widget(
             Paragraph::new(hint),
             Rect::new(area.x, area.y + HEADER_ROWS, area.width, 1),
@@ -152,7 +155,10 @@ fn session_line<'a>(
     let bg = if selected { theme::SELECTED } else { theme::BG };
     // O nome da sessão vai em maiúsculas e em roxo: é o título de um grupo
     // de chats, e não se confunde com eles.
-    let name = truncate(&session.name.to_uppercase(), width.saturating_sub(2));
+    let name = truncate(
+        &app.session_title(session).to_uppercase(),
+        width.saturating_sub(2),
+    );
     let padding = width.saturating_sub(2 + name.width());
     Line::from(vec![
         selection_bar(app, theme, selected, bg),

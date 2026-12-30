@@ -203,12 +203,13 @@ impl App {
                 if typed.is_empty() {
                     // Num ajuste, a marca começa no valor em uso: `↓` vai ao
                     // seguinte, e `Enter` sem mais nada não troca nada.
-                    let setting =
-                        matches!(spec.kind, ArgKind::Mode | ArgKind::Model | ArgKind::Effort);
-                    return completion
-                        .items
-                        .iter()
-                        .position(|item| setting && item.detail.starts_with("em uso"));
+                    let setting = matches!(
+                        spec.kind,
+                        ArgKind::Mode | ArgKind::Model | ArgKind::Effort | ArgKind::SettingValue
+                    );
+                    return completion.items.iter().position(|item| {
+                        setting && item.detail.starts_with(crate::tr!("in use", "em uso"))
+                    });
                 }
                 let exact = |item: &Suggestion| item.label.to_lowercase() == typed;
                 match completion.items.iter().position(exact) {
@@ -307,7 +308,11 @@ impl App {
             }
             palette.line = before;
             palette.error = Some(
-                "aqui só entram comandos; para escrever ao agente: Esc e depois i".to_string(),
+                crate::tr!(
+                    "only commands go here; to write to the agent: Esc, then i",
+                    "aqui só entram comandos; para escrever ao agente: Esc e depois i"
+                )
+                .to_string(),
             );
             self.overlay = Overlay::Commands(palette);
             return true;
@@ -426,6 +431,7 @@ impl App {
                     }
                 }
                 self.sync_focus();
+                self.offer_team();
             }
             Err(message) => {
                 palette.error = Some(message);
@@ -451,15 +457,24 @@ impl App {
         let written = complete::command_word(palette.line.text()).unwrap_or_default();
         let name = chosen.map_or(written.as_str(), |item| item.insert.as_str());
         let (syntax, hint) = match completion.stage {
+            // Uma opção listada sob o comando: `/team run`.
+            Stage::Name if name.contains(' ') => (
+                name.split_whitespace()
+                    .next()
+                    .and_then(named)
+                    .map_or_else(String::new, |command| command.syntax()),
+                chosen.map_or_else(String::new, |item| format!("{}.", item.detail)),
+            ),
             Stage::Name => match named(name) {
                 Some(command) => {
                     let hint = match command.availability {
-                        Availability::Planned { phase, topic } => {
-                            format!("Ainda não existe: chega na Fase {phase} ({topic}).")
-                        }
+                        Availability::Planned { phase, topic } => crate::trf!(
+                            "Doesn't exist yet: it arrives in Phase {phase} ({topic}).",
+                            "Ainda não existe: chega na Fase {phase} ({topic})."
+                        ),
                         Availability::Ready => match command.context.requirement() {
                             Some(requirement) if !self.has(command.context) => {
-                                format!("Agora não: {requirement}.")
+                                crate::trf!("Not now: {requirement}.", "Agora não: {requirement}.")
                             }
                             _ => format!("{}.", command.summary),
                         },
@@ -467,9 +482,16 @@ impl App {
                     (command.syntax_as(name.trim_start_matches('/')), hint)
                 }
                 None => (
-                    "Nenhum comando com esse nome.".to_string(),
-                    "Para enviar ao agente um texto que começa com /, escreva //texto no prompt."
-                        .to_string(),
+                    crate::tr!(
+                        "No command with that name.",
+                        "Nenhum comando com esse nome."
+                    )
+                    .to_string(),
+                    crate::tr!(
+                        "To send the agent text that starts with /, type //text in the prompt.",
+                        "Para enviar ao agente um texto que começa com /, escreva //texto no prompt."
+                    )
+                    .to_string(),
                 ),
             },
             Stage::Argument { command, spec } => (
@@ -486,8 +508,13 @@ impl App {
                 match named(first) {
                     Some(command) => (command.syntax(), format!("{}.", command.summary)),
                     None => (
-                        "Nenhum comando com esse nome.".to_string(),
-                        "/help lista os comandos.".to_string(),
+                        crate::tr!(
+                            "No command with that name.",
+                            "Nenhum comando com esse nome."
+                        )
+                        .to_string(),
+                        crate::tr!("/help lists the commands.", "/help lista os comandos.")
+                            .to_string(),
                     ),
                 }
             }
@@ -499,22 +526,36 @@ impl App {
         let empty = match completion.stage {
             Stage::Argument { spec, .. } if completion.items.is_empty() => {
                 Some(match (spec.kind, completion.typed.trim().is_empty()) {
-                    (ArgKind::Text, true) => format!(
+                    (ArgKind::Text, true) => crate::trf!(
+                        "Type the {} here, after the command, and press Enter.",
                         "Escreva o {} aqui, depois do comando, e tecle Enter.",
                         spec.name
                     ),
-                    (ArgKind::Text, false) => "Tecle Enter para confirmar.".to_string(),
+                    (ArgKind::Text | ArgKind::Copy | ArgKind::DefaultAgent, false) => {
+                        crate::tr!("Press Enter to confirm.", "Tecle Enter para confirmar.")
+                            .to_string()
+                    }
                     // Um nome fora da lista vale como foi escrito: o CLT
                     // não conhece todos os modelos de cada CLI.
-                    (ArgKind::Model, false) => {
-                        "Fora da lista: Enter usa o nome como está escrito.".to_string()
-                    }
+                    (ArgKind::Model, false) => crate::tr!(
+                        "Not in the list: Enter uses the name as typed.",
+                        "Fora da lista: Enter usa o nome como está escrito."
+                    )
+                    .to_string(),
                     (ArgKind::Effort, false)
                         if self.check(spec.kind, completion.typed.trim()).is_ok() =>
                     {
-                        "Fora da lista: Enter usa o nível como está escrito.".to_string()
+                        crate::tr!(
+                            "Not in the list: Enter uses the level as typed.",
+                            "Fora da lista: Enter usa o nível como está escrito."
+                        )
+                        .to_string()
                     }
-                    _ => "Nenhuma opção corresponde ao que foi digitado.".to_string(),
+                    _ => crate::tr!(
+                        "No option matches what was typed.",
+                        "Nenhuma opção corresponde ao que foi digitado."
+                    )
+                    .to_string(),
                 })
             }
             _ => None,

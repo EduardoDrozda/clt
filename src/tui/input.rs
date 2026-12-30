@@ -23,6 +23,9 @@ pub fn map_event(event: Event, app: &App, view: &ViewState) -> Option<Action> {
         Event::Key(key) => map_key(key, app),
         Event::Mouse(mouse) => map_mouse(mouse, app, view),
         Event::Paste(text) => match (app.overlay(), app.mode()) {
+            (Overlay::Side(panel), _) if panel.editor().is_some() => {
+                Some(Action::Edit(EditOp::Insert(text)))
+            }
             (Overlay::None, Mode::Terminal) => Some(Action::Paste(text)),
             (Overlay::None, Mode::Input) | (Overlay::Form(_) | Overlay::Commands(_), _) => {
                 Some(Action::Edit(EditOp::Insert(text)))
@@ -59,11 +62,7 @@ fn map_key(key: KeyEvent, app: &App) -> Option<Action> {
             // Com o agente respondendo, o Ctrl+C o interrompe em vez de sair.
             Mode::Navigation => pressed
                 .then(|| match navigation_key(key) {
-                    Some(Action::Quit)
-                        if app.turn_running() && key.modifiers.contains(KeyModifiers::CONTROL) =>
-                    {
-                        Some(Action::CancelTurn)
-                    }
+                    Some(Action::AskQuit) if app.turn_running() => Some(Action::CancelTurn),
                     other => other,
                 })
                 .flatten(),
@@ -97,7 +96,7 @@ fn terminal_key(key: KeyEvent) -> Option<Action> {
 fn navigation_key(key: KeyEvent) -> Option<Action> {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return match key.code {
-            KeyCode::Char('c') => Some(Action::Quit),
+            KeyCode::Char('c' | 'C') => Some(Action::AskQuit),
             _ => None,
         };
     }
@@ -239,6 +238,48 @@ fn input_key(key: KeyEvent) -> Option<Action> {
     }
 }
 
+/// Teclas do editor do painel: o que se digita é texto do arquivo.
+fn editor_key(key: KeyEvent) -> Option<Action> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    let word = ctrl || alt;
+    let edit = |op| Some(Action::Edit(op));
+    match key.code {
+        KeyCode::Enter => edit(EditOp::Newline),
+        KeyCode::Tab => edit(EditOp::Insert("\t".to_string())),
+        KeyCode::Backspace if word => edit(EditOp::DeleteWordBack),
+        KeyCode::Backspace => edit(EditOp::Backspace),
+        KeyCode::Delete => edit(EditOp::Delete),
+        KeyCode::Left if word => edit(EditOp::WordLeft),
+        KeyCode::Right if word => edit(EditOp::WordRight),
+        KeyCode::Left => edit(EditOp::Left),
+        KeyCode::Right => edit(EditOp::Right),
+        KeyCode::Up => edit(EditOp::Up),
+        KeyCode::Down => edit(EditOp::Down),
+        KeyCode::Home if ctrl => edit(EditOp::Start),
+        KeyCode::End if ctrl => edit(EditOp::Finish),
+        KeyCode::Home => edit(EditOp::Home),
+        KeyCode::End => edit(EditOp::End),
+        KeyCode::PageUp => Some(Action::Scroll(ScrollTarget::PageUp)),
+        KeyCode::PageDown => Some(Action::Scroll(ScrollTarget::PageDown)),
+        KeyCode::Char(c) if ctrl && !alt => match c.to_ascii_lowercase() {
+            's' => Some(Action::SaveFile),
+            'z' => Some(Action::UndoEdit),
+            // Ctrl+H é o que muitos terminais mandam para apagar.
+            'h' => edit(EditOp::Backspace),
+            'w' => edit(EditOp::DeleteWordBack),
+            _ => None,
+        },
+        KeyCode::Char(c) => edit(EditOp::Insert(c.to_string())),
+        _ => None,
+    }
+}
+
+/// A tecla que confirma: `y` em inglês, `s` em português.
+fn yes_key() -> char {
+    crate::tr!('y', 's')
+}
+
 /// Teclas de uma janela sobreposta. `confirm_ready` diz se uma confirmação
 /// já está na tela há tempo bastante para aceitar o "sim".
 fn overlay_key(key: KeyEvent, overlay: &Overlay, confirm_ready: bool) -> Option<Action> {
@@ -280,6 +321,18 @@ fn overlay_key(key: KeyEvent, overlay: &Overlay, confirm_ready: bool) -> Option<
         }
         Overlay::Form(_) => form_key(key),
         Overlay::Commands(_) => command_key(key),
+        Overlay::Side(panel) if panel.editor().is_some() => editor_key(key),
+        Overlay::Side(_) => Some(match key.code {
+            KeyCode::Up | KeyCode::Char('k') => Action::OverlayUp,
+            KeyCode::Down | KeyCode::Char('j') => Action::OverlayDown,
+            KeyCode::PageUp => Action::Scroll(ScrollTarget::PageUp),
+            KeyCode::PageDown | KeyCode::Char(' ') => Action::Scroll(ScrollTarget::PageDown),
+            KeyCode::Home => Action::Scroll(ScrollTarget::Top),
+            KeyCode::End => Action::Scroll(ScrollTarget::Bottom),
+            KeyCode::Enter | KeyCode::Right => Action::OverlayAccept,
+            KeyCode::Left | KeyCode::Backspace | KeyCode::Char('q') => Action::OverlayCancel,
+            _ => return None,
+        }),
         Overlay::Info(_) => Some(match key.code {
             KeyCode::Up | KeyCode::Char('k') => Action::OverlayUp,
             KeyCode::Down | KeyCode::Char('j') => Action::OverlayDown,
@@ -290,7 +343,7 @@ fn overlay_key(key: KeyEvent, overlay: &Overlay, confirm_ready: bool) -> Option<
             KeyCode::Enter | KeyCode::Char('q') => Action::OverlayCancel,
             _ => return None,
         }),
-        // Confirmações exigem uma resposta explícita. Só `s`/`y`, sem Ctrl
+        // Confirmações exigem uma resposta explícita. Só o "sim" do idioma, sem Ctrl
         // nem Alt, confirmam — e não nos primeiros instantes, quando ainda
         // podem ser o resto de uma palavra. Qualquer outra tecla (Enter
         // inclusive) cancela: quem digita sem ver a janela a desfaz, em vez
@@ -301,7 +354,8 @@ fn overlay_key(key: KeyEvent, overlay: &Overlay, confirm_ready: bool) -> Option<
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
             match key.code {
                 KeyCode::Modifier(_) => None,
-                KeyCode::Char('s' | 'S' | 'y' | 'Y') if !chord => {
+                // Só a tecla que a janela mostra, no idioma em uso.
+                KeyCode::Char(c) if !chord && c.to_ascii_lowercase() == yes_key() => {
                     confirm_ready.then_some(Action::OverlayAccept)
                 }
                 _ => Some(Action::OverlayCancel),
@@ -382,10 +436,33 @@ fn to_mods(modifiers: KeyModifiers) -> Mods {
 }
 
 fn map_mouse(mouse: MouseEvent, app: &App, view: &ViewState) -> Option<Action> {
+    let position = Position::new(mouse.column, mouse.row);
+    // No painel à direita, a roda rola e o clique abre o arquivo.
+    if matches!(app.overlay(), Overlay::Side(_)) {
+        if !view.side_area.contains(position) {
+            return None;
+        }
+        return match mouse.kind {
+            MouseEventKind::ScrollUp => Some(Action::Scroll(ScrollTarget::Lines(3))),
+            MouseEventKind::ScrollDown => Some(Action::Scroll(ScrollTarget::Lines(-3))),
+            MouseEventKind::Down(HostButton::Left) if view.editor_hit.is_some() => {
+                view.editor_hit.and_then(|hit| {
+                    let line = hit.first + usize::from(mouse.row.checked_sub(hit.y)?);
+                    let col = hit.shift + usize::from(mouse.column.saturating_sub(hit.x));
+                    Some(Action::PlaceCursor { line, col })
+                })
+            }
+            MouseEventKind::Down(HostButton::Left) => view
+                .side_hits
+                .iter()
+                .find(|hit| hit.y == mouse.row)
+                .map(|hit| Action::OverlayPick(hit.index)),
+            _ => None,
+        };
+    }
     if *app.overlay() != Overlay::None {
         return None;
     }
-    let position = Position::new(mouse.column, mouse.row);
     let regions = &view.regions;
 
     let left_press = matches!(mouse.kind, MouseEventKind::Down(HostButton::Left));
@@ -411,7 +488,13 @@ fn map_mouse(mouse: MouseEvent, app: &App, view: &ViewState) -> Option<Action> {
         return left_press.then_some(Action::FocusInput);
     }
 
-    if regions.tabs.contains(position) || regions.rule.contains(position) {
+    // O respiro acima e abaixo dos nomes também é da aba.
+    let band = ratatui::layout::Rect {
+        y: regions.tabs.y.saturating_sub(regions.tab_pad),
+        height: regions.tabs.height + 2 * regions.tab_pad,
+        ..regions.tabs
+    };
+    if band.contains(position) || regions.rule.contains(position) {
         if !matches!(mouse.kind, MouseEventKind::Down(HostButton::Left)) {
             return None;
         }
@@ -527,7 +610,7 @@ mod tests {
         assert_eq!(nav(KeyCode::Char('z')), None);
         assert_eq!(
             navigation_key(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),
-            Some(Action::Quit)
+            Some(Action::AskQuit)
         );
     }
 
@@ -596,7 +679,8 @@ mod tests {
         let overlay = Overlay::Confirm(crate::app::Confirm::Quit);
         let press = |code| overlay_key(key(code, KeyModifiers::NONE), &overlay, true);
         assert_eq!(press(KeyCode::Char('s')), Some(Action::OverlayAccept));
-        assert_eq!(press(KeyCode::Char('y')), Some(Action::OverlayAccept));
+        // Os testes rodam em português: o "y" do inglês não vale.
+        assert_eq!(press(KeyCode::Char('y')), Some(Action::OverlayCancel));
         assert_eq!(press(KeyCode::Char('n')), Some(Action::OverlayCancel));
         assert_eq!(press(KeyCode::Esc), Some(Action::OverlayCancel));
         // Enter nunca confirma, e qualquer outra tecla desfaz a janela: quem
@@ -623,7 +707,7 @@ mod tests {
         let overlay = Overlay::Confirm(crate::app::Confirm::Quit);
         let early = |code| overlay_key(key(code, KeyModifiers::NONE), &overlay, false);
         assert_eq!(early(KeyCode::Char('s')), None);
-        assert_eq!(early(KeyCode::Char('y')), None);
+        assert_eq!(early(KeyCode::Char('y')), Some(Action::OverlayCancel));
         assert_eq!(early(KeyCode::Char(' ')), Some(Action::OverlayCancel));
         assert_eq!(early(KeyCode::Esc), Some(Action::OverlayCancel));
     }

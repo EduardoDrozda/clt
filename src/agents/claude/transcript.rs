@@ -52,7 +52,9 @@ pub fn read(
     cursor: &mut Cursor,
 ) -> Result<Option<SessionUsage>, String> {
     if !is_session_id(session, true) {
-        return Err("identificador de sessão inválido".to_string());
+        return Err(
+            crate::tr!("invalid session id", "identificador de sessão inválido").to_string(),
+        );
     }
     if cursor.path.as_ref().is_none_or(|path| !path.exists()) {
         *cursor = Cursor {

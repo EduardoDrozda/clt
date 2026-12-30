@@ -20,6 +20,9 @@
 //! prompt = "Revise o que a tarefa api fez."
 //! ```
 //!
+//! Com a equipe do projeto ligada, `role = "Backend"` no lugar de `profile`
+//! entrega a tarefa a quem tem essa role.
+//!
 //! A leitura é estrita: uma chave desconhecida é um erro, e não um detalhe
 //! ignorado — `need` no lugar de `needs` faria a tarefa começar antes da
 //! hora. Todos os problemas encontrados são devolvidos de uma vez.
@@ -55,8 +58,10 @@ pub struct Plan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskSpec {
     pub id: String,
-    /// O nome do perfil de agente, como escrito no plano.
+    /// O nome do perfil de agente, como escrito no plano. Vazio: o da role.
     pub profile: String,
+    /// A role da equipe do projeto que faz a tarefa.
+    pub role: Option<String>,
     /// As tarefas de que esta depende: posições em [`Plan::tasks`].
     pub needs: Vec<usize>,
     /// O pedido, sem caracteres de controle nem invisíveis.
@@ -91,7 +96,7 @@ pub fn clean_prompt(text: &str) -> String {
 
 /// Um nome de uma linha (do plano, de um perfil): sem controle nem
 /// invisíveis. `None`: vazio, longo demais ou com esses caracteres.
-fn one_line(text: &str) -> Option<String> {
+pub(super) fn one_line(text: &str) -> Option<String> {
     let text = text.trim();
     let fine = !text.is_empty()
         && text.chars().count() <= MAX_NAME_CHARS
@@ -103,7 +108,8 @@ fn one_line(text: &str) -> Option<String> {
 /// para o usuário.
 pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
     if text.len() as u64 > MAX_PLAN_BYTES {
-        return Err(vec![format!(
+        return Err(vec![crate::trf!(
+            "the plan is larger than {} KiB",
             "o plano tem mais de {} KiB",
             MAX_PLAN_BYTES / 1024
         )]);
@@ -115,7 +121,10 @@ pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
             // inglês, e vai como veio.
             let first = error.to_string();
             let first = first.lines().next().unwrap_or("").trim().to_string();
-            return Err(vec![format!("o arquivo não é TOML válido: {first}")]);
+            return Err(vec![crate::trf!(
+                "the file is not valid TOML: {first}",
+                "o arquivo não é TOML válido: {first}"
+            )]);
         }
     };
     let mut problems = Vec::new();
@@ -125,26 +134,41 @@ pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
         match (key.as_str(), value) {
             ("name", toml::Value::String(text)) => match one_line(text) {
                 Some(text) => name = Some(text),
-                None => problems.push(format!(
+                None => problems.push(crate::trf!(
+                    "name: one line of up to {MAX_NAME_CHARS} characters",
                     "name: uma linha de até {MAX_NAME_CHARS} caracteres"
                 )),
             },
-            ("name", _) => problems.push("name: deve ser um texto".to_string()),
+            ("name", _) => problems
+                .push(crate::tr!("name: must be a text", "name: deve ser um texto").to_string()),
             ("task", toml::Value::Array(tasks)) => entries = tasks,
-            ("task", _) => problems
-                .push("task: cada tarefa é uma tabela [[task]], com dois colchetes".to_string()),
-            (other, _) => problems.push(format!(
+            ("task", _) => problems.push(
+                crate::tr!(
+                    "task: each task is a [[task]] table, with two brackets",
+                    "task: cada tarefa é uma tabela [[task]], com dois colchetes"
+                )
+                .to_string(),
+            ),
+            (other, _) => problems.push(crate::trf!(
+                "unknown key: {} (the plan keys are name and [[task]])",
                 "chave desconhecida: {} (as chaves do plano são name e [[task]])",
                 shown(other)
             )),
         }
     }
     if entries.is_empty() {
-        problems.push("o plano não tem nenhuma tarefa ([[task]])".to_string());
+        problems.push(
+            crate::tr!(
+                "the plan has no task ([[task]])",
+                "o plano não tem nenhuma tarefa ([[task]])"
+            )
+            .to_string(),
+        );
         return Err(problems);
     }
     if entries.len() > MAX_TASKS {
-        problems.push(format!(
+        problems.push(crate::trf!(
+            "the plan has {} tasks; the maximum is {MAX_TASKS}",
             "o plano tem {} tarefas; o máximo é {MAX_TASKS}",
             entries.len()
         ));
@@ -158,10 +182,13 @@ pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
     for (position, entry) in entries.iter().enumerate() {
         let number = position + 1;
         let toml::Value::Table(fields) = entry else {
-            problems.push(format!("tarefa {number}: deve ser uma tabela [[task]]"));
+            problems.push(crate::trf!(
+                "task {number}: must be a [[task]] table",
+                "tarefa {number}: deve ser uma tabela [[task]]"
+            ));
             continue;
         };
-        let (mut id, mut profile, mut prompt) = (None, None, None);
+        let (mut id, mut profile, mut role, mut prompt) = (None, None, None, None);
         let mut needs = Vec::new();
         for (key, value) in fields {
             match (key.as_str(), value) {
@@ -169,8 +196,7 @@ pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
                     if valid_id(text) {
                         id = Some(text.clone());
                     } else {
-                        problems.push(format!(
-                            "tarefa {number}: id {} não serve — minúsculas sem acento, dígitos e \
+                        problems.push(crate::trf!("task {number}: id {} is not valid — lowercase without accents, digits and hyphens, up to {MAX_ID_BYTES} characters (plan and report are reserved)", "tarefa {number}: id {} não serve — minúsculas sem acento, dígitos e \
                              hífens, até {MAX_ID_BYTES} caracteres (plan e report são reservados)",
                             shown(text)
                         ));
@@ -178,16 +204,28 @@ pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
                 }
                 ("profile", toml::Value::String(text)) => match one_line(text) {
                     Some(text) => profile = Some(text),
-                    None => problems.push(format!(
+                    None => problems.push(crate::trf!(
+                        "task {number}: profile must be a profile name, on one line",
                         "tarefa {number}: profile deve ser o nome de um perfil, em uma linha"
+                    )),
+                },
+                ("role", toml::Value::String(text)) => match one_line(text) {
+                    Some(text) => role = Some(text),
+                    None => problems.push(crate::trf!(
+                        "task {number}: role must be the name of a team role, on one line",
+                        "tarefa {number}: role deve ser o nome de uma role da equipe, em uma linha"
                     )),
                 },
                 ("prompt", toml::Value::String(text)) => {
                     let text = clean_prompt(text);
                     if text.is_empty() {
-                        problems.push(format!("tarefa {number}: prompt está vazio"));
+                        problems.push(crate::trf!(
+                            "task {number}: prompt is empty",
+                            "tarefa {number}: prompt está vazio"
+                        ));
                     } else if text.len() > MAX_PROMPT_BYTES {
-                        problems.push(format!(
+                        problems.push(crate::trf!(
+                            "task {number}: prompt is larger than {} KiB",
                             "tarefa {number}: prompt tem mais de {} KiB",
                             MAX_PROMPT_BYTES / 1024
                         ));
@@ -199,21 +237,27 @@ pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
                     for item in items {
                         match item {
                             toml::Value::String(need) => needs.push(need.clone()),
-                            _ => problems.push(format!(
+                            _ => problems.push(crate::trf!(
+                                "task {number}: needs is a list of ids, in quotes",
                                 "tarefa {number}: needs é uma lista de ids, entre aspas"
                             )),
                         }
                     }
                 }
-                ("id" | "profile" | "prompt", _) => {
-                    problems.push(format!("tarefa {number}: {key} deve ser um texto"));
+                ("id" | "profile" | "role" | "prompt", _) => {
+                    problems.push(crate::trf!(
+                        "task {number}: {key} must be a text",
+                        "tarefa {number}: {key} deve ser um texto"
+                    ));
                 }
-                ("needs", _) => problems.push(format!(
+                ("needs", _) => problems.push(crate::trf!(
+                    "task {number}: needs is a list — needs = [\"other\"]",
                     "tarefa {number}: needs é uma lista — needs = [\"outra\"]"
                 )),
-                (other, _) => problems.push(format!(
-                    "tarefa {number}: chave desconhecida: {} (as chaves são id, profile, needs \
-                     e prompt)",
+                (other, _) => problems.push(crate::trf!(
+                    "task {number}: unknown key: {} (the keys are id, role, profile, needs and prompt)",
+                    "tarefa {number}: chave desconhecida: {} (as chaves são id, role, profile, \
+                     needs e prompt)",
                     shown(other)
                 )),
             }
@@ -222,18 +266,25 @@ pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
             ("id", id.is_none() && !fields.contains_key("id")),
             (
                 "profile",
-                profile.is_none() && !fields.contains_key("profile"),
+                profile.is_none()
+                    && role.is_none()
+                    && !fields.contains_key("profile")
+                    && !fields.contains_key("role"),
             ),
             ("prompt", prompt.is_none() && !fields.contains_key("prompt")),
         ] {
             if missing {
-                problems.push(format!("tarefa {number}: falta {field}"));
+                problems.push(crate::trf!(
+                    "task {number}: missing {field}",
+                    "tarefa {number}: falta {field}"
+                ));
             }
         }
         if let Some(id) = &id
             && tasks.iter().any(|task| &task.id == id)
         {
-            problems.push(format!(
+            problems.push(crate::trf!(
+                "task {number}: id {} already belongs to another task",
                 "tarefa {number}: o id {} já é de outra tarefa",
                 shown(id)
             ));
@@ -243,6 +294,7 @@ pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
         tasks.push(TaskSpec {
             id: id.unwrap_or_default(),
             profile: profile.unwrap_or_default(),
+            role,
             needs: Vec::new(),
             prompt: prompt.unwrap_or_default(),
         });
@@ -256,15 +308,17 @@ pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
                 .iter()
                 .position(|task| !task.id.is_empty() && &task.id == need);
             match found {
-                Some(index) if index == position => {
-                    problems.push(format!("tarefa {number}: não pode depender de si mesma"))
-                }
+                Some(index) if index == position => problems.push(crate::trf!(
+                    "task {number}: cannot depend on itself",
+                    "tarefa {number}: não pode depender de si mesma"
+                )),
                 Some(index) => {
                     if !tasks[position].needs.contains(&index) {
                         tasks[position].needs.push(index);
                     }
                 }
-                None => problems.push(format!(
+                None => problems.push(crate::trf!(
+                    "task {number}: depends on {}, which is not in the plan",
                     "tarefa {number}: depende de {}, que não existe no plano",
                     shown(need)
                 )),
@@ -280,7 +334,8 @@ pub fn parse(text: &str) -> Result<Plan, Vec<String>> {
             .iter()
             .map(|&index| tasks[index].id.as_str())
             .collect();
-        return Err(vec![format!(
+        return Err(vec![crate::trf!(
+            "circular dependency among tasks {}: none of them could start",
             "dependência em círculo entre as tarefas {}: nenhuma delas poderia começar",
             names.join(", ")
         )]);
@@ -311,7 +366,7 @@ fn cycle(tasks: &[TaskSpec]) -> Vec<usize> {
 
 /// Um texto do arquivo, para citar em uma mensagem: curto, em uma linha,
 /// entre aspas.
-fn shown(text: &str) -> String {
+pub(super) fn shown(text: &str) -> String {
     format!("\"{}\"", crate::memory::plain_line(text, 40))
 }
 

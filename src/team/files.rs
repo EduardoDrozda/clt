@@ -50,7 +50,8 @@ pub enum TeamError {
     NotAFolder(PathBuf),
     /// O que há no lugar não é um arquivo comum.
     NotAFile(PathBuf),
-    TooBig(PathBuf),
+    /// O arquivo e o tamanho máximo dele, em bytes.
+    TooBig(PathBuf, u64),
     /// O chat já tem [`MAX_RUNS`] execuções guardadas.
     TooManyRuns,
     Io(PathBuf, io::Error),
@@ -60,26 +61,26 @@ impl std::fmt::Display for TeamError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let shown = |path: &Path| crate::memory::plain_line(&crate::config::display_path(path), 80);
         match self {
-            TeamError::NotAFolder(path) => write!(
-                f,
+            TeamError::NotAFolder(path) => f.write_str(&crate::trf!(
+                "{} is not a regular folder (it is a link or a file): CLT does not write there",
                 "{} não é uma pasta comum (é um atalho ou um arquivo): o CLT não escreve ali",
                 shown(path)
-            ),
-            TeamError::NotAFile(path) => write!(
-                f,
+            )),
+            TeamError::NotAFile(path) => f.write_str(&crate::trf!(
+                "{} is not a regular file (it is a link or a folder)",
                 "{} não é um arquivo comum (é um atalho ou uma pasta)",
                 shown(path)
-            ),
-            TeamError::TooBig(path) => write!(
-                f,
+            )),
+            TeamError::TooBig(path, max) => f.write_str(&crate::trf!(
+                "{} is larger than {} KiB",
                 "{} tem mais de {} KiB",
                 shown(path),
-                MAX_PLAN_BYTES / 1024
-            ),
-            TeamError::TooManyRuns => write!(
-                f,
+                max / 1024
+            )),
+            TeamError::TooManyRuns => f.write_str(&crate::trf!(
+                "the chat already has {MAX_RUNS} saved runs: delete the old ones",
                 "o chat já tem {MAX_RUNS} execuções guardadas: apague as antigas"
-            ),
+            )),
             TeamError::Io(path, error) => write!(f, "{}: {error}", shown(path)),
         }
     }
@@ -197,7 +198,7 @@ pub fn read_plan(work_dir: &Path, chat: u32) -> Result<Option<String>, TeamError
     };
     let io_error = |error| TeamError::Io(path.clone(), error);
     if file.metadata().map_err(io_error)?.len() > MAX_PLAN_BYTES {
-        return Err(TeamError::TooBig(path));
+        return Err(TeamError::TooBig(path, MAX_PLAN_BYTES));
     }
     // O limite vale também para um arquivo que cresça durante a leitura.
     let mut bytes = Vec::new();
@@ -205,7 +206,7 @@ pub fn read_plan(work_dir: &Path, chat: u32) -> Result<Option<String>, TeamError
         .read_to_end(&mut bytes)
         .map_err(io_error)?;
     if bytes.len() as u64 > MAX_PLAN_BYTES {
-        return Err(TeamError::TooBig(path));
+        return Err(TeamError::TooBig(path, MAX_PLAN_BYTES));
     }
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
@@ -462,7 +463,7 @@ mod tests {
         let work = Work::new("plano-ruim");
         let (path, _) = init_plan(&work.0, 1, "").expect("criar");
         fs::write(&path, vec![b'#'; MAX_PLAN_BYTES as usize + 1]).expect("encher");
-        assert!(matches!(read_plan(&work.0, 1), Err(TeamError::TooBig(_))));
+        assert!(matches!(read_plan(&work.0, 1), Err(TeamError::TooBig(..))));
         fs::remove_file(&path).expect("apagar");
         // Um atalho no lugar do plano: nem lido, nem tomado por "já existe".
         let outside = work.0.join("fora.toml");

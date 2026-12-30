@@ -62,6 +62,7 @@ impl Host {
                 let _ = Command::new(clt_bin())
                     .args(["edit-agent", name, "--interface", "terminal"])
                     .env("CLT_HOME", home)
+                    .env("CLT_LANG", "pt")
                     .env("PATH", PLAIN_PATH)
                     .current_dir(cwd)
                     .stdin(Stdio::null())
@@ -74,6 +75,7 @@ impl Host {
             .args(theme.iter().map(|arg| arg.to_string()))
             .args(args.iter().filter(|arg| *arg != "--first-run").cloned())
             .env("CLT_HOME", home.display().to_string())
+            .env("CLT_LANG", "pt")
             .env(
                 "CODEX_HOME",
                 agent_data(home, "codex").display().to_string(),
@@ -227,7 +229,7 @@ fn full_session_with_a_simulated_agent() {
     // O painel tem o tamanho da janela menos as 6 linhas de interface e as
     // 25 colunas da barra lateral.
     type_line(host.terminal(), "/size");
-    host.expect("SIZE 75x19");
+    host.expect("SIZE 75x17");
     host.resize(TermSize::new(90, 24));
     // O aviso de redimensionamento é um sinal, assíncrono em relação às
     // teclas: espera o CLT aplicá-lo antes de perguntar o tamanho ao programa.
@@ -325,19 +327,20 @@ fn tabs_switch_by_mouse_and_keyboard_while_hidden_ones_keep_running() {
 
     // Com mais de uma aba, a primeira fica selecionada.
     host.expect("sim>");
-    let tabs_row = 1;
+    // A linha dos nomes; a de cima é o respiro das abas.
+    let tabs_row = 2;
 
     // Clique na segunda aba: o painel passa a mostrar o outro processo.
     let col = host.column_of(tabs_row, "clt 2");
     host.click(col, tabs_row);
-    let text = host.expect("SIZE 75x19");
+    let text = host.expect("SIZE 75x17");
     assert!(!text.contains("agente simulado"), "{text}");
 
     // Volta pelo teclado; a tela da primeira aba foi preservada.
     host.leave_terminal_mode();
     host.press(Key::Left);
     let text = host.expect("✦ agente simulado pronto");
-    assert!(!text.contains("SIZE 75x19"), "{text}");
+    assert!(!text.contains("SIZE 75x17"), "{text}");
 
     // Redimensiona com a segunda aba oculta: ela recebe o novo tamanho mesmo
     // sem estar na tela, e mostra isso quando volta a ser exibida.
@@ -546,6 +549,7 @@ fn agents_subcommand_reports_what_is_installed() {
     std::fs::write(bin.join("claude"), "").unwrap();
 
     let output = Command::new(clt_bin())
+        .env("CLT_LANG", "pt")
         .arg("agents")
         .env("PATH", &bin)
         .output()
@@ -575,6 +579,7 @@ fn profiles_are_managed_from_the_command_line() {
     let home = temp_dir("perfis-cli");
     let clt = |args: &[&str]| {
         let output = Command::new(clt_bin())
+            .env("CLT_LANG", "pt")
             .args(args)
             .env("CLT_HOME", &home)
             .stdin(Stdio::null())
@@ -606,7 +611,7 @@ fn profiles_are_managed_from_the_command_line() {
         text.contains("Tech Lead\n  CLI: Anthropic Claude Code"),
         "{text}"
     );
-    assert!(text.contains("Papel: Líder técnico"), "{text}");
+    assert!(text.contains("Role: Líder técnico"), "{text}");
 
     // Um pedido recusado sai com código 2 e não guarda nada.
     let (code, text) = clt(&[
@@ -629,7 +634,7 @@ fn profiles_are_managed_from_the_command_line() {
     let (code, text) = clt(&["edit-agent", "tech lead", "--model", "opus"]);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("Modelo: opus"), "{text}");
-    assert!(text.contains("Papel: Líder técnico"), "{text}");
+    assert!(text.contains("Role: Líder técnico"), "{text}");
     let (code, text) = clt(&["remove-agent", "Tech Lead"]);
     assert_eq!(code, Some(2), "{text}");
     assert!(text.contains("--yes"), "{text}");
@@ -642,6 +647,7 @@ fn profiles_are_managed_from_the_command_line() {
 #[test]
 fn refuses_to_start_without_an_interactive_terminal() {
     let output = Command::new(clt_bin())
+        .env("CLT_LANG", "pt")
         .env("CLT_HOME", temp_dir("no-tty"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -657,6 +663,7 @@ fn refuses_to_start_without_an_interactive_terminal() {
 #[test]
 fn rejects_an_invalid_working_directory() {
     let output = Command::new(clt_bin())
+        .env("CLT_LANG", "pt")
         .args(["--cwd", "/caminho/que/nao/existe"])
         .env("CLT_HOME", temp_dir("bad-cwd"))
         .stdin(Stdio::null())
@@ -837,12 +844,12 @@ fn chats_are_created_and_selected_from_the_sidebar() {
 #[test]
 fn hiding_the_sidebar_gives_its_columns_to_the_program() {
     let host = Host::launch(&[sim_command("size")], TermSize::new(100, 30));
-    host.expect("SIZE 75x19");
+    host.expect("SIZE 75x17");
     host.expect("SESSÕES");
 
     host.leave_terminal_mode();
     host.press(Key::Char('b'));
-    let text = host.expect("SIZE 100x19");
+    let text = host.expect("SIZE 100x17");
     assert!(!text.contains("SESSÕES"), "{text}");
     // Sem a barra lateral, o chat selecionado aparece no cabeçalho.
     assert!(
@@ -857,7 +864,7 @@ fn hiding_the_sidebar_gives_its_columns_to_the_program() {
         screen(host.terminal())
             .lines()
             .rfind(|line| line.contains("SIZE "))
-            .is_some_and(|line| line.contains("SIZE 75x19"))
+            .is_some_and(|line| line.contains("SIZE 75x17"))
     });
     host.quit();
 }
@@ -871,7 +878,7 @@ fn narrow_window_starts_without_the_sidebar() {
     // Ao alargar a janela a barra lateral aparece e o programa é avisado.
     host.resize(TermSize::new(100, 30));
     host.expect("SESSÕES");
-    host.expect("SIZE 75x19");
+    host.expect("SIZE 75x17");
     host.leave_terminal_mode();
     host.quit();
 }
@@ -1256,7 +1263,7 @@ fn a_profile_created_in_the_interface_opens_its_cli_and_survives_a_restart() {
         host.press(Key::Char('a'));
         host.expect("Novo perfil de agente");
 
-        // Nome → (Provedor) → Interface → Modelo → (Esforço) → Papel →
+        // Nome → (Provedor) → Interface → Modelo → (Esforço) → Role →
         // Instruções. O perfil novo nasce no chat; este é do terminal.
         host.type_text("Codex Backend");
         host.press(Key::Tab);
@@ -1267,7 +1274,7 @@ fn a_profile_created_in_the_interface_opens_its_cli_and_survives_a_restart() {
         host.type_text("modelo-x");
         host.press(Key::Tab);
         host.press(Key::Tab);
-        host.type_text("Backend");
+        host.type_text("Arquiteto");
         host.press(Key::Tab);
         host.type_text("Escreva testes.");
         host.key(Key::Enter, Mods::ALT);
@@ -1285,7 +1292,7 @@ fn a_profile_created_in_the_interface_opens_its_cli_and_survives_a_restart() {
         host.press(Key::Enter);
 
         // Salvo: o seletor volta com o perfil escolhido e o que ele pede.
-        let text = host.expect("OpenAI Codex CLI · modelo-x · read-only");
+        let text = host.expect("OpenAI Codex CLI · Arquiteto · modelo-x · read-only");
         assert!(text.contains("⌘ Codex Backend"), "{text}");
         host.press(Key::Enter);
         host.expect("✦ agente simulado pronto");
@@ -1295,7 +1302,7 @@ fn a_profile_created_in_the_interface_opens_its_cli_and_survives_a_restart() {
             text.contains("Modelo: modelo-x (perfil)   Esforço: N/D   Contexto: N/D   Tokens: N/D"),
             "{text}"
         );
-        assert!(text.contains("Papel: Backend"), "{text}");
+        assert!(text.contains("Role: Arquiteto"), "{text}");
         assert_eq!(
             fake.args(0),
             [
@@ -1304,7 +1311,7 @@ fn a_profile_created_in_the_interface_opens_its_cli_and_survives_a_restart() {
                 "--sandbox",
                 "read-only",
                 "--config",
-                "developer_instructions=\"Papel: Backend\\n\\nEscreva testes.\\nSeja breve.\"",
+                "developer_instructions=\"Papel: Arquiteto\\n\\nEscreva testes.\\nSeja breve.\"",
                 // O que o CLT acrescenta para acompanhar o consumo.
                 "--config",
                 CODEX_TITLE,
@@ -1331,7 +1338,7 @@ fn a_profile_created_in_the_interface_opens_its_cli_and_survives_a_restart() {
     assert_eq!(fake.launches(), 2, "a aba guardada não iniciou processo");
     host.leave_terminal_mode();
     host.press(Key::Char('n'));
-    host.expect("OpenAI Codex CLI · modelo-x · read-only");
+    host.expect("OpenAI Codex CLI · Arquiteto · modelo-x · read-only");
     host.press(Key::Esc);
 
     // A aba guardada diz o que ficou da execução anterior e o que Enter
@@ -1371,7 +1378,7 @@ fn a_profile_created_in_the_interface_opens_its_cli_and_survives_a_restart() {
             "--sandbox",
             "read-only",
             "--config",
-            "developer_instructions=\"Papel: Backend\\n\\nEscreva testes.\\nSeja breve.\"",
+            "developer_instructions=\"Papel: Arquiteto\\n\\nEscreva testes.\\nSeja breve.\"",
             "--config",
             CODEX_TITLE,
         ]
@@ -1518,7 +1525,7 @@ fn the_command_library_opens_with_a_slash_and_runs_commands() {
         "/help [comando]",
         "/create-session [nome]",
         "Cria uma sessão para um projeto",
-        "↓ +19",
+        "↓ +25",
         "Lista os comandos ou detalha um.",
     ] {
         assert!(text.contains(shown), "faltou {shown:?}: {text}");
@@ -2139,7 +2146,9 @@ fn a_broken_config_file_is_reported_and_does_not_stop_clt() {
     assert!(text.contains("7 linhas · linha de comando"), "{text}");
     host.press(Key::Esc);
     run_command(&host, "/settings interface.sidebar");
-    host.expect("interface.sidebar: não (definido no CLT)");
+    // Sem valor, a lista volta com os que há para escolher.
+    host.expect("em uso");
+    host.press(Key::Esc);
     run_command(&host, "/settings interface.sidebar padrão");
     host.expect("interface.sidebar: sim (padrão)");
     host.expect_row(1, "barra lateral de volta", |row| row.contains("SESSÕES"));
@@ -2332,6 +2341,8 @@ fn a_team_plan_runs_from_the_interface_and_approval_stays_with_the_user() {
     // Codex o encontra.
     let fake = FakeCli::worker("codex");
     let bin = fake.script.parent().expect("pasta do CLI falso");
+    // Uma equipe pede um segundo agente; este plano não o usa.
+    std::fs::copy(&fake.script, bin.join("claude")).expect("copiar o CLI falso");
     let home = temp_dir("e2e-equipe-home");
     let cwd = std::fs::canonicalize(temp_dir("e2e-equipe-cwd")).expect("caminho canônico");
     let env = [("PATH", format!("{}:{PLAIN_PATH}", bin.display()))];
@@ -2344,6 +2355,8 @@ fn a_team_plan_runs_from_the_interface_and_approval_stays_with_the_user() {
     )
     .expect("gravar o plano");
     let host = Host::launch_in(&home, &cwd, &[], &env, TermSize::new(160, 34));
+    host.expect("Trabalhar em equipe em");
+    host.press(Key::Esc);
 
     // A janela mostra o plano; iniciar pede confirmação.
     run_command(&host, "/team");
@@ -2476,6 +2489,9 @@ fn a_chat_profile_talks_to_its_agent_inside_the_clt() {
     let cwd = temp_dir("e2e-chat-cwd");
     let env = [("PATH", format!("{}:{PLAIN_PATH}", agents.display()))];
     let host = Host::launch_in(&home, &cwd, &[], &env, TermSize::new(110, 30));
+    // Há mais de um agente: o projeto novo pergunta pela equipe. Não.
+    host.expect("Trabalhar em equipe em");
+    host.press(Key::Esc);
     host.press(Key::Char('n'));
     host.expect("Novo terminal");
     host.press(Key::Char('a'));

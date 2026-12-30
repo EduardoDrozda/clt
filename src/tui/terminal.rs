@@ -89,19 +89,32 @@ fn empty_state(frame: &mut Frame, theme: &Theme, area: Rect, has_chat: bool) {
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
-            "Contrate agentes, não funcionários.",
+            crate::tr!(
+                "Hire agents, not employees.",
+                "Contrate agentes, não funcionários."
+            ),
             theme.dim(),
         )),
         Line::default(),
     ];
     if has_chat {
-        lines.push(shortcut(theme, "n", 3, "abrir um agente ou shell"));
-        lines.push(shortcut(theme, "c", 3, "novo chat"));
+        lines.push(shortcut(
+            theme,
+            "n",
+            3,
+            crate::tr!("open an agent or shell", "abrir um agente ou shell"),
+        ));
+        lines.push(shortcut(theme, "c", 3, crate::tr!("new chat", "novo chat")));
     } else {
-        lines.push(shortcut(theme, "S", 3, "nova sessão"));
+        lines.push(shortcut(
+            theme,
+            "S",
+            3,
+            crate::tr!("new session", "nova sessão"),
+        ));
     }
-    lines.push(shortcut(theme, "?", 3, "ajuda"));
-    lines.push(shortcut(theme, "q", 3, "sair"));
+    lines.push(shortcut(theme, "?", 3, crate::tr!("help", "ajuda")));
+    lines.push(shortcut(theme, "q", 3, crate::tr!("quit", "sair")));
     let height = lines.len() as u16;
     let target = layout::centered(area, 40, height);
     frame.render_widget(Paragraph::new(lines).style(theme.base()), target);
@@ -123,7 +136,7 @@ fn saved_tab(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &mu
     let now = Timestamp::now();
     let width = SAVED_WIDTH.min(area.width);
     let room = usize::from(width);
-    let unavailable = || super::view::UNAVAILABLE.to_string();
+    let unavailable = || super::view::unavailable().to_string();
     let field = |name: &str, value: String| {
         Line::from(vec![
             Span::styled(format!("{name:<11}"), theme.dim()),
@@ -139,19 +152,25 @@ fn saved_tab(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &mu
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
-            truncate("conversa guardada — o processo não está em execução", room),
+            truncate(
+                crate::tr!(
+                    "saved conversation — process not running",
+                    "conversa guardada — o processo não está em execução"
+                ),
+                room,
+            ),
             theme.dim(),
         )),
         Line::default(),
         field(
-            "Perfil",
+            crate::tr!("Profile", "Perfil"),
             format!("{} · {}", record.profile_name, adapter.display_name()),
         ),
         field(
-            "Modelo",
+            crate::tr!("Model", "Modelo"),
             match record.model_shown() {
                 Some((model, true)) => model.to_string(),
-                Some((model, false)) => format!("{model} (perfil)"),
+                Some((model, false)) => crate::trf!("{model} (profile)", "{model} (perfil)"),
                 None => unavailable(),
             },
         ),
@@ -164,10 +183,10 @@ fn saved_tab(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &mu
                 .map_or_else(unavailable, |tokens| tokens.brief()),
         ),
         field(
-            "Conversa",
+            crate::tr!("Talk", "Conversa"),
             record.session_short().unwrap_or_else(unavailable),
         ),
-        field("Aberta", record.started_at.ago(now)),
+        field(crate::tr!("Opened", "Aberta"), record.started_at.ago(now)),
     ];
     if let Some(ending) = record.ending.as_ref() {
         let said = match record.ended() {
@@ -175,43 +194,42 @@ fn saved_tab(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &mu
             // Sem a hora do fim, só o que se sabe dele.
             None => ending.describe(),
         };
-        lines.push(field("Encerrada", said));
+        lines.push(field(crate::tr!("Ended", "Encerrada"), said));
     }
     lines.push(Line::default());
     // O que Enter faz é dito antes de ele ser teclado.
     let (explained, resumable) = match app.saved_hint(tab) {
         // Só o que o CLT sabe: se o CLI ainda tem a conversa, é ele quem diz.
         Some(crate::app::SavedHint::ById(_)) => (
-            "Enter pede ao CLI esta conversa, pelo identificador dela. Se o CLI não a guardou, \
-             abre uma conversa nova."
+            crate::tr!("Enter asks the CLI for this conversation by its id. If the CLI did not keep it, it opens a new one.", "Enter pede ao CLI esta conversa, pelo identificador dela. Se o CLI não a guardou, \
+             abre uma conversa nova.")
                 .to_string(),
             true,
         ),
         Some(crate::app::SavedHint::Partial(_)) => (
-            "Só o começo do identificador foi visto: Enter procura o resto nos arquivos do CLI."
+            crate::tr!("Only the start of the id was seen: Enter looks for the rest in the CLI files.", "Só o começo do identificador foi visto: Enter procura o resto nos arquivos do CLI.")
                 .to_string(),
             true,
         ),
         Some(crate::app::SavedHint::Latest(scope)) => (
-            format!("O CLI não informou qual era a conversa desta aba: Enter pede {scope}."),
+            crate::trf!("The CLI did not say which conversation this tab had: Enter asks for {scope}.", "O CLI não informou qual era a conversa desta aba: Enter pede {scope}."),
             true,
         ),
         Some(crate::app::SavedHint::ProfileChoice) => (
-            "Os argumentos do perfil escolhem a conversa: Enter abre o CLI com eles, e a \
-             conversa aberta pode não ser a desta aba."
+            crate::tr!("The profile arguments choose the conversation: Enter opens the CLI with them, and it may not be this tab's.", "Os argumentos do perfil escolhem a conversa: Enter abre o CLI com eles, e a \
+             conversa aberta pode não ser a desta aba.")
                 .to_string(),
             true,
         ),
         Some(crate::app::SavedHint::OtherCli(now)) => (
-            format!(
-                "O perfil desta aba agora usa o {}: a conversa é de outro CLI e não pode ser \
+            crate::trf!("This tab's profile now uses {}: the conversation belongs to another CLI and it cannot resume it.", "O perfil desta aba agora usa o {}: a conversa é de outro CLI e não pode ser \
                  retomada por ele.",
                 now.adapter().short_name()
             ),
             false,
         ),
         Some(crate::app::SavedHint::NoProfile) | None => (
-            "O perfil desta aba foi removido: não há como reabri-la.".to_string(),
+            crate::tr!("This tab's profile was removed: it cannot be reopened.", "O perfil desta aba foi removido: não há como reabri-la.").to_string(),
             false,
         ),
     };
@@ -225,15 +243,31 @@ fn saved_tab(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &mu
     }
     lines.push(Line::default());
     if resumable {
-        lines.push(shortcut(theme, "Enter", 7, "retomar a conversa nesta aba"));
+        lines.push(shortcut(
+            theme,
+            "Enter",
+            7,
+            crate::tr!(
+                "resume the conversation in this tab",
+                "retomar a conversa nesta aba"
+            ),
+        ));
     }
     lines.push(shortcut(
         theme,
         "x",
         7,
-        "fechar a aba (o CLI continua com a conversa)",
+        crate::tr!(
+            "close the tab (the CLI keeps the conversation)",
+            "fechar a aba (o CLI continua com a conversa)"
+        ),
     ));
-    lines.push(shortcut(theme, "n", 7, "abrir outro agente ou shell"));
+    lines.push(shortcut(
+        theme,
+        "n",
+        7,
+        crate::tr!("open another agent or shell", "abrir outro agente ou shell"),
+    ));
 
     let height = lines.len() as u16;
     let target = layout::centered(area, width, height);
@@ -291,7 +325,7 @@ fn session_summary(
     let room = usize::from(width);
     let mut lines = vec![
         Line::from(Span::styled(
-            truncate(&session.name, room),
+            truncate(app.session_title(session), room),
             theme
                 .style(theme::BLUE, theme::BG)
                 .add_modifier(Modifier::BOLD),
@@ -305,7 +339,10 @@ fn session_summary(
     ];
     if !exists {
         lines.push(Line::from(Span::styled(
-            "o diretório não existe mais",
+            crate::tr!(
+                "the directory no longer exists",
+                "o diretório não existe mais"
+            ),
             theme.style(theme::RED, theme::BG),
         )));
     }
@@ -313,29 +350,66 @@ fn session_summary(
         "Git",
         match app.branch() {
             Some(branch) => format!("branch {branch}"),
-            None if exists => "não é um repositório".to_string(),
-            None => super::view::UNAVAILABLE.to_string(),
+            None if exists => crate::tr!("not a repository", "não é um repositório").to_string(),
+            None => super::view::unavailable().to_string(),
         },
     ));
     lines.push(field(
         "Chats",
         match (chats, running) {
-            (0, _) => "nenhum".to_string(),
+            (0, _) => crate::tr!("none", "nenhum").to_string(),
             (count, 0) => count.to_string(),
-            (count, 1) => format!("{count} · 1 processo em execução"),
-            (count, running) => format!("{count} · {running} processos em execução"),
+            (count, 1) => crate::trf!(
+                "{count} · 1 running process",
+                "{count} · 1 processo em execução"
+            ),
+            (count, running) => crate::trf!(
+                "{count} · {running} running processes",
+                "{count} · {running} processos em execução"
+            ),
         },
     ));
-    lines.push(field("Criada", session.created_at.ago(now)));
-    lines.push(field("Atividade", session.last_activity_at.ago(now)));
+    lines.push(field(
+        crate::tr!("Created", "Criada"),
+        session.created_at.ago(now),
+    ));
+    lines.push(field(
+        crate::tr!("Activity", "Atividade"),
+        session.last_activity_at.ago(now),
+    ));
     lines.push(Line::default());
     if chats > 0 {
-        lines.push(shortcut(theme, "Enter", 7, "ir para o primeiro chat"));
+        lines.push(shortcut(
+            theme,
+            "Enter",
+            7,
+            crate::tr!("go to the first chat", "ir para o primeiro chat"),
+        ));
     }
-    lines.push(shortcut(theme, "c", 7, "novo chat nesta sessão"));
-    lines.push(shortcut(theme, "r", 7, "renomear a sessão"));
-    lines.push(shortcut(theme, "d", 7, "remover a sessão"));
-    lines.push(shortcut(theme, "S", 7, "nova sessão"));
+    lines.push(shortcut(
+        theme,
+        "c",
+        7,
+        crate::tr!("new chat in this session", "novo chat nesta sessão"),
+    ));
+    lines.push(shortcut(
+        theme,
+        "r",
+        7,
+        crate::tr!("rename the session", "renomear a sessão"),
+    ));
+    lines.push(shortcut(
+        theme,
+        "d",
+        7,
+        crate::tr!("remove the session", "remover a sessão"),
+    ));
+    lines.push(shortcut(
+        theme,
+        "S",
+        7,
+        crate::tr!("new session", "nova sessão"),
+    ));
 
     let height = lines.len() as u16;
     let target = layout::centered(area, width, height);

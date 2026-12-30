@@ -2,7 +2,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
@@ -15,7 +15,7 @@ use crate::app::App;
 
 /// Colunas de uma aba além do nome (indicador, ícone, marca de atividade e
 /// espaços), mais as marcas de rolagem da barra.
-const TAB_CHROME: usize = 12;
+const TAB_CHROME: usize = 16;
 /// Maior e menor largura do nome de uma aba.
 const MAX_TAB_LABEL: usize = 28;
 const MIN_TAB_LABEL: usize = 4;
@@ -44,10 +44,13 @@ pub fn render(
     app: &App,
     theme: &Theme,
     area: Rect,
+    pad: u16,
     rule: Rect,
     state: &mut ViewState,
 ) {
     let accent = theme::mode_accent(app.mode());
+    // A faixa de uma aba: a linha do nome e o respiro em volta.
+    let (top, height) = (area.y - pad, area.height + 2 * pad);
     let rule_style = theme.style(theme::BORDER, theme::BG);
     frame
         .buffer_mut()
@@ -55,11 +58,11 @@ pub fn render(
 
     if app.tabs().is_empty() {
         let text = match (app.selected_chat(), app.selected_session()) {
-            (Some(_), _) => " nenhum terminal aberto".to_string(),
+            (Some(_), _) => crate::tr!(" no open terminal", " nenhum terminal aberto").to_string(),
             (None, Some(session)) => match app.chats_of(session.id).count() {
-                0 => " sessão sem chats".to_string(),
-                1 => " sessão · 1 chat".to_string(),
-                count => format!(" sessão · {count} chats"),
+                0 => crate::tr!(" session with no chats", " sessão sem chats").to_string(),
+                1 => crate::tr!(" session · 1 chat", " sessão · 1 chat").to_string(),
+                count => crate::trf!(" session · {count} chats", " sessão · {count} chats"),
             },
             (None, None) => String::new(),
         };
@@ -77,7 +80,7 @@ pub fn render(
     // Monta cada aba como uma sequência de trechos e mede a sua largura. A
     // terceira parte diz se a aba pisca: só as que couberem na barra pedem o
     // quadro seguinte.
-    let built: Vec<(Vec<Span>, u16, bool)> = app
+    let built: Vec<(Vec<Span>, u16, bool, Style)> = app
         .tabs()
         .iter()
         .enumerate()
@@ -107,7 +110,7 @@ pub fn render(
             }
             let (mark, mark_color) = indicator::mark(tab_state, on);
             let mut spans = vec![
-                Span::styled(format!(" {mark} "), over(mark_color)),
+                Span::styled(format!("   {mark} "), over(mark_color)),
                 Span::styled(
                     format!("{} {}", tab.icon(), fit_label(&tab.label, label_room)),
                     label_style,
@@ -118,9 +121,9 @@ pub fn render(
             } else if tab.unseen {
                 spans.push(Span::styled(" •", over(theme::PURPLE)));
             }
-            spans.push(Span::styled(" ", over(label_fg)));
+            spans.push(Span::styled("   ", over(label_fg)));
             let width = spans.iter().map(Span::width).sum::<usize>() as u16;
-            (spans, width, blinking)
+            (spans, width, blinking, over(label_fg))
         })
         .collect();
 
@@ -128,7 +131,7 @@ pub fn render(
     let active = app.active_index();
     let mut first = 0;
     let visible_width =
-        |from: usize| -> u16 { built[from..=active].iter().map(|(_, w, _)| *w + 1).sum() };
+        |from: usize| -> u16 { built[from..=active].iter().map(|tab| tab.1 + 1).sum() };
     while first < active && visible_width(first) + 2 > area.width {
         first += 1;
     }
@@ -138,7 +141,7 @@ pub fn render(
         frame.buffer_mut().set_string(x, area.y, "‹ ", theme.dim());
         x += 2;
     }
-    for (index, (spans, width, blinking)) in built.into_iter().enumerate().skip(first) {
+    for (index, (spans, width, blinking, fill)) in built.into_iter().enumerate().skip(first) {
         if x + width > area.x + area.width {
             let last = area.x + area.width - 1;
             frame
@@ -149,6 +152,10 @@ pub fn render(
         if blinking {
             state.blink.drawn();
         }
+        // O fundo da aba ocupa a faixa inteira; o nome fica no meio.
+        frame
+            .buffer_mut()
+            .set_style(Rect::new(x, top, width, height), fill);
         frame.render_widget(
             Paragraph::new(Line::from(spans)),
             Rect::new(x, area.y, width, 1),

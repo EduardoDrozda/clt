@@ -63,7 +63,12 @@ fn title_line(app: &App, theme: &Theme, frame: Style, state: &mut ViewState) -> 
             let seconds = since.elapsed().as_secs();
             spans.push(Span::styled(format!(" {dot}"), red));
             spans.push(Span::styled(
-                format!("REC {}:{:02} · F2 para ", seconds / 60, seconds % 60),
+                crate::trf!(
+                    "REC {}:{:02} · F2 stops ",
+                    "REC {}:{:02} · F2 para ",
+                    seconds / 60,
+                    seconds % 60
+                ),
                 red,
             ));
             // Sem pisca-pisca, o relógio ainda anda.
@@ -73,11 +78,14 @@ fn title_line(app: &App, theme: &Theme, frame: Style, state: &mut ViewState) -> 
             }
         }
         Some(VoiceStatus::Transcribing) => spans.push(Span::styled(
-            " transcrevendo… ",
+            crate::tr!(" transcribing… ", " transcrevendo… "),
             theme.style(theme::ORANGE, theme::BG),
         )),
         Some(VoiceStatus::Downloading(percent)) => spans.push(Span::styled(
-            format!(" baixando o modelo de voz: {percent}% "),
+            crate::trf!(
+                " downloading voice model: {percent}% ",
+                " baixando o modelo de voz: {percent}% "
+            ),
             theme.style(theme::ORANGE, theme::BG),
         )),
         None => {}
@@ -89,14 +97,20 @@ fn title_line(app: &App, theme: &Theme, frame: Style, state: &mut ViewState) -> 
 fn title(app: &App) -> String {
     match (app.selected_chat(), app.active_tab()) {
         (None, _) => "Prompt".to_string(),
-        (Some(_), Some(tab)) => format!("Prompt para {} {}", tab.icon(), tab.label),
+        (Some(_), Some(tab)) => crate::trf!(
+            "Prompt for {} {}",
+            "Prompt para {} {}",
+            tab.icon(),
+            tab.label
+        ),
         (Some(_), None) => match app.home_agent() {
-            Some(profile) => format!(
+            Some(profile) => crate::trf!(
+                "Prompt for {} {}",
                 "Prompt para {} {}",
                 profile.settings.icon(),
                 profile.settings.name
             ),
-            None => "Prompt (nenhuma aba aberta)".to_string(),
+            None => crate::tr!("Prompt (no open tab)", "Prompt (nenhuma aba aberta)").to_string(),
         },
     }
 }
@@ -105,7 +119,10 @@ fn title(app: &App) -> String {
 /// — ou, com `true`, que o agente espera o usuário e não aceita prompts.
 fn placeholder(app: &App) -> (String, bool) {
     if app.selected_chat().is_none() {
-        let text = "Selecione um chat para escrever um prompt";
+        let text = crate::tr!(
+            "Select a chat to write a prompt",
+            "Selecione um chat para escrever um prompt"
+        );
         return (text.to_string(), false);
     }
     // Numa aba de chat, o que a conversa espera de quem escreve.
@@ -114,28 +131,55 @@ fn placeholder(app: &App) -> (String, bool) {
         let label = &tab.label;
         return match &talk.phase {
             _ if talk.pending_approval().is_some() => (
-                format!("{label} pede aprovação: responda com as teclas do pedido"),
+                crate::trf!(
+                    "{label} asks approval: answer with the request keys",
+                    "{label} pede aprovação: responda com as teclas do pedido"
+                ),
                 true,
             ),
             Phase::Opening => (
-                format!("{label}: abrindo a conversa · o prompt segue quando ela abrir"),
+                crate::trf!(
+                    "{label}: opening conversation · prompt follows when open",
+                    "{label}: abrindo a conversa · o prompt segue quando ela abrir"
+                ),
                 false,
             ),
-            Phase::Working => (format!("{label} está respondendo · Esc interrompe"), false),
-            Phase::Closed { .. } => (format!("{label}: a conversa acabou (x fecha a aba)"), false),
+            Phase::Working => (
+                crate::trf!(
+                    "{label} is answering · Esc interrupts",
+                    "{label} está respondendo · Esc interrompe"
+                ),
+                false,
+            ),
+            Phase::Closed { .. } => (
+                crate::trf!(
+                    "{label}: conversation ended (x closes the tab)",
+                    "{label}: a conversa acabou (x fecha a aba)"
+                ),
+                false,
+            ),
             Phase::Idle if app.mode() == Mode::Input => (
-                "Digite o prompt · Enter envia · / abre os comandos".to_string(),
+                crate::tr!(
+                    "Type the prompt · Enter sends · / opens commands",
+                    "Digite o prompt · Enter envia · / abre os comandos"
+                )
+                .to_string(),
                 false,
             ),
             Phase::Idle => (
-                "Tecle i para escrever um prompt · / abre os comandos".to_string(),
+                crate::tr!(
+                    "Press i to write a prompt · / opens commands",
+                    "Tecle i para escrever um prompt · / abre os comandos"
+                )
+                .to_string(),
                 false,
             ),
         };
     }
     match (app.active_tab(), app.active_terminal()) {
         (Some(tab), Some(_)) if app.tab_state(tab).needs_user() => (
-            format!(
+            crate::trf!(
+                "{} {}: answer in its terminal",
                 "{} {}: responda no terminal dele",
                 tab.label,
                 app.state_text(tab)
@@ -145,23 +189,49 @@ fn placeholder(app: &App) -> (String, bool) {
         // A borda já diz para quem o prompt vai; aqui, como escrever.
         (Some(_), Some(terminal)) if terminal.is_running() => {
             let hint = if app.mode() == Mode::Input {
-                "Digite o prompt · Enter envia · / abre os comandos"
+                crate::tr!(
+                    "Type the prompt · Enter sends · / opens commands",
+                    "Digite o prompt · Enter envia · / abre os comandos"
+                )
             } else {
-                "Tecle i para escrever um prompt · / abre os comandos"
+                crate::tr!(
+                    "Press i to write a prompt · / opens commands",
+                    "Tecle i para escrever um prompt · / abre os comandos"
+                )
             };
             (hint.to_string(), false)
         }
         (Some(tab), None) if tab.saved.is_some() => (
-            format!("{}: conversa guardada — Esc e Enter retomam", tab.label),
+            crate::trf!(
+                "{}: saved conversation — Esc and Enter resume",
+                "{}: conversa guardada — Esc e Enter retomam",
+                tab.label
+            ),
             false,
         ),
-        (Some(tab), _) => (format!("{}: o processo encerrou", tab.label), false),
+        (Some(tab), _) => (
+            crate::trf!(
+                "{}: the process ended",
+                "{}: o processo encerrou",
+                tab.label
+            ),
+            false,
+        ),
         // A tela inicial: o prompt abre o agente mostrado abaixo da caixa.
         _ => {
             let hint = match (app.home_agent(), app.mode() == Mode::Input) {
-                (Some(_), true) => "Digite o prompt · Enter abre o agente e envia",
-                (Some(_), false) => "Tecle i e escreva: o prompt abre o agente abaixo",
-                (None, _) => "Abra um agente ou shell (n) para enviar prompts",
+                (Some(_), true) => crate::tr!(
+                    "Type the prompt · Enter opens the agent and sends",
+                    "Digite o prompt · Enter abre o agente e envia"
+                ),
+                (Some(_), false) => crate::tr!(
+                    "Press i and type: the prompt opens the agent below",
+                    "Tecle i e escreva: o prompt abre o agente abaixo"
+                ),
+                (None, _) => crate::tr!(
+                    "Open an agent or shell (n) to send prompts",
+                    "Abra um agente ou shell (n) para enviar prompts"
+                ),
             };
             (hint.to_string(), false)
         }
@@ -277,7 +347,7 @@ pub fn render(
 
         // Rascunho de várias linhas sem foco: avisa quanto ficou de fora.
         if app.mode() != Mode::Input && layout.rows.len() > 1 {
-            let more = format!(" +{} linhas ", layout.rows.len() - 1);
+            let more = crate::trf!(" +{} lines ", " +{} linhas ", layout.rows.len() - 1);
             let width = more.width() as u16;
             if width + PROMPT_PREFIX_COLS < area.width {
                 frame.buffer_mut().set_string(

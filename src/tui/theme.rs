@@ -45,11 +45,11 @@ pub struct Scheme {
     /// O nome, como na configuração `interface.theme`.
     pub name: &'static str,
     /// Como o tema é apresentado a quem escolhe.
-    pub title: &'static str,
+    pub title: crate::i18n::Text,
     pub colors: [Rgb; 11],
 }
 
-const fn scheme(name: &'static str, title: &'static str, hex: [u32; 11]) -> Scheme {
+const fn scheme(name: &'static str, title: crate::i18n::Text, hex: [u32; 11]) -> Scheme {
     let mut colors = [Rgb::from_hex(0); 11];
     let mut index = 0;
     while index < hex.len() {
@@ -69,12 +69,12 @@ const fn scheme(name: &'static str, title: &'static str, hex: [u32; 11]) -> Sche
 pub const SCHEMES: [Scheme; 5] = [
     Scheme {
         name: "clt",
-        title: "CLT (padrão)",
+        title: crate::tx!("CLT (default)", "CLT (padrão)"),
         colors: UI_COLORS,
     },
     scheme(
         "roxo",
-        "Roxo",
+        crate::tx!("Purple", "Roxo"),
         [
             0x13101C, 0x1B1728, 0x2A2340, 0x3E3560, 0xC4BEDB, 0x8A80A8, 0x4FC38A, 0xF0A64A,
             0xF2607A, 0x8FA4FF, 0xB98CFF,
@@ -82,7 +82,7 @@ pub const SCHEMES: [Scheme; 5] = [
     ),
     scheme(
         "verde",
-        "Verde",
+        crate::tx!("Green", "Verde"),
         [
             0x0C1410, 0x121D17, 0x1C2C23, 0x2C4436, 0xB7C9BD, 0x76907F, 0x4ADE80, 0xE9B44C,
             0xF26D5B, 0x5FC9B4, 0xB5D96A,
@@ -90,7 +90,7 @@ pub const SCHEMES: [Scheme; 5] = [
     ),
     scheme(
         "azul",
-        "Azul",
+        crate::tx!("Blue", "Azul"),
         [
             0x0B1220, 0x111B2E, 0x1B2A45, 0x2B3F63, 0xB6C4DA, 0x7386A6, 0x45C4A0, 0xF2A65A,
             0xF2616D, 0x5AB0FF, 0x8C9EFF,
@@ -100,7 +100,7 @@ pub const SCHEMES: [Scheme; 5] = [
     // quase branco).
     scheme(
         "dracula",
-        "Drácula",
+        crate::tx!("Dracula", "Drácula"),
         [
             0x282A36, 0x21222C, 0x44475A, 0x565A76, 0xD8D8D0, 0x8088B0, 0x50FA7B, 0xFFB86C,
             0xFF5555, 0x8BE9FD, 0xBD93F9,

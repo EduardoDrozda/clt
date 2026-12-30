@@ -77,6 +77,9 @@ e no modo bruto do simulador.
 | `app/prompt.rs` | Editor de prompts e histórico: Rust puro, sem interface | `unicode-segmentation`, `unicode-width` |
 | `commands/` | Mecanismo dos comandos `/`: registro, leitura da linha, autocompletar. Não conhece a aplicação: pergunta o que precisa por um trait (`Catalog`) | — |
 | `app/commands.rs` | A lista dos comandos e as funções que os executam; as respostas da aplicação ao autocompletar | `commands`, o resto de `app` |
+| `team/flow.rs`, `app/flow.rs` | O trabalho em equipe pela conversa: os blocos que os agentes escrevem, quem recebe o quê, os limites e a pausa (`team/`, sem E/S); as abas, as entregas e os recados (`app/`) | `agents`, `storage`, `team/members.rs` |
+| `team/members.rs`, `app/project_team.rs`, `app/team_form.rs` | A equipe de um projeto: `.clt/team.toml` e `.clt/roles/`, a pergunta em um projeto novo e a janela de `/team on` | `agents`, `roles.rs`, `memory`, `storage` |
+| `roles.rs`, `app/roles.rs`, `app/role_form.rs` | Roles: nome e instruções sem modelo, as que vêm prontas, os comandos, o formulário e a entrega ao agente | `agents`, `storage`, `i18n` |
 | `app/palette.rs` | A janela de comandos (linha, opção marcada, erro) e a janela de leitura do `/help` e do `/list-agents` | `commands`, `app/prompt.rs` |
 | `app/persist.rs` | Persistência dentro do `App`: o que volta ao abrir (abas guardadas, rascunhos), quando cada coisa é gravada, a retomada de uma conversa no lugar da aba, o histórico de prompts | `storage`, `agents`, `local_use` |
 | `app/memory.rs` | A memória dentro do `App`: o aviso de cada abertura e o motivo quando ele não vai, as janelas `/memory` e `/context`, a busca, a referência e o pedido de consolidação postos na área de entrada | `memory`, `agents`, `config/settings.rs` |
@@ -494,6 +497,7 @@ feitas com `/settings` valem para os terminais abertos depois
 | `~/.clt/worktrees/<projeto>-<sessão>/<branch>/` | worktrees criados pelo CLT |
 | `~/.clt/logs/clt.log` | registro de diagnóstico |
 | `<projeto>/.clt/memory/*.md` | a memória do projeto (Fase 9): criada só por `/memory init` ou `/memory add`; nunca sobrescrita nem apagada pelo CLT |
+| `<projeto>/.clt/team.toml`, `<projeto>/.clt/roles/*.md` | a equipe do projeto e o prompt de cada role dela: gravados só pela janela de `/team on`. Um prompt que já existe só é trocado se foi mudado na janela. Se a equipe está ligada fica no banco (tabela `settings`, chaves `team:<sessão>`), e o trabalho de cada chat também (`flow:<chat>`) |
 | `<diretório do chat>/.clt/chats/<NN>/` | os arquivos da equipe (Fase 10): `plan.toml` (do usuário; criado vazio só por `/team init`), e uma pasta `run-<k>/` por execução, com a cópia do plano, os resultados escritos pelos agentes, o que foi posto de lado (`<tarefa>.anterior-<k>.md`) e o `REPORT.md` do CLT. Nada é apagado pelo CLT |
 
 `CLT_HOME` troca `~/.clt` por outro diretório. Dentro do projeto do usuário
@@ -654,7 +658,7 @@ ao programa.
 ### Encerramento
 
 - Fechar uma aba ou sair com processo vivo exige confirmação explícita: só
-  `s`/`y`, depois de 0,4 s; qualquer outra tecla cancela
+  `y` (em português, `s`), depois de 0,4 s; qualquer outra tecla cancela
   ([ADR-034](DECISIONS.md#adr-034)).
 - O grupo de processos recebe `SIGHUP`; após 1,5 s sem sair, `SIGKILL`.
 - `/stop-agent` usa o mesmo caminho sem fechar a aba (`Terminal::stop`): o

@@ -114,7 +114,7 @@ pub struct PermissionSetting {
     /// Nome estável, guardado no perfil.
     pub key: &'static str,
     /// Nome exibido no formulário.
-    pub label: &'static str,
+    pub label: crate::i18n::Text,
     /// A opção do CLI, para o usuário reconhecer.
     pub flag: &'static str,
     pub choices: &'static [PermissionChoice],
@@ -125,7 +125,7 @@ pub struct PermissionSetting {
 pub struct PermissionChoice {
     pub value: &'static str,
     /// O que a ajuda do CLI ou a documentação oficial dizem deste valor.
-    pub note: &'static str,
+    pub note: crate::i18n::Text,
     /// O valor dispensa confirmações do usuário ou o isolamento do CLI.
     pub unattended: bool,
 }
@@ -145,9 +145,18 @@ pub enum InstructionsVia {
 impl InstructionsVia {
     pub fn describe(self) -> &'static str {
         match self {
-            InstructionsVia::SystemPrompt => "acrescentadas ao prompt de sistema do CLI",
-            InstructionsVia::DeveloperMessage => "acrescentadas como mensagem de desenvolvedor",
-            InstructionsVia::FirstMessage => "enviadas como 1ª mensagem (o agente responde)",
+            InstructionsVia::SystemPrompt => crate::tr!(
+                "appended to the CLI's system prompt",
+                "acrescentadas ao prompt de sistema do CLI"
+            ),
+            InstructionsVia::DeveloperMessage => crate::tr!(
+                "appended as a developer message",
+                "acrescentadas como mensagem de desenvolvedor"
+            ),
+            InstructionsVia::FirstMessage => crate::tr!(
+                "sent as the 1st message (the agent replies)",
+                "enviadas como 1ª mensagem (o agente responde)"
+            ),
         }
     }
 }
@@ -178,6 +187,12 @@ pub trait AgentAdapter: Sync {
     /// Valores de esforço que a ajuda do CLI lista. Vazio: dependem do
     /// modelo, e o CLT não os confere.
     fn efforts(&self) -> &'static [&'static str];
+
+    /// Apelidos de modelo que o CLI aceita, para os que não listam o
+    /// catálogo. Vazio: não há.
+    fn model_aliases(&self) -> &'static [&'static str] {
+        &[]
+    }
 
     /// Ajustes de permissão que o CLI aceita na linha de comando.
     fn permission_settings(&self) -> &'static [PermissionSetting];
@@ -230,7 +245,11 @@ pub trait AgentAdapter: Sync {
 
     /// Lê a resposta de [`Self::models_query`].
     fn parse_models(&self, _output: &str) -> Result<Vec<ModelEntry>, String> {
-        Err("este CLI não lista modelos".to_string())
+        Err(crate::tr!(
+            "this CLI does not list models",
+            "este CLI não lista modelos"
+        )
+        .to_string())
     }
 
     /// Argumentos com que o CLI informa os limites da assinatura. `None`: o
@@ -241,7 +260,11 @@ pub trait AgentAdapter: Sync {
 
     /// Lê a resposta de [`Self::limits_query`].
     fn parse_limits(&self, _output: &str) -> Result<Vec<LimitGroup>, String> {
-        Err("este CLI não informa limites por comando".to_string())
+        Err(crate::tr!(
+            "this CLI has no command to report limits",
+            "este CLI não informa limites por comando"
+        )
+        .to_string())
     }
 
     /// O que acrescentar à abertura para acompanhar o consumo da conversa.
@@ -251,7 +274,10 @@ pub trait AgentAdapter: Sync {
     /// conversa nova, um identificador novo (UUID), para os CLIs que aceitam
     /// um escolhido por quem os abre.
     fn track(&self, _mode: LaunchMode, _user_args: &[String], _session: Option<String>) -> Plan {
-        Plan::none("este CLI não informa o consumo de uma conversa")
+        Plan::none(crate::tr!(
+            "this CLI does not report conversation usage",
+            "este CLI não informa o consumo de uma conversa"
+        ))
     }
 
     /// Lê o título do terminal de uma instância aberta com

@@ -2,8 +2,10 @@
 //! protocolo do servidor do Codex. Responde à conta, à cota e à abertura de
 //! conversa com dados fixos, sem rede e sem conta, e conduz turnos conforme
 //! o texto do prompt: `aprovar` (pede aprovação para um comando), `demorar`
-//! (responde até ser interrompido), `falhar` e `recusar`; qualquer outro
-//! texto recebe "pong" em dois pedaços.
+//! (responde até ser interrompido), `falhar`, `recusar` e `repita` (devolve
+//! o texto que recebeu, com o que o CLT pôs antes do prompt); uma linha
+//! `responda: <texto>` diz a resposta (com `\n` por quebra de linha); qualquer
+//! outro texto recebe "pong" em dois pedaços.
 //!
 //! É acionado por `clt sim acp`.
 
@@ -24,6 +26,29 @@ pub enum FakeQuota {
     Empty,
     /// Não anuncia a cota.
     None,
+}
+
+/// A resposta pedida na última linha `responda:` do prompt. Uma camada de
+/// escape é desfeita: a resposta pode levar outra linha dessas, para o agente
+/// que a receber.
+fn scripted(said: &str) -> Option<String> {
+    let line = said
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("responda: "))?;
+    let mut answer = String::new();
+    let mut chars = line.chars();
+    while let Some(ch) = chars.next() {
+        match (ch, ch == '\\') {
+            (_, true) => match chars.next() {
+                Some('n') => answer.push('\n'),
+                Some(other) => answer.push(other),
+                None => {}
+            },
+            (ch, false) => answer.push(ch),
+        }
+    }
+    Some(answer)
 }
 
 #[derive(Clone, Debug)]
@@ -258,7 +283,13 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                     json!({"jsonrpc": "2.0", "id": id, "result": {"turn": {"id": "turno-1", "status": "inProgress"}}}),
                 )?;
                 send(note("turn/started", json!({"turn": {"id": "turno-1"}})))?;
-                if said.contains("aprovar") {
+                if let Some(answer) = scripted(&said) {
+                    send(note("item/agentMessage/delta", json!({"delta": answer})))?;
+                    send(ended("completed"))?;
+                } else if said.contains("repita") {
+                    send(note("item/agentMessage/delta", json!({"delta": said})))?;
+                    send(ended("completed"))?;
+                } else if said.contains("aprovar") {
                     send(note("item/started", json!({"item": command("inProgress")})))?;
                     send(json!({"jsonrpc": "2.0", "id": "aprovacao-1",
                         "method": "item/commandExecution/requestApproval",
@@ -385,6 +416,11 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                     ),
                 }
             }
+            "session/prompt" if scripted(&said).is_some() => {
+                let answer = scripted(&said).unwrap_or_default();
+                send(chunk("agent_message_chunk", &answer))?;
+                Ok(json!({"stopReason": "end_turn"}))
+            }
             "session/prompt" if said.contains("ajustes") => {
                 send(chunk("agent_message_chunk", &chosen.join(" · ")))?;
                 Ok(json!({"stopReason": "end_turn"}))
@@ -406,6 +442,10 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 send(chunk("agent_message_chunk", "oi"))?;
                 session_open = true;
                 Ok(json!({"configOptions": config_options(&chosen)}))
+            }
+            "session/prompt" if said.contains("repita") => {
+                send(chunk("agent_message_chunk", &said))?;
+                Ok(json!({"stopReason": "end_turn"}))
             }
             "session/prompt" if said.contains("aprovar") => {
                 send(update(
@@ -699,7 +739,13 @@ fn claude(options: &FakeOptions) -> io::Result<i32> {
                 let said = message["message"]["content"][0]["text"]
                     .as_str()
                     .unwrap_or("");
-                if said.contains("aprovar") {
+                if let Some(answer) = scripted(said) {
+                    send(text(&answer))?;
+                    send(result("success", false, &answer))?;
+                } else if said.contains("repita") {
+                    send(text(said))?;
+                    send(result("success", false, said))?;
+                } else if said.contains("aprovar") {
                     let input = json!({"command": "echo ok"});
                     send(assistant(json!([{"type": "tool_use", "id": "ferramenta-1",
                         "name": "Bash", "input": input}])))?;

@@ -29,33 +29,45 @@ pub struct Antigravity;
 const PERMISSIONS: &[PermissionSetting] = &[
     PermissionSetting {
         key: "mode",
-        label: "Modo",
+        label: crate::tx!("Mode", "Modo"),
         flag: "--mode",
         choices: &[
             PermissionChoice {
                 value: "plan",
-                note: "analisa e descreve os passos antes de escrever código",
+                note: crate::tx!(
+                    "analyzes and outlines steps before writing code",
+                    "analisa e descreve os passos antes de escrever código"
+                ),
                 unattended: false,
             },
             PermissionChoice {
                 value: "accept-edits",
-                note: "aprova sozinho criar e editar arquivos; comandos perguntam",
+                note: crate::tx!(
+                    "auto-approves file creation and edits; commands ask",
+                    "aprova sozinho criar e editar arquivos; comandos perguntam"
+                ),
                 unattended: true,
             },
             PermissionChoice {
                 value: "auto",
-                note: "aprova edições e comandos no sandbox; o irreversível pergunta",
+                note: crate::tx!(
+                    "approves edits and sandboxed commands; irreversible ones ask",
+                    "aprova edições e comandos no sandbox; o irreversível pergunta"
+                ),
                 unattended: true,
             },
         ],
     },
     PermissionSetting {
         key: "sandbox",
-        label: "Sandbox",
+        label: crate::tx!("Sandbox", "Sandbox"),
         flag: "--sandbox",
         choices: &[PermissionChoice {
             value: "ligado",
-            note: "comandos em um sandbox com restrições do sistema",
+            note: crate::tx!(
+                "commands run in a sandbox with system restrictions",
+                "comandos em um sandbox com restrições do sistema"
+            ),
             unattended: false,
         }],
     },
@@ -108,7 +120,10 @@ impl AgentAdapter for Antigravity {
     }
 
     fn continue_scope(&self) -> &'static str {
-        "a conversa mais recente do Antigravity neste diretório"
+        crate::tr!(
+            "the latest Antigravity conversation in this directory",
+            "a conversa mais recente do Antigravity neste diretório"
+        )
     }
 
     fn arguments(&self, launch: &Launch<'_>) -> Vec<String> {
@@ -158,7 +173,10 @@ impl AgentAdapter for Antigravity {
     }
 
     fn track(&self, _: LaunchMode, _: &[String], _: Option<String>) -> Plan {
-        Plan::none("o Antigravity CLI não informa o consumo de uma conversa")
+        Plan::none(crate::tr!(
+            "Antigravity CLI does not report conversation usage",
+            "o Antigravity CLI não informa o consumo de uma conversa"
+        ))
     }
 
     fn unattended(&self, args: &[String]) -> Vec<String> {

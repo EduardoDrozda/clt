@@ -115,42 +115,68 @@ pub struct Profile {
 pub enum ProfileError {
     #[error("{0}")]
     Name(#[from] NameError),
-    #[error("o ícone deve ser um único caractere visível")]
+    #[error("{}", crate::tr!("the icon must be a single visible character", "o ícone deve ser um único caractere visível"))]
     Icon,
-    #[error(
+    #[error("{}", crate::tr!(
+        "the executable must be a command name or an absolute path (~ means the home directory)",
         "o executável deve ser um nome de comando ou um caminho absoluto (~ vale como o diretório pessoal)"
-    )]
+    ))]
     Executable,
-    #[error("o modelo não pode ter espaços nem começar com '-'")]
+    #[error("{}", crate::tr!("the model cannot contain spaces or start with '-'", "o modelo não pode ter espaços nem começar com '-'"))]
     Model,
-    #[error("esforço desconhecido para este CLI; valores aceitos: {0}")]
+    #[error("{}", crate::trf!(
+        "unknown effort for this CLI; accepted values: {}",
+        "esforço desconhecido para este CLI; valores aceitos: {}",
+        .0
+    ))]
     Effort(String),
-    #[error("o esforço deve ter só letras minúsculas, dígitos, '-' ou '_'")]
+    #[error("{}", crate::tr!("effort may only have lowercase letters, digits, '-' or '_'", "o esforço deve ter só letras minúsculas, dígitos, '-' ou '_'"))]
     EffortFormat,
-    #[error("o papel deve caber em uma linha de até {MAX_ROLE_CHARS} caracteres")]
+    #[error("{}", crate::trf!(
+        "the role must fit in one line of up to {} characters",
+        "o papel deve caber em uma linha de até {} caracteres",
+        MAX_ROLE_CHARS
+    ))]
     Role,
-    #[error("as instruções podem ter no máximo {} KiB", MAX_INSTRUCTIONS_BYTES / 1024)]
+    #[error("{}", crate::trf!(
+        "instructions can be at most {} KiB",
+        "as instruções podem ter no máximo {} KiB",
+        MAX_INSTRUCTIONS_BYTES / 1024
+    ))]
     InstructionsTooLong,
-    #[error("{0}: caracteres de controle não são aceitos")]
+    #[error("{}", crate::trf!(
+        "{}: control characters are not accepted",
+        "{}: caracteres de controle não são aceitos",
+        .0
+    ))]
     Control(&'static str),
-    #[error("{0}: texto longo demais")]
+    #[error("{}", crate::trf!("{}: text too long", "{}: texto longo demais", .0))]
     TooLong(&'static str),
-    #[error("argumentos: {0}")]
+    #[error("{}", crate::trf!("arguments: {}", "argumentos: {}", .0))]
     Args(String),
-    #[error("variáveis de ambiente: {0}")]
+    #[error("{}", crate::trf!("environment variables: {}", "variáveis de ambiente: {}", .0))]
     Env(String),
-    #[error(
-        "a variável {0} parece guardar uma credencial, e o CLT não guarda credenciais: defina-a no ambiente em que o clt é iniciado"
-    )]
+    #[error("{}", crate::trf!(
+        "variable {} looks like it holds a credential, and CLT does not store credentials: set it in the environment clt starts in",
+        "a variável {} parece guardar uma credencial, e o CLT não guarda credenciais: defina-a no ambiente em que o clt é iniciado",
+        .0
+    ))]
     Credential(String),
-    #[error(
-        "{field}: o texto parece conter {what}, e o CLT não guarda credenciais: os CLIs usam a autenticação que já têm"
-    )]
+    #[error("{}", crate::trf!(
+        "{}: the text seems to contain {}, and CLT does not store credentials: the CLIs use their own sign-in",
+        "{}: o texto parece conter {}, e o CLT não guarda credenciais: os CLIs usam a autenticação que já têm",
+        .field,
+        .what
+    ))]
     Secret {
         field: &'static str,
         what: &'static str,
     },
-    #[error("permissão desconhecida para este CLI: {0}")]
+    #[error("{}", crate::trf!(
+        "unknown permission for this CLI: {}",
+        "permissão desconhecida para este CLI: {}",
+        .0
+    ))]
     Permission(String),
 }
 
@@ -185,7 +211,7 @@ impl ProfileSettings {
             return Err(ProfileError::Icon);
         }
 
-        let executable = single_line("executável", &self.executable)?;
+        let executable = single_line(crate::tr!("executable", "executável"), &self.executable)?;
         let path_like = executable.contains('/');
         if path_like && !(executable.starts_with('/') || executable.starts_with("~/")) {
             return Err(ProfileError::Executable);
@@ -194,12 +220,12 @@ impl ProfileSettings {
             return Err(ProfileError::Executable);
         }
 
-        let model = single_line("modelo", &self.model)?;
+        let model = single_line(crate::tr!("model", "modelo"), &self.model)?;
         if model.starts_with('-') || model.chars().any(char::is_whitespace) {
             return Err(ProfileError::Model);
         }
 
-        let effort = single_line("esforço", &self.effort)?;
+        let effort = single_line(crate::tr!("effort", "esforço"), &self.effort)?;
         if !effort.is_empty() {
             let known = adapter.efforts();
             if known.is_empty() {
@@ -215,7 +241,8 @@ impl ProfileSettings {
             }
         }
 
-        let role = single_line("papel", &self.role).map_err(|_| ProfileError::Role)?;
+        let role =
+            single_line(crate::tr!("role", "papel"), &self.role).map_err(|_| ProfileError::Role)?;
         if role.graphemes(true).count() > MAX_ROLE_CHARS {
             return Err(ProfileError::Role);
         }
@@ -228,7 +255,10 @@ impl ProfileSettings {
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
         {
-            return Err(ProfileError::Control("instruções"));
+            return Err(ProfileError::Control(crate::tr!(
+                "instructions",
+                "instruções"
+            )));
         }
 
         let mut permissions = Vec::new();
@@ -257,13 +287,16 @@ impl ProfileSettings {
             role,
             instructions,
             permissions,
-            args: bounded("argumentos", &self.args)?,
-            env: bounded("variáveis de ambiente", &self.env)?,
+            args: bounded(crate::tr!("arguments", "argumentos"), &self.args)?,
+            env: bounded(
+                crate::tr!("environment variables", "variáveis de ambiente"),
+                &self.env,
+            )?,
         };
         for arg in checked.extra_args()? {
             if let Some(what) = secret_shape(&arg) {
                 return Err(ProfileError::Secret {
-                    field: "argumentos",
+                    field: crate::tr!("arguments", "argumentos"),
                     what,
                 });
             }
@@ -292,6 +325,19 @@ impl ProfileSettings {
         }
     }
 
+    /// O perfil com as instruções da role dele (`role`, vazio se ela não tem)
+    /// antes das próprias: é assim que ele vai para a abertura.
+    pub fn with_role(&self, role: &str) -> ProfileSettings {
+        let parts: Vec<&str> = [role.trim(), self.instructions.trim()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect();
+        ProfileSettings {
+            instructions: parts.join("\n\n"),
+            ..self.clone()
+        }
+    }
+
     /// Texto entregue ao agente: o papel, em uma linha própria, seguido das
     /// instruções. `None` quando o perfil não define nenhum dos dois.
     pub fn instructions_text(&self) -> Option<String> {
@@ -299,9 +345,8 @@ impl ProfileSettings {
         let instructions = self.instructions.trim();
         match (role.is_empty(), instructions.is_empty()) {
             (true, true) => None,
-            (false, true) => Some(format!("Papel: {role}")),
             (true, false) => Some(instructions.to_string()),
-            (false, false) => Some(format!("Papel: {role}\n\n{instructions}")),
+            (false, _) => Some(role_text(role, instructions)),
         }
     }
 
@@ -315,13 +360,18 @@ impl ProfileSettings {
         match self.provider.adapter().instructions_via() {
             InstructionsVia::SystemPrompt | InstructionsVia::DeveloperMessage => None,
             // Ao continuar uma conversa, o adaptador não envia a mensagem.
-            InstructionsVia::FirstMessage if mode == LaunchMode::ContinueLast => {
-                Some("este CLI só recebe texto como 1ª mensagem, e a conversa já começou")
+            InstructionsVia::FirstMessage if mode == LaunchMode::ContinueLast => Some(crate::tr!(
+                "this CLI only takes text as the 1st message, and the conversation has started",
+                "este CLI só recebe texto como 1ª mensagem, e a conversa já começou"
+            )),
+            InstructionsVia::FirstMessage if self.instructions_text().is_none() => {
+                Some(crate::tr!(
+                    "this CLI only takes text as the 1st message, which costs a model reply, \
+                 and the profile sends none",
+                    "este CLI só recebe texto como 1ª mensagem, que custa uma resposta do modelo, \
+                 e o perfil não envia nenhuma"
+                ))
             }
-            InstructionsVia::FirstMessage if self.instructions_text().is_none() => Some(
-                "este CLI só recebe texto como 1ª mensagem, que custa uma resposta do modelo, \
-                 e o perfil não envia nenhuma",
-            ),
             InstructionsVia::FirstMessage => None,
         }
     }
@@ -440,25 +490,39 @@ impl ProfileSettings {
         let wanted = self.executable.trim();
         if wanted.is_empty() {
             return find_executable(adapter.executables(), path).ok_or_else(|| {
-                format!(
+                crate::trf!(
+                    "`{}` not found in PATH",
                     "`{}` não encontrado no PATH",
                     adapter.executables().join("` / `")
                 )
             });
         }
         if !wanted.contains('/') {
-            return find_executable(&[wanted], path)
-                .ok_or_else(|| format!("`{wanted}` não encontrado no PATH"));
+            return find_executable(&[wanted], path).ok_or_else(|| {
+                crate::trf!(
+                    "`{wanted}` not found in PATH",
+                    "`{wanted}` não encontrado no PATH"
+                )
+            });
         }
         let file = match (wanted.strip_prefix("~/"), home) {
             (Some(rest), Some(home)) => Path::new(home).join(rest),
-            (Some(_), None) => return Err("o diretório pessoal não é conhecido".to_string()),
+            (Some(_), None) => {
+                return Err(crate::tr!(
+                    "the home directory is unknown",
+                    "o diretório pessoal não é conhecido"
+                )
+                .to_string());
+            }
             (None, _) => PathBuf::from(wanted),
         };
         if is_executable(&file) {
             Ok(file)
         } else {
-            Err(format!("`{wanted}` não existe ou não é executável"))
+            Err(crate::trf!(
+                "`{wanted}` does not exist or is not executable",
+                "`{wanted}` não existe ou não é executável"
+            ))
         }
     }
 
@@ -499,6 +563,17 @@ impl ProfileSettings {
             .filter_map(|line| line.split_once('='))
             .map(|(key, value)| (key.to_string(), value.to_string()))
             .collect()
+    }
+}
+
+/// Uma role como o agente a recebe: o nome em uma linha própria e, se há,
+/// as instruções.
+pub fn role_text(role: &str, instructions: &str) -> String {
+    let name = crate::trf!("Role: {role}", "Papel: {role}");
+    if instructions.is_empty() {
+        name
+    } else {
+        format!("{name}\n\n{instructions}")
     }
 }
 
@@ -563,7 +638,13 @@ impl AgentInstance {
             tracking,
             record: None,
             instructions_bytes: settings.instructions_delivered(mode),
-            memory: MemoryNotice::NotSent("não foi pedido nesta abertura".to_string()),
+            memory: MemoryNotice::NotSent(
+                crate::tr!(
+                    "not requested for this launch",
+                    "não foi pedido nesta abertura"
+                )
+                .to_string(),
+            ),
         }
     }
 
@@ -572,7 +653,10 @@ impl AgentInstance {
     /// identificador da conversa fica, para ela poder ser retomada.
     pub fn saved(record: &InstanceRecord) -> Self {
         let adapter = record.provider.adapter();
-        let mut tracking = Tracking::none("aba guardada: o processo não está em execução");
+        let mut tracking = Tracking::none(crate::tr!(
+            "saved tab: the process is not running",
+            "aba guardada: o processo não está em execução"
+        ));
         tracking.session = record.seen.session.clone();
         tracking.session_whole = record.seen.session_whole;
         Self {
@@ -594,7 +678,11 @@ impl AgentInstance {
             record: Some(record.id),
             instructions_bytes: 0,
             memory: MemoryNotice::NotSent(
-                "aba guardada: o processo não está em execução".to_string(),
+                crate::tr!(
+                    "saved tab: the process is not running",
+                    "aba guardada: o processo não está em execução"
+                )
+                .to_string(),
             ),
         }
     }
@@ -703,7 +791,13 @@ pub fn split_args(text: &str) -> Result<Vec<String>, String> {
                     match chars.next() {
                         Some('\'') => break,
                         Some(inner) => current.push(inner),
-                        None => return Err("aspas simples sem fechamento".to_string()),
+                        None => {
+                            return Err(crate::tr!(
+                                "unclosed single quote",
+                                "aspas simples sem fechamento"
+                            )
+                            .to_string());
+                        }
                     }
                 }
             }
@@ -718,10 +812,22 @@ pub fn split_args(text: &str) -> Result<Vec<String>, String> {
                                 current.push('\\');
                                 current.push(other);
                             }
-                            None => return Err("aspas duplas sem fechamento".to_string()),
+                            None => {
+                                return Err(crate::tr!(
+                                    "unclosed double quote",
+                                    "aspas duplas sem fechamento"
+                                )
+                                .to_string());
+                            }
                         },
                         Some(inner) => current.push(inner),
-                        None => return Err("aspas duplas sem fechamento".to_string()),
+                        None => {
+                            return Err(crate::tr!(
+                                "unclosed double quote",
+                                "aspas duplas sem fechamento"
+                            )
+                            .to_string());
+                        }
                     }
                 }
             }
@@ -730,7 +836,13 @@ pub fn split_args(text: &str) -> Result<Vec<String>, String> {
                     started = true;
                     current.push(escaped);
                 }
-                None => return Err("barra invertida sem nada depois".to_string()),
+                None => {
+                    return Err(crate::tr!(
+                        "backslash with nothing after it",
+                        "barra invertida sem nada depois"
+                    )
+                    .to_string());
+                }
             },
             other => {
                 started = true;
@@ -742,7 +854,11 @@ pub fn split_args(text: &str) -> Result<Vec<String>, String> {
         args.push(current);
     }
     if args.iter().any(|arg| arg.contains('\0')) {
-        return Err("um argumento não pode conter o caractere nulo".to_string());
+        return Err(crate::tr!(
+            "an argument cannot contain the null character",
+            "um argumento não pode conter o caractere nulo"
+        )
+        .to_string());
     }
     Ok(args)
 }
@@ -753,7 +869,8 @@ pub fn parse_env(text: &str) -> Result<Vec<(String, String)>, ProfileError> {
     let mut vars: Vec<(String, String)> = Vec::new();
     for entry in split_args(text).map_err(ProfileError::Env)? {
         let Some((name, value)) = entry.split_once('=') else {
-            return Err(ProfileError::Env(format!(
+            return Err(ProfileError::Env(crate::trf!(
+                "`{entry}` is not in NAME=value format",
                 "`{entry}` não está no formato NOME=valor"
             )));
         };
@@ -763,7 +880,8 @@ pub fn parse_env(text: &str) -> Result<Vec<(String, String)>, ProfileError> {
             .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
             && letters.all(|c| c.is_ascii_alphanumeric() || c == '_');
         if !valid {
-            return Err(ProfileError::Env(format!(
+            return Err(ProfileError::Env(crate::trf!(
+                "`{name}` is not a valid variable name",
                 "`{name}` não é um nome de variável válido"
             )));
         }
@@ -772,12 +890,15 @@ pub fn parse_env(text: &str) -> Result<Vec<(String, String)>, ProfileError> {
         }
         if let Some(what) = secret_shape(value) {
             return Err(ProfileError::Secret {
-                field: "variáveis de ambiente",
+                field: crate::tr!("environment variables", "variáveis de ambiente"),
                 what,
             });
         }
         if vars.iter().any(|(known, _)| known == name) {
-            return Err(ProfileError::Env(format!("`{name}` aparece duas vezes")));
+            return Err(ProfileError::Env(crate::trf!(
+                "`{name}` appears twice",
+                "`{name}` aparece duas vezes"
+            )));
         }
         vars.push((name.to_string(), value.to_string()));
     }
@@ -822,7 +943,7 @@ pub fn looks_like_credential(name: &str) -> bool {
 /// passa.
 pub fn secret_shape(text: &str) -> Option<&'static str> {
     if text.contains("-----BEGIN") && text.contains("PRIVATE KEY") {
-        return Some("uma chave privada");
+        return Some(crate::tr!("a private key", "uma chave privada"));
     }
     let lower = text.to_ascii_lowercase();
     let bearer = lower.match_indices("bearer ").any(|(at, word)| {
@@ -830,7 +951,10 @@ pub fn secret_shape(text: &str) -> Option<&'static str> {
         token.chars().take_while(|c| !c.is_whitespace()).count() >= 8
     });
     if bearer || lower.contains("authorization:") {
-        return Some("um cabeçalho de autorização");
+        return Some(crate::tr!(
+            "an authorization header",
+            "um cabeçalho de autorização"
+        ));
     }
     let with_password = text.match_indices("://").any(|(at, mark)| {
         let authority: &str = text[at + mark.len()..]
@@ -843,7 +967,7 @@ pub fn secret_shape(text: &str) -> Option<&'static str> {
             .is_some_and(|(_, password)| !password.is_empty())
     });
     if with_password {
-        return Some("uma URL com senha");
+        return Some(crate::tr!("a URL with a password", "uma URL com senha"));
     }
     const PREFIXES: [&str; 19] = [
         "sk-",
@@ -880,7 +1004,7 @@ pub fn secret_shape(text: &str) -> Option<&'static str> {
             starts_a_word && tail >= 16
         })
     });
-    key.then_some("uma chave de API")
+    key.then_some(crate::tr!("an API key", "uma chave de API"))
 }
 
 #[cfg(test)]

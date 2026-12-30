@@ -86,7 +86,9 @@ pub fn chat_options(
                     inline
                         .map(str::to_string)
                         .or_else(|| rest.next().cloned())
-                        .ok_or_else(|| format!("{name}: falta o valor"))
+                        .ok_or_else(|| {
+                            crate::trf!("{name}: missing value", "{name}: falta o valor")
+                        })
                 };
                 match name {
                     "-c" | "--config" => {
@@ -122,8 +124,9 @@ pub fn chat_options(
                     "--add-dir" | "--agent" => {
                         options.args.push(arg.clone());
                         if !arg.contains('=') {
-                            let value =
-                                rest.next().ok_or_else(|| format!("{arg}: falta o valor"))?;
+                            let value = rest.next().ok_or_else(|| {
+                                crate::trf!("{arg}: missing value", "{arg}: falta o valor")
+                            })?;
                             options.args.push(value.clone());
                         }
                     }
@@ -141,7 +144,9 @@ fn name_of(arg: &str) -> &str {
 }
 
 fn refused(option: &str) -> String {
-    format!(
+    crate::trf!(
+        "CLT chat does not accept \"{option}\" in this agent's arguments \
+         (remove it from the profile or use the terminal interface)",
         "o chat do CLT não aceita \"{option}\" nos argumentos deste agente \
          (tire do perfil ou use a interface de terminal)"
     )

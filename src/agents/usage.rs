@@ -41,9 +41,11 @@ impl Source {
     /// Como a fonte é dita ao usuário.
     pub fn label(self) -> &'static str {
         match self {
-            Source::Title => "informado pelo CLI",
-            Source::SessionFile => "do arquivo de sessão do CLI",
-            Source::Profile => "pedido pelo perfil",
+            Source::Title => crate::tr!("reported by the CLI", "informado pelo CLI"),
+            Source::SessionFile => {
+                crate::tr!("from the CLI's session file", "do arquivo de sessão do CLI")
+            }
+            Source::Profile => crate::tr!("requested by the profile", "pedido pelo perfil"),
         }
     }
 }
@@ -123,7 +125,7 @@ impl Tracking {
         let usage = self.usage.as_ref()?;
         let tokens = compact(usage.context_tokens?);
         Some(match usage.context_window {
-            Some(window) => format!("{tokens} de {}", compact(window)),
+            Some(window) => crate::trf!("{tokens} of {}", "{tokens} de {}", compact(window)),
             None => format!("{tokens} tokens"),
         })
     }
@@ -133,7 +135,10 @@ impl Tracking {
         let reported = self.reported.as_ref().and_then(|reported| {
             let input = reported.tokens_in.as_ref()?;
             let output = reported.tokens_out.as_ref()?;
-            Some(format!("{input} entrada · {output} saída"))
+            Some(crate::trf!(
+                "{input} in · {output} out",
+                "{input} entrada · {output} saída"
+            ))
         });
         reported.or_else(|| {
             let usage = self.usage.as_ref().filter(|usage| usage.counted)?;
@@ -207,7 +212,8 @@ pub struct Tokens {
 impl Tokens {
     /// Os tokens em poucas palavras: entrada e saída.
     pub fn brief(&self) -> String {
-        format!(
+        crate::trf!(
+            "{} in · {} out",
             "{} entrada · {} saída",
             compact(self.input),
             compact(self.output)
@@ -355,7 +361,7 @@ pub fn percent(permille: u16) -> String {
     let permille = permille.min(1000);
     match permille % 10 {
         0 => format!("{} %", permille / 10),
-        tenth => format!("{},{tenth} %", permille / 10),
+        tenth => crate::trf!("{}.{tenth} %", "{},{tenth} %", permille / 10),
     }
 }
 
@@ -385,13 +391,13 @@ pub fn span(seconds: i64) -> String {
 pub fn window_label(minutes: i64) -> String {
     let minutes = minutes.max(0);
     match () {
-        () if minutes == 0 => "janela".to_string(),
+        () if minutes == 0 => crate::tr!("window", "janela").to_string(),
         () if minutes % 1_440 == 0 => match minutes / 1_440 {
-            1 => "janela de 1 dia".to_string(),
-            days => format!("janela de {days} dias"),
+            1 => crate::tr!("1-day window", "janela de 1 dia").to_string(),
+            days => crate::trf!("{days}-day window", "janela de {days} dias"),
         },
-        () if minutes % 60 == 0 => format!("janela de {} h", minutes / 60),
-        () => format!("janela de {minutes} min"),
+        () if minutes % 60 == 0 => crate::trf!("{} h window", "janela de {} h", minutes / 60),
+        () => crate::trf!("{minutes} min window", "janela de {minutes} min"),
     }
 }
 

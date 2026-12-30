@@ -10,9 +10,12 @@ use std::path::{Path, PathBuf};
 
 use super::profile_form::ProfileForm;
 use super::prompt::{EditOp, PromptEditor};
+use super::role_form::RoleForm;
+use super::team_form::{TeamDraft, TeamForm};
 use crate::agents::{Profile, ProfileId, ProfileSettings, Provider};
 use crate::chats::{self, ChatId, DEFAULT_CHAT_NAME, Workplace};
 use crate::config::display_path;
+use crate::roles::{Role, RoleId, RoleSettings};
 use crate::sessions::{Session, SessionId, validate_name};
 
 /// Largura passada ao editor nos campos de uma linha só (ela só importa para
@@ -23,7 +26,10 @@ pub const BRANCH_ROWS: usize = 4;
 
 /// O que o campo do nome de um chat mostra quando está vazio e nada mais
 /// serve de nome.
-const AUTO_NAME_HINT: &str = "em branco: o nome que a primeira aba der";
+const AUTO_NAME_HINT: crate::i18n::Text = crate::tx!(
+    "blank: the name the first tab gives",
+    "em branco: o nome que a primeira aba der"
+);
 
 /// O que se sabe do Git no diretório da sessão ao abrir o formulário.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +125,8 @@ pub enum FormKind {
     NewSession(SessionForm),
     Rename(RenameForm),
     Profile(Box<ProfileForm>),
+    Role(Box<RoleForm>),
+    Team(Box<TeamForm>),
 }
 
 /// Uma janela de formulário aberta.
@@ -168,6 +176,20 @@ pub enum Request {
         id: Option<ProfileId>,
         settings: ProfileSettings,
     },
+    SaveRole {
+        /// `None`: uma role nova.
+        id: Option<RoleId>,
+        settings: RoleSettings,
+    },
+    /// O prompt de uma role da equipe, na janela dela.
+    SetBehavior {
+        seat: usize,
+        text: String,
+    },
+    SaveTeam {
+        session: SessionId,
+        draft: TeamDraft,
+    },
 }
 
 /// Uma linha de um formulário, pronta para ser desenhada.
@@ -215,6 +237,16 @@ pub enum FormLine<'a> {
         alert: bool,
         /// Nada foi escolhido: vale o padrão.
         unset: bool,
+    },
+    /// Uma role da equipe e o agente que a faz.
+    Seat {
+        role: &'a str,
+        agent: &'a str,
+        chosen: bool,
+        note: &'static str,
+        focused: bool,
+        /// O agente não existe ou o CLI dele não está instalado.
+        missing: bool,
     },
     /// Campo de texto de várias linhas; ocupa `rows` linhas do formulário e
     /// quebra o texto em `width` colunas.
@@ -269,7 +301,7 @@ pub struct FormView<'a> {
 impl Form {
     pub fn new_chat(session: &Session, git: GitContext, worktrees_dir: PathBuf) -> Self {
         Self::new(
-            format!("Novo chat em {}", session.name),
+            crate::trf!("New chat in {}", "Novo chat em {}", session.name),
             FormKind::NewChat(ChatForm {
                 session: session.id,
                 name: PromptEditor::default(),
@@ -289,7 +321,7 @@ impl Form {
     /// o campo do diretório fica em branco.
     pub fn new_session(start_dir: &Path) -> Self {
         Self::new(
-            "Nova sessão".to_string(),
+            crate::tr!("New session", "Nova sessão").to_string(),
             FormKind::NewSession(SessionForm {
                 dir: PromptEditor::default(),
                 name: PromptEditor::default(),
@@ -330,8 +362,10 @@ impl Form {
 
     pub fn rename(target: RenameTarget, current: &str) -> Self {
         let title = match target {
-            RenameTarget::Chat(id) => format!("Renomear o chat {id:02}"),
-            RenameTarget::Session(_) => "Renomear a sessão".to_string(),
+            RenameTarget::Chat(id) => crate::trf!("Rename chat {id:02}", "Renomear o chat {id:02}"),
+            RenameTarget::Session(_) => {
+                crate::tr!("Rename session", "Renomear a sessão").to_string()
+            }
         };
         let mut name = PromptEditor::default();
         name.set_text(current);
@@ -341,7 +375,7 @@ impl Form {
     /// Perfil novo para `provider`.
     pub fn new_profile(provider: Provider) -> Self {
         Self::new(
-            "Novo perfil de agente".to_string(),
+            crate::tr!("New agent profile", "Novo perfil de agente").to_string(),
             FormKind::Profile(Box::new(ProfileForm::new(provider))),
         )
     }
@@ -349,7 +383,7 @@ impl Form {
     /// Perfil novo para `provider`, com o nome já preenchido.
     pub fn new_profile_named(provider: Provider, name: &str) -> Self {
         Self::new(
-            "Novo perfil de agente".to_string(),
+            crate::tr!("New agent profile", "Novo perfil de agente").to_string(),
             FormKind::Profile(Box::new(ProfileForm::new(provider).named(name))),
         )
     }
@@ -357,9 +391,57 @@ impl Form {
     /// Edição de um perfil guardado.
     pub fn edit_profile(profile: &Profile) -> Self {
         Self::new(
-            format!("Editar o perfil {}", profile.settings.name),
+            crate::trf!(
+                "Edit profile {}",
+                "Editar o perfil {}",
+                profile.settings.name
+            ),
             FormKind::Profile(Box::new(ProfileForm::edit(profile))),
         )
+    }
+
+    /// Role nova, com o nome já preenchido (ou vazio).
+    pub fn new_role(name: &str) -> Self {
+        Self::new(
+            crate::tr!("New role", "Nova role").to_string(),
+            FormKind::Role(Box::new(RoleForm::new(name))),
+        )
+    }
+
+    /// Edição de uma role guardada.
+    pub fn edit_role(role: &Role) -> Self {
+        Self::new(
+            crate::trf!("Edit role {}", "Editar a role {}", role.name),
+            FormKind::Role(Box::new(RoleForm::edit(role))),
+        )
+    }
+
+    /// O prompt de uma role da equipe, só no projeto.
+    pub fn role_in_project(role: &str, text: &str, seat: usize) -> Self {
+        Self::new(
+            crate::trf!("{role} in this project", "{role} neste projeto"),
+            FormKind::Role(Box::new(RoleForm::in_project(role, text, seat))),
+        )
+    }
+
+    /// A equipe do projeto `project`.
+    pub fn team(project: &str, form: TeamForm) -> Self {
+        Self::new(
+            crate::trf!("Team of {project}", "Equipe de {project}"),
+            FormKind::Team(Box::new(form)),
+        )
+    }
+
+    /// É o formulário da equipe?
+    pub(super) fn team_mut(&mut self) -> Option<&mut TeamForm> {
+        match &mut self.kind {
+            FormKind::Team(form) => Some(form),
+            _ => None,
+        }
+    }
+
+    pub fn is_team(&self) -> bool {
+        matches!(self.kind, FormKind::Team(_))
     }
 
     fn new(title: String, kind: FormKind) -> Self {
@@ -373,15 +455,31 @@ impl Form {
     }
 
     /// É o formulário de um perfil de agente?
+    pub(super) fn profile_mut(&mut self) -> Option<&mut ProfileForm> {
+        match &mut self.kind {
+            FormKind::Profile(form) => Some(form),
+            _ => None,
+        }
+    }
+
     pub fn is_profile(&self) -> bool {
         matches!(self.kind, FormKind::Profile(_))
+    }
+
+    pub fn is_role(&self) -> bool {
+        matches!(self.kind, FormKind::Role(_))
     }
 
     /// Pedido de fechar sem confirmar. Devolve `false` quando há alterações
     /// que seriam perdidas e o usuário ainda não foi avisado: o formulário
     /// fica aberto e mostra o aviso; um segundo pedido fecha.
     pub fn try_cancel(&mut self) -> bool {
-        let unsaved = matches!(&self.kind, FormKind::Profile(form) if form.is_dirty());
+        let unsaved = match &self.kind {
+            FormKind::Profile(form) => form.is_dirty(),
+            FormKind::Role(form) => form.is_dirty(),
+            FormKind::Team(form) => form.is_dirty(),
+            _ => false,
+        };
         if unsaved && !self.discard_armed {
             self.discard_armed = true;
             self.error = None;
@@ -413,8 +511,19 @@ impl Form {
         if self.is_busy() {
             return false;
         }
-        if let FormKind::Profile(form) = &mut self.kind {
-            let changed = form.apply(op);
+        let applied = match &mut self.kind {
+            FormKind::Profile(form) => Some(form.apply(op)),
+            FormKind::Role(form) => Some(form.apply(op)),
+            FormKind::Team(form) => match form.apply(op) {
+                Ok(changed) => Some(changed),
+                Err(why) => {
+                    self.set_error(why);
+                    return true;
+                }
+            },
+            _ => None,
+        };
+        if let Some(changed) = applied {
             if changed {
                 self.error = None;
                 self.discard_armed = false;
@@ -455,7 +564,7 @@ impl Form {
                 SessionField::Name => &mut form.name,
             },
             FormKind::Rename(form) => &mut form.name,
-            FormKind::Profile(_) => return false,
+            FormKind::Profile(_) | FormKind::Role(_) | FormKind::Team(_) => return false,
         };
         editor.apply(op, FIELD_WIDTH);
         self.error = None;
@@ -494,6 +603,8 @@ impl Form {
             }
             FormKind::Rename(_) => {}
             FormKind::Profile(form) => form.cycle(forward),
+            FormKind::Role(form) => form.cycle(),
+            FormKind::Team(form) => form.step(forward),
         }
         self.discard_armed = false;
     }
@@ -522,6 +633,8 @@ impl Form {
             FormKind::NewSession(form) => form.focus = SessionField::Name,
             FormKind::Rename(_) => {}
             FormKind::Profile(form) => form.up(),
+            FormKind::Role(form) => form.up(),
+            FormKind::Team(form) => form.step(false),
         }
         self.error = None;
         self.discard_armed = false;
@@ -550,6 +663,8 @@ impl Form {
             FormKind::NewSession(form) => form.focus = SessionField::Dir,
             FormKind::Rename(_) => {}
             FormKind::Profile(form) => form.down(),
+            FormKind::Role(form) => form.down(),
+            FormKind::Team(form) => form.step(true),
         }
         self.error = None;
         self.discard_armed = false;
@@ -592,16 +707,28 @@ impl Form {
                 let (id, settings) = form.submit()?;
                 Ok(Request::SaveProfile { id, settings })
             }
+            FormKind::Team(form) => Ok(Request::SaveTeam {
+                session: form.session,
+                draft: form.submit()?,
+            }),
+            FormKind::Role(form) => {
+                if let Some(seat) = form.seat() {
+                    let text = form.project_text()?;
+                    return Ok(Request::SetBehavior { seat, text });
+                }
+                let (id, settings) = form.submit()?;
+                Ok(Request::SaveRole { id, settings })
+            }
         }
     }
 
     pub fn view(&self) -> FormView<'_> {
         let (lines, accept) = match &self.kind {
-            FormKind::NewChat(form) => (form.lines(), "Criar"),
-            FormKind::NewSession(form) => (form.lines(), "Criar"),
+            FormKind::NewChat(form) => (form.lines(), crate::tr!("Create", "Criar")),
+            FormKind::NewSession(form) => (form.lines(), crate::tr!("Create", "Criar")),
             FormKind::Rename(form) => {
                 let mut lines = vec![
-                    FormLine::Label("Nome"),
+                    FormLine::Label(crate::tr!("Name", "Nome")),
                     FormLine::Field {
                         editor: &form.name,
                         placeholder: String::new(),
@@ -610,15 +737,23 @@ impl Form {
                 ];
                 if matches!(form.target, RenameTarget::Chat(_)) {
                     lines.push(FormLine::Hint(
-                        "em branco, o chat volta a usar o nome da primeira aba".to_string(),
+                        crate::tr!(
+                            "left blank, the chat goes back to the first tab's name",
+                            "em branco, o chat volta a usar o nome da primeira aba"
+                        )
+                        .to_string(),
                     ));
                 }
-                (lines, "Renomear")
+                (lines, crate::tr!("Rename", "Renomear"))
             }
-            FormKind::Profile(form) => (form.lines(), "Salvar"),
+            FormKind::Profile(form) => (form.lines(), crate::tr!("Save", "Salvar")),
+            FormKind::Role(form) => (form.lines(), crate::tr!("Save", "Salvar")),
+            FormKind::Team(form) => (form.lines(), crate::tr!("Save", "Salvar")),
         };
         let (footer, focus_line) = match &self.kind {
             FormKind::Profile(form) => (form.footer(), Some(form.focus_line())),
+            FormKind::Role(form) => (form.footer(), Some(form.focus_line())),
+            FormKind::Team(form) => (form.footer(), Some(form.focus_line())),
             _ => (Vec::new(), None),
         };
         FormView {
@@ -627,12 +762,13 @@ impl Form {
             accept,
             error: self.error.as_deref(),
             busy: self.busy,
-            notice: self
-                .discard_armed
-                .then_some("alterações não salvas · Esc de novo descarta"),
+            notice: self.discard_armed.then_some(crate::tr!(
+                "unsaved changes · Esc again discards",
+                "alterações não salvas · Esc de novo descarta"
+            )),
             footer,
             focus_line,
-            wide: self.is_profile(),
+            wide: self.is_profile() || self.is_role() || self.is_team(),
         }
     }
 }
@@ -722,15 +858,27 @@ impl ChatForm {
             (Place::CurrentDir, _) => Workplace::CurrentDir,
             (Place::ExistingBranch, Some(branch)) => Workplace::ExistingBranch(branch),
             (Place::ExistingBranch, None) => {
-                return Err("nenhuma branch corresponde ao filtro".to_string());
+                return Err(crate::tr!(
+                    "no branch matches the filter",
+                    "nenhuma branch corresponde ao filtro"
+                )
+                .to_string());
             }
             (Place::NewBranch, Some(branch)) => Workplace::NewBranch(branch),
             (Place::NewBranch, None) => {
-                return Err("informe o nome da nova branch".to_string());
+                return Err(crate::tr!(
+                    "enter the new branch name",
+                    "informe o nome da nova branch"
+                )
+                .to_string());
             }
             (Place::Worktree, Some(branch)) => Workplace::Worktree { branch },
             (Place::Worktree, None) => {
-                return Err("informe a branch do worktree".to_string());
+                return Err(crate::tr!(
+                    "enter the worktree branch",
+                    "informe a branch do worktree"
+                )
+                .to_string());
             }
         };
         Ok(Request::CreateChat {
@@ -743,29 +891,39 @@ impl ChatForm {
 
     fn lines(&self) -> Vec<FormLine<'_>> {
         let mut lines = vec![
-            FormLine::Label("Nome"),
+            FormLine::Label(crate::tr!("Name", "Nome")),
             FormLine::Field {
                 editor: &self.name,
                 // Sem nome, o chat usa a branch escolhida e, depois, o
                 // título que a primeira aba der a si mesma.
                 placeholder: match self.default_name() {
-                    name if name == DEFAULT_CHAT_NAME => AUTO_NAME_HINT.to_string(),
+                    name if name == DEFAULT_CHAT_NAME => AUTO_NAME_HINT.get().to_string(),
                     name => name,
                 },
                 focused: self.focus == ChatField::Name,
             },
             FormLine::Blank,
-            FormLine::Label("Onde trabalhar"),
+            FormLine::Label(crate::tr!("Where to work", "Onde trabalhar")),
         ];
         for place in Place::ALL {
             let label = match place {
                 Place::CurrentDir => match self.current_branch() {
-                    Some(branch) => format!("Diretório da sessão · branch {branch}"),
-                    None => "Diretório da sessão".to_string(),
+                    Some(branch) => crate::trf!(
+                        "Session directory · branch {branch}",
+                        "Diretório da sessão · branch {branch}"
+                    ),
+                    None => crate::tr!("Session directory", "Diretório da sessão").to_string(),
                 },
-                Place::ExistingBranch => "Usar uma branch existente".to_string(),
-                Place::NewBranch => "Criar uma nova branch".to_string(),
-                Place::Worktree => "Criar um worktree isolado".to_string(),
+                Place::ExistingBranch => {
+                    crate::tr!("Use an existing branch", "Usar uma branch existente").to_string()
+                }
+                Place::NewBranch => {
+                    crate::tr!("Create a new branch", "Criar uma nova branch").to_string()
+                }
+                Place::Worktree => {
+                    crate::tr!("Create an isolated worktree", "Criar um worktree isolado")
+                        .to_string()
+                }
             };
             lines.push(FormLine::Option {
                 label,
@@ -777,7 +935,11 @@ impl ChatForm {
         match &self.git {
             GitContext::Repository { .. } => {}
             GitContext::NotARepository => lines.push(FormLine::Hint(
-                "o diretório não é um repositório Git".to_string(),
+                crate::tr!(
+                    "the directory is not a Git repository",
+                    "o diretório não é um repositório Git"
+                )
+                .to_string(),
             )),
             GitContext::Unavailable(reason) => lines.push(FormLine::Hint(reason.clone())),
         }
@@ -785,11 +947,22 @@ impl ChatForm {
             return lines;
         }
 
-        let from = self.current_branch().unwrap_or("o commit atual");
+        let from = self
+            .current_branch()
+            .unwrap_or(crate::tr!("the current commit", "o commit atual"));
         let (label, placeholder) = match self.place {
-            Place::ExistingBranch => ("Branch", "digite para filtrar"),
-            Place::NewBranch => ("Nova branch", "nome da branch"),
-            _ => ("Branch do worktree", "nome da branch"),
+            Place::ExistingBranch => (
+                "Branch",
+                crate::tr!("type to filter", "digite para filtrar"),
+            ),
+            Place::NewBranch => (
+                crate::tr!("New branch", "Nova branch"),
+                crate::tr!("branch name", "nome da branch"),
+            ),
+            _ => (
+                crate::tr!("Worktree branch", "Branch do worktree"),
+                crate::tr!("branch name", "nome da branch"),
+            ),
         };
         lines.push(FormLine::Blank);
         lines.push(FormLine::Label(label));
@@ -811,16 +984,34 @@ impl ChatForm {
                 }
                 let hidden = matches.len().saturating_sub(first + BRANCH_ROWS);
                 lines.push(FormLine::Hint(match (matches.len(), hidden) {
-                    (0, _) => "nenhuma branch corresponde ao filtro".to_string(),
-                    (_, 0) => "troca a branch do diretório da sessão".to_string(),
-                    (_, more) => format!("+{more} · troca a branch do diretório da sessão"),
+                    (0, _) => crate::tr!(
+                        "no branch matches the filter",
+                        "nenhuma branch corresponde ao filtro"
+                    )
+                    .to_string(),
+                    (_, 0) => crate::tr!(
+                        "switches the session directory's branch",
+                        "troca a branch do diretório da sessão"
+                    )
+                    .to_string(),
+                    (_, more) => crate::trf!(
+                        "+{more} · switches the session directory's branch",
+                        "+{more} · troca a branch do diretório da sessão"
+                    ),
                 }));
             }
             Place::NewBranch => {
                 // Duas linhas: em uma só, um nome de branch comum já não cabe.
-                lines.push(FormLine::Hint(format!("criada a partir de {from}")));
+                lines.push(FormLine::Hint(crate::trf!(
+                    "created from {from}",
+                    "criada a partir de {from}"
+                )));
                 lines.push(FormLine::Hint(
-                    "troca a branch do diretório da sessão".to_string(),
+                    crate::tr!(
+                        "switches the session directory's branch",
+                        "troca a branch do diretório da sessão"
+                    )
+                    .to_string(),
                 ));
             }
             _ => {
@@ -828,17 +1019,24 @@ impl ChatForm {
                     let exists = self.branches().contains(&branch);
                     let path = worktree_path(&self.worktrees_dir, &branch);
                     lines.push(FormLine::Hint(if exists {
-                        "branch existente".to_string()
+                        crate::tr!("existing branch", "branch existente").to_string()
                     } else {
-                        format!("branch nova, criada a partir de {from}")
+                        crate::trf!(
+                            "new branch, created from {from}",
+                            "branch nova, criada a partir de {from}"
+                        )
                     }));
                     lines.push(FormLine::Path {
-                        label: "pasta: ",
+                        label: crate::tr!("folder: ", "pasta: "),
                         path: display_path(&path),
                     });
                 } else {
                     lines.push(FormLine::Hint(
-                        "uma pasta separada, com a branch só deste chat".to_string(),
+                        crate::tr!(
+                            "a separate folder, with a branch just for this chat",
+                            "uma pasta separada, com a branch só deste chat"
+                        )
+                        .to_string(),
                     ));
                 }
             }
@@ -860,28 +1058,40 @@ impl SessionForm {
         let suggestion = dir
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "em branco: o nome da pasta".to_string());
+            .unwrap_or_else(|| {
+                crate::tr!("blank: the folder name", "em branco: o nome da pasta").to_string()
+            });
         vec![
-            FormLine::Label("Nome"),
+            FormLine::Label(crate::tr!("Name", "Nome")),
             FormLine::Field {
                 editor: &self.name,
                 placeholder: suggestion,
                 focused: self.focus == SessionField::Name,
             },
             FormLine::Blank,
-            FormLine::Label("Diretório do projeto"),
+            FormLine::Label(crate::tr!("Project directory", "Diretório do projeto")),
             FormLine::Field {
                 editor: &self.dir,
-                placeholder: "caminho de um diretório existente".to_string(),
+                placeholder: crate::tr!(
+                    "path of an existing directory",
+                    "caminho de um diretório existente"
+                )
+                .to_string(),
                 focused: self.focus == SessionField::Dir,
             },
             // Em branco, vale o diretório em que o CLT foi aberto: ele fica
             // à vista, para que o Enter não seja uma aposta.
             FormLine::Path {
-                label: "em branco: ",
+                label: crate::tr!("blank: ", "em branco: "),
                 path: display_path(&self.start_dir),
             },
-            FormLine::Hint("~ vale como o seu diretório pessoal".to_string()),
+            FormLine::Hint(
+                crate::tr!(
+                    "~ means your home directory",
+                    "~ vale como o seu diretório pessoal"
+                )
+                .to_string(),
+            ),
         ]
     }
 }
@@ -961,7 +1171,7 @@ mod tests {
         let view = form.view();
         assert!(matches!(
             &view.lines[1],
-            FormLine::Field { placeholder, .. } if placeholder == AUTO_NAME_HINT
+            FormLine::Field { placeholder, .. } if placeholder == AUTO_NAME_HINT.get()
         ));
     }
 

@@ -437,13 +437,13 @@ fn panel_shows_the_program_screen_and_context() {
     assert!(screen.contains("Processo: em execução   PID: "), "{screen}");
     // Janela de 100×30: a barra lateral fica com 25 colunas e a moldura
     // com 8 linhas (a área de entrada é uma caixa de três).
-    assert!(screen.contains("75×19"), "{screen}");
+    assert!(screen.contains("75×17"), "{screen}");
     assert!(screen.contains("TERMINAL"), "{screen}");
     // Abas de comando/shell não têm métricas de agente, nem como N/D.
     assert!(!screen.contains("Modelo:"), "{screen}");
     assert_eq!(state.snapshot.cols, 75);
-    assert_eq!(state.snapshot.rows, 19);
-    assert_eq!(state.regions.panel, Rect::new(25, 3, 75, 19));
+    assert_eq!(state.snapshot.rows, 17);
+    assert_eq!(state.regions.panel, Rect::new(25, 5, 75, 17));
     // O programa é pintado dentro do painel, à direita da barra lateral.
     let panel = region_text(&buffer, state.regions.panel);
     assert!(
@@ -601,7 +601,7 @@ fn sidebar_is_hidden_in_narrow_windows_and_on_request() {
 
     // A pedido do usuário, em qualquer largura.
     let mut wide = app(100, 30);
-    assert_eq!(layout::panel_size(100, 30, true), TermSize::new(75, 19));
+    assert_eq!(layout::panel_size(100, 30, true), TermSize::new(75, 17));
     wide.apply(Action::ToggleSidebar);
     let (buffer, state) = render(&wide, 100, 30);
     assert_eq!(state.regions.sidebar.width, 0);
@@ -609,7 +609,7 @@ fn sidebar_is_hidden_in_narrow_windows_and_on_request() {
     assert!(!text(&buffer).contains("SESSÕES"));
     assert_eq!(
         layout::panel_size(100, 30, wide.sidebar_enabled()),
-        TermSize::new(100, 19)
+        TermSize::new(100, 17)
     );
 }
 
@@ -764,7 +764,7 @@ fn input_area_grows_over_the_panel_without_resizing_the_program() {
     let (buffer, state) = render(&app, 100, 30);
     // Quatro linhas de texto, mais a borda da caixa.
     assert_eq!(state.regions.input.height, 6);
-    assert_eq!(state.regions.panel.height, 18);
+    assert_eq!(state.regions.panel.height, 16);
     assert_eq!(
         prompt_text(&buffer, state.regions.input),
         ["> um", "  dois", "  três", "  quatro"].map(|row| format!("{row:<71}"))
@@ -779,7 +779,7 @@ fn input_area_grows_over_the_panel_without_resizing_the_program() {
     app.apply(Action::FocusNavigation);
     let (buffer, state) = render(&app, 100, 30);
     assert_eq!(state.regions.input.height, 5);
-    assert_eq!(state.regions.panel.height, 19);
+    assert_eq!(state.regions.panel.height, 17);
     let row = prompt_text(&buffer, state.regions.input).remove(0);
     assert!(row.starts_with("> um"), "{row:?}");
     assert!(row.trim_end().ends_with("+3 linhas"), "{row:?}");
@@ -1496,7 +1496,7 @@ fn profile_form_fits_a_standard_window_with_every_field() {
         "Provedor     OpenAI Codex CLI",
         "Modelo       padrão do CLI",
         "Esforço      padrão do CLI",
-        "Papel",
+        "Role         nenhuma",
         "Instruções   o que este agente deve saber e fazer",
         "Sandbox      padrão do CLI",
         "Aprovação    padrão do CLI",
@@ -1698,7 +1698,7 @@ fn context_bar_shows_what_the_profile_asked_for() {
         "Claude Architect",
         &[
             ("Modelo", "modelo-x"),
-            ("Papel", "Arquiteto"),
+            ("Role", "Arquiteto"),
             ("Executável", &sim_script()),
         ],
     );
@@ -1712,7 +1712,7 @@ fn context_bar_shows_what_the_profile_asked_for() {
         context.contains("Modelo: modelo-x (perfil)   Esforço: N/D   Contexto: N/D   Tokens: N/D"),
         "{context}"
     );
-    assert!(context.contains("Papel: Arquiteto"), "{context}");
+    assert!(context.contains("Role: Arquiteto"), "{context}");
     assert!(!context.contains("Confirmações"), "{context}");
     // A aba leva o nome do perfil.
     let tabs = region_text(&buffer, state.regions.tabs).join("");
@@ -1722,7 +1722,7 @@ fn context_bar_shows_what_the_profile_asked_for() {
     let (buffer, state) = render(&app, 90, 30);
     let context = region_text(&buffer, state.regions.context).join("");
     assert!(context.contains("Processo: em execução"), "{context}");
-    assert!(!context.contains("Papel"), "{context}");
+    assert!(!context.contains("Role"), "{context}");
 }
 
 #[test]
@@ -1910,8 +1910,8 @@ fn command_library_fits_a_standard_window() {
         "/rename-session [nome]    Renomeia a sessão selecionada",
         "/create-chat [nome]       Cria um chat na sessão selecionada",
         "/rename-chat [nome]       Renomeia o chat selecionado",
-        "/conversa [nome]          Cria uma conversa fora das sessões",
-        "↓ +19",
+        "/new-conversation [nome]  Cria uma conversa fora das sessões",
+        "↓ +25",
         // O pé acompanha a opção marcada: a sintaxe e o que o comando faz.
         "│  /help [comando]   ",
         "│  Lista os comandos ou detalha um.",
@@ -1936,12 +1936,12 @@ fn command_library_fits_a_standard_window() {
     assert_eq!(cursor_after(&app, 80, 24), (column + 1, line));
 
     // A lista acompanha a opção marcada.
-    for _ in 0..16 {
+    for _ in 0..21 {
         app.apply(Action::OverlayDown);
     }
     let screen = text(&render(&app, 80, 24).0);
     assert!(screen.contains("/create-terminal"), "{screen}");
-    assert!(screen.contains("↑ +7 · ↓ +12"), "{screen}");
+    assert!(screen.contains("↑ +12 · ↓ +13"), "{screen}");
     assert!(
         screen.contains("│  Abre um shell no chat selecionado."),
         "{screen}"
@@ -2305,7 +2305,7 @@ fn indicators(buffer: &Buffer, state: &ViewState, row: u16) -> [(String, Color);
     let cell = |x: u16, y: u16| (buffer[(x, y)].symbol().to_string(), buffer[(x, y)].fg);
     [
         cell(sidebar.x + 1, sidebar.y + row),
-        cell(tabs.x + 1, tabs.y),
+        cell(tabs.x + 3, tabs.y),
     ]
 }
 
@@ -3035,7 +3035,7 @@ fn a_saved_tab_is_drawn_as_a_card_that_says_what_enter_will_do() {
         "n      abrir outro agente ou shell",
         // O chat aparece parado na barra lateral, e a aba, na barra de abas.
         "■ 01 Novo chat",
-        "│ ■ ⌘ Codex Dev",
+        "│   ■ ⌘ Codex Dev",
         "1 conversa de agente guardada da última vez: Enter na aba retoma",
     ] {
         assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
@@ -3310,7 +3310,7 @@ fn the_context_window_and_the_clear_confirmation_fit_and_have_no_white() {
         }
         app.apply(Action::OverlayDown);
     }
-    for _ in 0..6 {
+    for _ in 0..4 {
         app.apply(Action::OverlayDown);
     }
     let (buffer, _) = render(&app, 100, 30);
@@ -3370,6 +3370,7 @@ fn the_team_dialogs_and_window_say_what_will_happen() {
     let mut app = app_in(&dir, 100, 34);
     let fake = FakeCli::worker("codex");
     add_profile(&mut app, "Dev", &[("Executável", &fake.path())]);
+    add_profile(&mut app, "Outro", &[("Executável", &fake.path())]);
     app.apply(Action::OverlayCancel);
     assert_eq!(*app.overlay(), Overlay::None);
     let team = dir.join(".clt").join("chats").join("01");
@@ -3485,6 +3486,7 @@ fn a_plan_that_waits_for_the_user_stays_in_the_header() {
     let mut app = app_in(&dir, 100, 34);
     let fake = FakeCli::worker("codex");
     add_profile(&mut app, "Dev", &[("Executável", &fake.path())]);
+    add_profile(&mut app, "Outro", &[("Executável", &fake.path())]);
     app.apply(Action::OverlayCancel);
     let team = dir.join(".clt").join("chats").join("01");
     std::fs::create_dir_all(&team).unwrap();
@@ -4170,7 +4172,19 @@ fn ctrl_c_interrupts_the_agent_that_is_answering() {
     talk_until(&mut app, &mut events, "a interrupção", |app| {
         active_state(app) == AgentState::Idle
     });
-    assert_eq!(map_event(ctrl_c(), &app, &state), Some(Action::Quit));
+    assert_eq!(map_event(ctrl_c(), &app, &state), Some(Action::AskQuit));
+    // A pergunta conta o agente do chat, que não é um terminal.
+    app.apply(Action::AskQuit);
+    let screen = text(&render(&app, 100, 30).0);
+    assert!(
+        screen.contains("1 processo em execução será encerrado."),
+        "{screen}"
+    );
+    // Um segundo Ctrl+C desfaz a janela, em vez de sair.
+    assert_eq!(
+        map_event(ctrl_c(), &app, &state),
+        Some(Action::OverlayCancel)
+    );
 }
 
 #[test]
@@ -4238,4 +4252,29 @@ fn interrupting_brings_the_last_prompt_back_to_an_empty_input() {
     type_prompt(&mut app, "novo texto");
     interrupt(&mut app, &mut events);
     assert_eq!(draft(&app), "novo texto");
+}
+
+#[test]
+fn the_team_window_fits_and_says_who_is_in() {
+    let dir = std::fs::canonicalize(temp_dir("view-time")).unwrap();
+    let mut app = app_in(&dir, 80, 24);
+    let fake = FakeCli::worker("codex");
+    for name in ["Um", "Um agente de nome bem comprido"] {
+        add_profile(&mut app, name, &[("Executável", &fake.path())]);
+    }
+    app.apply(Action::OverlayCancel);
+    assert!(app.offer_team());
+    let screen = text(&render(&app, 80, 24).0);
+    assert!(screen.contains("Trabalhar em equipe em"), "{screen}");
+    app.apply(Action::OverlayAccept);
+    app.apply(Action::Edit(EditOp::Right));
+    let screen = text(&render(&app, 80, 24).0);
+    let lead = line_with(&screen, "TechLead");
+    for expected in ["[x] TechLead", "‹ Um agente", "› ", "lidera"] {
+        assert!(lead.contains(expected), "faltou {expected:?}: {lead}");
+    }
+    assert!(line_with(&screen, "Backend").contains("[ ] Backend"));
+    for expected in [" EQUIPE ", "O que faz", ".clt/roles/TechLead.md"] {
+        assert!(screen.contains(expected), "faltou {expected:?}:\n{screen}");
+    }
 }

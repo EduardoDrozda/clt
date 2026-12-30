@@ -30,6 +30,7 @@ use crate::acp::launch;
 use crate::agents::usage::Tracking;
 use crate::agents::{AgentInstance, AgentState, LaunchMode, Profile};
 use crate::sessions::Timestamp;
+use crate::team::flow::{self, Piece, TurnEnd};
 use crate::terminal::{ScrollTarget, TerminalId};
 
 /// Quanto tempo um pedido de aprovação fica na tela antes de aceitar uma
@@ -71,6 +72,13 @@ pub enum Entry {
         choices: Vec<Choice>,
         outcome: Option<Outcome>,
     },
+    /// O que o CLT trouxe de outro membro da equipe. `task`: é um prompt
+    /// para este agente; senão, um recado para o usuário.
+    Team {
+        from: String,
+        text: String,
+        task: bool,
+    },
     /// Um aviso do CLT sobre a conversa.
     Note {
         text: String,
@@ -80,6 +88,9 @@ pub enum Entry {
 
 /// Partes guardadas de uma conversa: as últimas.
 pub const SAVED_ENTRIES: usize = 400;
+
+/// Linhas de um prompt da equipe à vista enquanto ele está recolhido.
+const TASK_ROWS: usize = 8;
 
 const CHOICES: [(Choice, &str); 4] = [
     (Choice::AllowOnce, "allow_once"),
@@ -161,6 +172,9 @@ pub fn encode(entries: &[Entry]) -> String {
                 };
                 json!({"t": "ask", "id": id, "title": title, "choices": choices, "outcome": outcome})
             }
+            Entry::Team { from, text, task } => {
+                json!({"t": "team", "from": from, "x": text, "task": task})
+            }
             Entry::Note { text, error } => json!({"t": "note", "x": text, "error": error}),
         })
         .collect();
@@ -230,6 +244,11 @@ pub fn decode(text: &str) -> Option<Vec<Entry>> {
                         choice_from(&item["outcome"]).map_or(Outcome::Withdrawn, Outcome::Chose),
                     ),
                 },
+                "team" => Entry::Team {
+                    from: text_of(&item["from"]),
+                    text: text_of(&item["x"]),
+                    task: item["task"] == true,
+                },
                 "note" => Entry::Note {
                     text: text_of(&item["x"]),
                     error: item["error"] == true,
@@ -287,6 +306,8 @@ pub enum Tone {
     Asking,
     /// As teclas que respondem ao pedido.
     Keys,
+    /// De quem é o que a equipe trouxe.
+    Team,
     /// Um pedido já respondido, ou um aviso.
     Note,
     Error,
@@ -325,6 +346,15 @@ pub struct Row {
 }
 
 impl Row {
+    /// A linha com `space` antes dela.
+    fn indented(mut self, space: &str) -> Self {
+        for (start, ..) in &mut self.marks {
+            *start += space.chars().count();
+        }
+        self.text.insert_str(0, space);
+        self
+    }
+
     fn new(tone: Tone, text: impl Into<String>) -> Self {
         Self {
             tone,
@@ -359,10 +389,21 @@ pub struct Talk {
     unseen: Option<Unseen>,
     /// Quando o turno em andamento começou.
     turn_since: Option<Instant>,
-    /// O papel e as instruções do perfil: vão junto com o primeiro prompt.
+    /// As instruções do perfil e o aviso da memória: vão junto com o
+    /// primeiro prompt.
     preface: Option<String>,
-    /// Um prompt escrito antes de a conversa abrir.
-    queued: Option<String>,
+    /// A role, com as instruções dela: vai antes, no próximo prompt.
+    role_text: Option<String>,
+    /// A role dada por `/role`, que vale no lugar da do perfil (vazio:
+    /// nenhuma).
+    picked_role: Option<String>,
+    /// O agente já recebeu um prompt: uma role dada agora é uma mudança.
+    told: bool,
+    /// Um prompt escrito antes de a conversa abrir: o do usuário, ou o que
+    /// a equipe mandou.
+    queued: Option<Entry>,
+    /// Onde começou, em `entries`, o turno em andamento (ou o último).
+    turn_from: usize,
     /// Desde quando o pedido de aprovação à espera está na tela.
     asked_at: Option<Instant>,
     /// O usuário pediu o encerramento.
@@ -395,7 +436,11 @@ impl Talk {
             unseen: None,
             turn_since: None,
             preface: None,
+            role_text: None,
+            picked_role: None,
+            told: false,
             queued: None,
+            turn_from: 0,
             asked_at: None,
             stopping: false,
             skip_replay: false,
@@ -411,7 +456,7 @@ impl Talk {
         talk.stored = Some(entries.len());
         talk.entries = entries;
         talk.phase = Phase::Closed {
-            why: "conversa guardada".to_string(),
+            why: crate::tr!("saved conversation", "conversa guardada").to_string(),
             failed: false,
         };
         talk
@@ -428,6 +473,44 @@ impl Talk {
             text: text.into(),
             error,
         });
+    }
+
+    /// A role dada por `/role` nesta conversa, se alguma.
+    pub(super) fn picked_role(&self) -> Option<&str> {
+        self.picked_role.as_deref()
+    }
+
+    /// O agente passa a ter a role `name` (vazio: nenhuma), de texto `text`,
+    /// a partir do próximo prompt. Se ele já trabalha com outra, o texto diz
+    /// que ela mudou.
+    pub(super) fn take_role(&mut self, name: &str, text: Option<String>) {
+        self.role_text = match (self.told, text) {
+            (false, text) => text,
+            (true, Some(text)) => Some(crate::trf!(
+                "From now on your role in this conversation is another one; it replaces any \
+                 earlier role.\n\n{text}",
+                "A partir de agora o seu papel nesta conversa é outro; ele substitui qualquer \
+                 papel anterior.\n\n{text}"
+            )),
+            (true, None) => Some(
+                crate::tr!(
+                    "From now on you no longer have a specific role in this conversation: \
+                     disregard the earlier one.",
+                    "A partir de agora você não tem mais um papel específico nesta conversa: \
+                     desconsidere o anterior."
+                )
+                .to_string(),
+            ),
+        };
+        self.picked_role = Some(name.to_string());
+        self.note(
+            if name.is_empty() {
+                crate::tr!("no role", "sem role").to_string()
+            } else {
+                format!("role: {name}")
+            },
+            false,
+        );
     }
 
     /// O ajuste de `kind` que a conversa oferece.
@@ -459,12 +542,32 @@ impl Talk {
     pub fn choose(&mut self, kind: SettingKind, wanted: &str) -> Result<String, String> {
         match self.phase {
             Phase::Idle => {}
-            Phase::Opening => return Err("a conversa ainda está abrindo".to_string()),
-            Phase::Working => return Err("espere o agente terminar de responder".to_string()),
-            Phase::Closed { .. } => return Err("a conversa acabou".to_string()),
+            Phase::Opening => {
+                return Err(crate::tr!(
+                    "the conversation is still opening",
+                    "a conversa ainda está abrindo"
+                )
+                .to_string());
+            }
+            Phase::Working => {
+                return Err(crate::tr!(
+                    "wait for the agent to finish answering",
+                    "espere o agente terminar de responder"
+                )
+                .to_string());
+            }
+            Phase::Closed { .. } => {
+                return Err(
+                    crate::tr!("the conversation has ended", "a conversa acabou").to_string(),
+                );
+            }
         }
         let Some(setting) = self.setting(kind) else {
-            return Err("este agente não oferece essa escolha no chat".to_string());
+            return Err(crate::tr!(
+                "this agent does not offer that choice in the chat",
+                "este agente não oferece essa escolha no chat"
+            )
+            .to_string());
         };
         let Some((id, value, _)) = self.offered(kind, wanted) else {
             let values: Vec<&str> = setting
@@ -472,7 +575,8 @@ impl Talk {
                 .iter()
                 .map(|(value, _)| value.as_str())
                 .collect();
-            return Err(format!(
+            return Err(crate::trf!(
+                "{} is not among the choices ({})",
                 "{} não está entre as escolhas ({})",
                 wanted.trim(),
                 values.join(", ")
@@ -582,10 +686,16 @@ impl Talk {
                 self.skip_replay = false;
                 self.session = Some(session);
                 self.phase = Phase::Idle;
-                if let Some(text) = self.queued.take() {
+                if let Some(entry) = self.queued.take() {
                     // Em repouso, o envio não tem por que ser recusado.
-                    if let Err(why) = self.prompt(&text) {
-                        self.note(format!("{why} — o prompt não foi enviado"), true);
+                    if let Err(why) = self.send_entry(entry) {
+                        self.note(
+                            crate::trf!(
+                                "{why} — the prompt was not sent",
+                                "{why} — o prompt não foi enviado"
+                            ),
+                            true,
+                        );
                     }
                 }
             }
@@ -674,9 +784,9 @@ impl Talk {
                 // quanto o agente pergunta antes de agir só muda a pedido.
                 for (kind, value) in std::mem::take(&mut self.wanted) {
                     let what = if kind == SettingKind::Model {
-                        "modelo"
+                        crate::tr!("model", "modelo")
                     } else {
-                        "esforço"
+                        crate::tr!("effort", "esforço")
                     };
                     match self.offered(kind, &value) {
                         Some((id, choice, current)) if choice != current => {
@@ -684,8 +794,7 @@ impl Talk {
                         }
                         Some(_) => {}
                         None => self.note(
-                            format!(
-                                "o perfil pede o {what} {value}, que este agente não oferece aqui"
+                            crate::trf!("the profile asks for {what} {value}, which this agent does not offer here", "o perfil pede o {what} {value}, que este agente não oferece aqui"
                             ),
                             false,
                         ),
@@ -697,15 +806,27 @@ impl Talk {
                 let failed = match stop {
                     Stop::Completed => false,
                     Stop::Cancelled => {
-                        self.note("interrompido", false);
+                        self.note(crate::tr!("interrupted", "interrompido"), false);
                         false
                     }
                     Stop::Refused => {
-                        self.note("o agente se recusou a continuar", true);
+                        self.note(
+                            crate::tr!(
+                                "the agent refused to continue",
+                                "o agente se recusou a continuar"
+                            ),
+                            true,
+                        );
                         true
                     }
                     Stop::Limit => {
-                        self.note("o limite do turno foi atingido", true);
+                        self.note(
+                            crate::tr!(
+                                "the turn limit was reached",
+                                "o limite do turno foi atingido"
+                            ),
+                            true,
+                        );
                         true
                     }
                     Stop::Failed(why) => {
@@ -750,26 +871,110 @@ impl Talk {
 
     /// Envia um prompt. Devolve o motivo, se ele não pôde ser enviado.
     pub fn prompt(&mut self, text: &str) -> Result<(), String> {
+        self.send_entry(Entry::User(text.to_string()))
+    }
+
+    /// Entrega ao agente o que outro membro da equipe mandou.
+    pub(super) fn deliver(&mut self, from: &str, text: &str) -> Result<(), String> {
+        self.send_entry(Entry::Team {
+            from: from.to_string(),
+            text: text.to_string(),
+            task: true,
+        })
+    }
+
+    /// Mostra um recado da equipe ao usuário. O agente não o recebe agora.
+    pub(super) fn hear(&mut self, from: String, text: String) {
+        self.entries.push(Entry::Team {
+            from,
+            text,
+            task: false,
+        });
+        self.scroll = 0;
+    }
+
+    /// Um aviso do CLT na conversa.
+    pub(super) fn tell(&mut self, text: &str) {
+        self.note(text, false);
+    }
+
+    /// A conversa aceita um prompt agora?
+    pub(super) fn takes_prompt(&self) -> bool {
+        match self.phase {
+            Phase::Idle => true,
+            Phase::Opening => self.queued.is_none(),
+            Phase::Working | Phase::Closed { .. } => false,
+        }
+    }
+
+    /// Textos que vão junto com o próximo prompt, antes dele.
+    pub(super) fn add_preface(&mut self, parts: Vec<String>) {
+        let all: Vec<String> = self.preface.take().into_iter().chain(parts).collect();
+        self.preface = (!all.is_empty()).then(|| all.join("\n\n"));
+    }
+
+    /// O que o agente disse no último turno: tudo, e a última fala.
+    pub(super) fn turn_text(&self) -> (String, String) {
+        let said: Vec<&str> = self
+            .entries
+            .get(self.turn_from..)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Agent(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        (
+            said.join("\n\n"),
+            said.last().map_or(String::new(), |text| text.to_string()),
+        )
+    }
+
+    fn send_entry(&mut self, entry: Entry) -> Result<(), String> {
         match self.phase {
             Phase::Idle => {}
             Phase::Opening if self.queued.is_none() => {
                 // Segue assim que a conversa abrir.
-                self.queued = Some(text.to_string());
+                self.queued = Some(entry);
                 return Ok(());
             }
-            Phase::Opening => return Err("a conversa ainda está abrindo".to_string()),
-            Phase::Working => {
-                return Err("o agente ainda está respondendo (Esc interrompe)".to_string());
+            Phase::Opening => {
+                return Err(crate::tr!(
+                    "the conversation is still opening",
+                    "a conversa ainda está abrindo"
+                )
+                .to_string());
             }
-            Phase::Closed { .. } => return Err("a conversa acabou".to_string()),
+            Phase::Working => {
+                return Err(crate::tr!(
+                    "the agent is still answering (Esc interrupts)",
+                    "o agente ainda está respondendo (Esc interrompe)"
+                )
+                .to_string());
+            }
+            Phase::Closed { .. } => {
+                return Err(
+                    crate::tr!("the conversation has ended", "a conversa acabou").to_string(),
+                );
+            }
         }
-        // As imagens são lidas agora: se uma falta, nada é enviado.
-        let images = attach::load(text)?;
-        let sent = match self.preface.take() {
-            Some(preface) => format!("{preface}\n\n{text}"),
-            None => text.to_string(),
+        let (text, images) = match &entry {
+            // As imagens são lidas agora: se uma falta, nada é enviado.
+            Entry::User(text) => (text, attach::load(text)?),
+            // Um caminho no texto de um agente não anexa nada.
+            Entry::Team { text, .. } => (text, Vec::new()),
+            _ => return Ok(()),
         };
-        self.entries.push(Entry::User(text.to_string()));
+        let parts = [
+            self.role_text.take(),
+            self.preface.take(),
+            Some(text.to_string()),
+        ];
+        let sent = parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        self.told = true;
+        self.turn_from = self.entries.len();
+        self.entries.push(entry);
         self.phase = Phase::Working;
         self.turn_since = Some(Instant::now());
         self.unseen = None;
@@ -807,7 +1012,7 @@ impl Talk {
         self.conversation = None;
         if self.is_live() {
             self.apply(
-                Event::Closed("encerrada a pedido".to_string()),
+                Event::Closed(crate::tr!("closed on request", "encerrada a pedido").to_string()),
                 true,
                 Instant::now(),
             );
@@ -826,19 +1031,19 @@ impl Talk {
                 status: ToolStatus::Pending | ToolStatus::Running,
                 ..
             }) => title.clone(),
-            Some(Entry::Agent(_)) => "Respondendo".to_string(),
+            Some(Entry::Agent(_)) => crate::tr!("Responding", "Respondendo").to_string(),
             // O raciocínio que o agente mostra: o trecho mais recente.
             Some(Entry::Thought(text)) => {
                 let last = text.lines().rev().find(|line| !line.trim().is_empty());
                 match last {
                     Some(line) => {
                         let line: String = line.trim().chars().take(80).collect();
-                        format!("Pensando: {line}")
+                        crate::trf!("Thinking: {line}", "Pensando: {line}")
                     }
-                    None => "Pensando".to_string(),
+                    None => crate::tr!("Thinking", "Pensando").to_string(),
                 }
             }
-            _ => "Pensando".to_string(),
+            _ => crate::tr!("Thinking", "Pensando").to_string(),
         };
         Some(Activity {
             what,
@@ -873,7 +1078,7 @@ impl Talk {
                 | Entry::Thought(_)
                 | Entry::Tool { .. }
                 | Entry::Approval { .. } => Some(Tone::Agent),
-                Entry::Note { .. } => None,
+                Entry::Team { .. } | Entry::Note { .. } => None,
             };
             if let Some(who) = who
                 && speaker != Some(who)
@@ -881,14 +1086,21 @@ impl Talk {
                 if !rows.is_empty() {
                     rows.push(Row::new(Tone::Blank, ""));
                 }
-                rows.push(Row::new(who, if who == Tone::You { "você" } else { label }));
+                rows.push(Row::new(
+                    who,
+                    if who == Tone::You {
+                        crate::tr!("you", "você")
+                    } else {
+                        label
+                    },
+                ));
                 speaker = Some(who);
                 working = None;
             }
             let work = match entry {
                 Entry::Tool { .. } | Entry::Approval { .. } => Some(true),
                 Entry::Agent(_) | Entry::Thought(_) => Some(false),
-                Entry::User(_) | Entry::Note { .. } => None,
+                Entry::User(_) | Entry::Team { .. } | Entry::Note { .. } => None,
             };
             if let (Some(now), Some(before)) = (work, working)
                 && now != before
@@ -911,7 +1123,27 @@ impl Talk {
                             .map(|line| Row::new(Tone::Mine, format!(" {line}"))),
                     );
                 }
-                Entry::Agent(text) => rows.extend(markdown(text, width)),
+                Entry::Agent(text) => rows.extend(said_rows(text, width)),
+                Entry::Team { from, text, task } => {
+                    if !rows.is_empty() {
+                        rows.push(Row::new(Tone::Blank, ""));
+                    }
+                    rows.push(Row::new(Tone::Team, format!("◆ {from}")));
+                    let mut said = markdown(text, width.saturating_sub(2));
+                    // Um prompt da equipe é longo: aparece o começo.
+                    if *task && !self.expanded && said.len() > TASK_ROWS + 1 {
+                        let more = said.len() - TASK_ROWS;
+                        said.truncate(TASK_ROWS);
+                        said.push(Row::new(
+                            Tone::Note,
+                            crate::trf!("▸ {more} more lines", "▸ mais {more} linhas"),
+                        ));
+                    }
+                    rows.extend(said.into_iter().map(|row| row.indented("  ")));
+                    rows.push(Row::new(Tone::Blank, ""));
+                    // Quem falar em seguida é anunciado de novo.
+                    speaker = None;
+                }
                 Entry::Thought(text) => {
                     let lines = wrap(text.trim(), width.saturating_sub(2));
                     let long = lines.len() > 1;
@@ -945,10 +1177,10 @@ impl Talk {
                     );
                     let open = !detail.is_empty() && (self.expanded || asked);
                     let state = match status {
-                        ToolStatus::Pending => "pendente",
-                        ToolStatus::Running => "em execução",
-                        ToolStatus::Done => "concluído",
-                        ToolStatus::Failed => "falhou",
+                        ToolStatus::Pending => crate::tr!("pending", "pendente"),
+                        ToolStatus::Running => crate::tr!("running", "em execução"),
+                        ToolStatus::Done => crate::tr!("done", "concluído"),
+                        ToolStatus::Failed => crate::tr!("failed", "falhou"),
                     };
                     // Fechada, é uma linha só: de um diff fica o que mudou.
                     let changed: Vec<String> = detail
@@ -978,12 +1210,19 @@ impl Talk {
                     ..
                 } => match outcome {
                     None => {
-                        rows.push(Row::new(Tone::Asking, "▌ Aprovação"));
+                        rows.push(Row::new(
+                            Tone::Asking,
+                            crate::tr!("▌ Approval", "▌ Aprovação"),
+                        ));
                         for line in wrap(title, width.saturating_sub(2)) {
                             rows.push(Row::new(Tone::Asking, format!("▌ {line}")));
                         }
                         let keys = if typing {
-                            "apague o rascunho para responder (Ctrl+C)".to_string()
+                            crate::tr!(
+                                "clear the draft to answer (Ctrl+C)",
+                                "apague o rascunho para responder (Ctrl+C)"
+                            )
+                            .to_string()
                         } else {
                             choices
                                 .iter()
@@ -1002,18 +1241,28 @@ impl Talk {
                     }
                     Some(outcome) => {
                         let what = match outcome {
-                            Outcome::Chose(Choice::AllowOnce) => "permitido",
+                            Outcome::Chose(Choice::AllowOnce) => crate::tr!("allowed", "permitido"),
                             Outcome::Chose(Choice::AllowAlways) => {
-                                "permitido até o fim da conversa"
+                                crate::tr!(
+                                    "allowed until the conversation ends",
+                                    "permitido até o fim da conversa"
+                                )
                             }
-                            Outcome::Chose(Choice::Deny) => "recusado",
-                            Outcome::Chose(Choice::DenyAlways) => "recusado até o fim da conversa",
-                            Outcome::Withdrawn => "sem resposta",
+                            Outcome::Chose(Choice::Deny) => crate::tr!("denied", "recusado"),
+                            Outcome::Chose(Choice::DenyAlways) => crate::tr!(
+                                "denied until the conversation ends",
+                                "recusado até o fim da conversa"
+                            ),
+                            Outcome::Withdrawn => crate::tr!("no answer", "sem resposta"),
                         };
                         let room = width.saturating_sub(what.chars().count() + 16);
                         rows.push(Row::new(
                             Tone::Note,
-                            format!("▌ Aprovação · {} · {what}", clip(title, room)),
+                            crate::trf!(
+                                "▌ Approval · {} · {what}",
+                                "▌ Aprovação · {} · {what}",
+                                clip(title, room)
+                            ),
                         ));
                     }
                 },
@@ -1028,12 +1277,21 @@ impl Talk {
             }
         }
         match &self.phase {
-            Phase::Opening => rows.push(Row::new(Tone::Note, "· abrindo a conversa…")),
+            Phase::Opening => rows.push(Row::new(
+                Tone::Note,
+                crate::tr!("· opening the conversation…", "· abrindo a conversa…"),
+            )),
             Phase::Closed { why, failed } => {
                 let tone = if *failed { Tone::Error } else { Tone::Note };
                 rows.push(Row::new(
                     tone,
-                    clip(&format!("· conversa encerrada: {why}"), width),
+                    clip(
+                        &crate::trf!(
+                            "· conversation closed: {why}",
+                            "· conversa encerrada: {why}"
+                        ),
+                        width,
+                    ),
                 ));
             }
             Phase::Idle | Phase::Working => {}
@@ -1047,6 +1305,7 @@ impl Talk {
         let any = self.entries.iter().any(|entry| match entry {
             Entry::Tool { detail, .. } => !detail.is_empty(),
             Entry::Thought(_) => true,
+            Entry::Team { task, .. } => *task,
             _ => false,
         });
         if any {
@@ -1122,7 +1381,10 @@ fn detail_rows(detail: &Detail, width: usize) -> Vec<Row> {
     };
     if total > DETAIL_ROWS {
         let hidden = total - DETAIL_ROWS;
-        rows.push(Row::new(Tone::Note, format!("  … mais {hidden} linhas")));
+        rows.push(Row::new(
+            Tone::Note,
+            crate::trf!("  … {hidden} more lines", "  … mais {hidden} linhas"),
+        ));
     }
     rows
 }
@@ -1313,6 +1575,27 @@ fn markdown(text: &str, width: usize) -> Vec<Row> {
     rows
 }
 
+/// A fala de um agente. O que ele manda a alguém da equipe aparece com o nome
+/// de quem recebe, não como o bloco em que veio.
+fn said_rows(text: &str, width: usize) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new();
+    for piece in flow::pieces(text) {
+        if !rows.is_empty() {
+            rows.push(Row::new(Tone::Blank, ""));
+        }
+        match piece {
+            Piece::Text(text) => rows.extend(markdown(&text, width)),
+            Piece::Block { what, text } => {
+                let to = clip(&flow::addressee(&what), width.saturating_sub(2));
+                rows.push(Row::new(Tone::Team, format!("→ {to}")));
+                let said = markdown(&text, width.saturating_sub(2));
+                rows.extend(said.into_iter().map(|row| row.indented("  ")));
+            }
+        }
+    }
+    rows
+}
+
 /// A tecla que escolhe cada resposta.
 pub fn key_of(choice: Choice) -> char {
     match choice {
@@ -1337,10 +1620,10 @@ pub fn choice_of(key: char) -> Option<Choice> {
 
 fn name_of(choice: Choice) -> &'static str {
     match choice {
-        Choice::AllowOnce => "permitir",
-        Choice::AllowAlways => "sempre",
-        Choice::Deny => "recusar",
-        Choice::DenyAlways => "nunca",
+        Choice::AllowOnce => crate::tr!("allow", "permitir"),
+        Choice::AllowAlways => crate::tr!("always", "sempre"),
+        Choice::Deny => crate::tr!("deny", "recusar"),
+        Choice::DenyAlways => crate::tr!("never", "nunca"),
     }
 }
 
@@ -1410,6 +1693,11 @@ impl App {
         self.talks.get(&tab.terminal)
     }
 
+    /// A aba `id` é uma conversa de chat em andamento?
+    pub fn talk_is_live(&self, id: TerminalId) -> bool {
+        self.talks.get(&id).is_some_and(Talk::is_live)
+    }
+
     /// A conversa da aba ativa.
     pub fn active_talk(&self) -> Option<&Talk> {
         self.active_tab().and_then(|tab| self.talk_of(tab))
@@ -1453,7 +1741,8 @@ impl App {
         };
         let cwd = self.chats[index].work_dir().to_path_buf();
         if !cwd.is_dir() {
-            return Err(format!(
+            return Err(crate::trf!(
+                "the chat's working directory no longer exists: {}",
                 "o diretório de trabalho do chat não existe mais: {}",
                 crate::config::display_path(&cwd)
             ));
@@ -1469,7 +1758,8 @@ impl App {
         // CLI do `PATH`. Nos três agentes o servidor é o próprio CLI.
         let mut found = if settings.executable.trim().is_empty() {
             launch::chat(settings.provider, path.as_deref()).ok_or_else(|| {
-                format!(
+                crate::trf!(
+                    "{}: unavailable: {} not found — {}",
                     "{}: indisponível: {} não encontrado — {}",
                     settings.name,
                     launch::chat_name(settings.provider),
@@ -1480,7 +1770,13 @@ impl App {
             let home = std::env::var_os("HOME");
             let chosen = settings
                 .resolve_executable(path.as_deref(), home.as_deref())
-                .map_err(|reason| format!("{}: indisponível: {reason}", settings.name))?;
+                .map_err(|reason| {
+                    crate::trf!(
+                        "{}: unavailable: {reason}",
+                        "{}: indisponível: {reason}",
+                        settings.name
+                    )
+                })?;
             launch::chat_at(settings.provider, chosen)
         };
         // As variáveis do perfil vão junto; as de cobrança são recusadas
@@ -1513,11 +1809,20 @@ impl App {
         let mut talk = Talk::detached();
         talk.conversation = Some(conversation);
         // Numa conversa retomada, o papel e as instruções já foram ditos.
-        talk.preface = match (settings.instructions_text(), notice) {
-            _ if resumed => None,
-            (Some(text), Some(notice)) => Some(format!("{text}\n\n{notice}")),
-            (text, notice) => text.or(notice),
-        };
+        talk.told = resumed;
+        if !resumed {
+            // A role fica à parte: `/role` a troca antes do primeiro prompt.
+            let name = settings.role.trim();
+            let project = self.chats[index].session();
+            talk.role_text = (!name.is_empty()).then(|| self.role_message(project, name));
+            let own = Some(settings.instructions.trim().to_string());
+            let parts: Vec<String> = [own, notice]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect();
+            talk.preface = (!parts.is_empty()).then(|| parts.join("\n\n"));
+        }
         talk.wanted = [
             (SettingKind::Model, settings.model.trim()),
             (SettingKind::Effort, settings.effort.trim()),
@@ -1538,10 +1843,13 @@ impl App {
         profile: &Profile,
         mode: LaunchMode,
         focus: bool,
+        label: &str,
     ) -> Result<TerminalId, String> {
+        let project = self.chats[index].session();
         let settings = &profile.settings;
         if mode != LaunchMode::New {
-            return Err(format!(
+            return Err(crate::trf!(
+                "{}: in the chat, a conversation is resumed in its tab (Enter on the saved tab)",
                 "{}: no chat, uma conversa é retomada na aba dela (Enter na aba guardada)",
                 settings.name
             ));
@@ -1550,10 +1858,18 @@ impl App {
         let (talk, memory) = self.connect_talk(index, profile, None, id)?;
         self.talks.insert(id, talk);
 
-        let tracking = Tracking::none("conversa pelo chat do CLT");
-        let mut instance = AgentInstance::new(profile, mode, Timestamp::now(), tracking);
+        let tracking = Tracking::none(crate::tr!(
+            "conversation through CLT's chat",
+            "conversa pelo chat do CLT"
+        ));
+        let mut instance = AgentInstance::new(
+            &self.staffed(project, profile),
+            mode,
+            Timestamp::now(),
+            tracking,
+        );
         instance.memory = memory;
-        let label = self.unique_label(index, &settings.name);
+        let label = self.unique_label(index, label);
         if focus {
             self.clear_attention();
         }
@@ -1589,23 +1905,29 @@ impl App {
     /// ela teve: abre o agente de novo e pede a ele a conversa pelo
     /// identificador. O que o CLT guardou da conversa continua na tela.
     /// Sem o identificador (o agente não chegou a informá-lo), abre uma
-    /// conversa nova, e diz isso.
+    /// conversa nova, e diz isso. Com `focus`, é a aba em que o usuário passa
+    /// a escrever.
     pub(super) fn resume_talk(
         &mut self,
         index: usize,
         position: usize,
         profile: &Profile,
         past: &Past,
+        focus: bool,
     ) -> Result<(), String> {
         let Some(id) = self.chats[index].tabs.get(position).map(|tab| tab.terminal) else {
             return Ok(());
         };
+        let project = self.chats[index].session();
+        let profile = &self.seated(id, profile);
         let session = past.session.clone().filter(|_| past.session_whole);
         let (mut talk, memory) = self.connect_talk(index, profile, session.clone(), id)?;
         // O que estava na tela continua nela.
         if let Some(old) = self.talks.remove(&id) {
             talk.entries = old.entries;
             talk.expanded = old.expanded;
+            // O que o usuário escreveu e ainda não seguiu vai para a nova.
+            talk.queued = old.queued.filter(|entry| matches!(entry, Entry::User(_)));
         }
         let known = !talk.entries.is_empty();
         match &session {
@@ -1614,15 +1936,21 @@ impl App {
                 talk.resumed = true;
             }
             None if known => talk.note(
-                "o agente não tem esta conversa guardada: aberta uma nova (o que está acima \
-                 não está no contexto dele)",
+                crate::tr!("the agent does not have this conversation saved: a new one was opened (what is above is not in its context)", "o agente não tem esta conversa guardada: aberta uma nova (o que está acima \
+                 não está no contexto dele)"),
                 false,
             ),
             None => {}
         }
         self.talks.insert(id, talk);
+        if session.is_none() {
+            self.flow_forgot(id);
+        }
 
-        let mut tracking = Tracking::none("conversa pelo chat do CLT");
+        let mut tracking = Tracking::none(crate::tr!(
+            "conversation through CLT's chat",
+            "conversa pelo chat do CLT"
+        ));
         tracking.session = session.clone();
         tracking.session_whole = session.is_some();
         let mode = if session.is_some() {
@@ -1630,7 +1958,12 @@ impl App {
         } else {
             LaunchMode::New
         };
-        let mut instance = AgentInstance::new(profile, mode, Timestamp::now(), tracking);
+        let mut instance = AgentInstance::new(
+            &self.staffed(project, profile),
+            mode,
+            Timestamp::now(),
+            tracking,
+        );
         instance.memory = memory;
         let settings = &profile.settings;
         if let Some(tab) = self.chats[index].tabs.get_mut(position) {
@@ -1642,15 +1975,18 @@ impl App {
             tab.meter = Meter::default();
             tab.state = AgentState::Starting;
         }
-        self.mode = Mode::Input;
-        self.overlay = Overlay::None;
+        if focus {
+            self.mode = Mode::Input;
+            self.overlay = Overlay::None;
+            self.touch_selected_chat();
+        }
         self.sync_focus();
-        self.touch_selected_chat();
         // A execução anterior fica na história e a nova toma o lugar dela;
         // a conversa guardada passa para a nova.
         self.record_opened(id, past.record);
         self.save_talk(id, past.record);
         self.save_arrangement(index);
+        self.save_flow(self.chats[index].id());
         Ok(())
     }
 
@@ -1671,15 +2007,9 @@ impl App {
         };
         // Sem identificador: a próxima abertura é de uma conversa nova.
         past.session = None;
-        let mode = self.mode;
-        match self.resume_talk(index, position, &profile, &past) {
-            Ok(()) => {
-                // Quem navegava continua navegando.
-                if mode != Mode::Terminal {
-                    self.set_mode(mode);
-                }
-                true
-            }
+        // O que o usuário faz continua como está.
+        match self.resume_talk(index, position, &profile, &past, false) {
+            Ok(()) => true,
             Err(error) => {
                 tracing::warn!(%error, "conversa nova não aberta no lugar da que se perdeu");
                 false
@@ -1779,9 +2109,12 @@ impl App {
         };
         let was_working = talk.phase == Phase::Working;
         let was_opening = talk.phase == Phase::Opening;
+        let was_live = talk.is_live();
+        let end = turn_end(&incoming.event);
         talk.apply(incoming.event, shown, Instant::now());
         let rested = was_working && talk.phase != Phase::Working;
         let opened = was_opening && talk.phase == Phase::Idle;
+        let over = rested || (was_live && !talk.is_live());
         // O agente não tem mais a conversa pedida (sem nenhuma mensagem, o
         // Codex e o Claude Code não a gravam): abre-se uma nova no lugar,
         // uma vez só.
@@ -1825,12 +2158,22 @@ impl App {
         {
             self.run_after_ready(&line);
         }
-        self.talk_changed(id);
+        let end = end.filter(|_| over);
+        let quiet = end.is_some_and(|end| self.flow_ended(id, &end, shown));
+        if quiet && let Some(talk) = self.talks.get_mut(&id) {
+            talk.seen();
+        }
+        if opened {
+            self.flow_moved(id);
+        }
+        self.talk_changed(id, quiet);
         true
     }
 
-    /// Confere o estado da aba de chat `id` e avisa o que mudou.
-    fn talk_changed(&mut self, id: TerminalId) {
+    /// Confere o estado da aba de chat `id` e avisa o que mudou —
+    /// a menos que `quiet`: o fim de uma tarefa da equipe interessa a quem
+    /// lidera, não ao usuário.
+    pub(super) fn talk_changed(&mut self, id: TerminalId, quiet: bool) {
         let Some(talk) = self.talks.get(&id) else {
             return;
         };
@@ -1849,6 +2192,9 @@ impl App {
             tab.state = state;
             true
         });
+        if quiet {
+            return;
+        }
         let shown = self.active_tab().is_some_and(|tab| tab.terminal == id);
         if state.needs_user() || before == AgentState::Working {
             self.call_user(shown);
@@ -1860,15 +2206,23 @@ impl App {
             AgentState::AwaitingApproval if !shown => {
                 self.notify_state(
                     id,
-                    format!("{label}: pede aprovação · a leva até lá"),
+                    crate::trf!(
+                        "{label}: asks for approval · a takes you there",
+                        "{label}: pede aprovação · a leva até lá"
+                    ),
                     NoticeLevel::Attention,
                 );
             }
             AgentState::Completed => {
-                self.notify_state(id, format!("{label}: concluiu"), NoticeLevel::Info);
+                self.notify_state(
+                    id,
+                    crate::trf!("{label}: finished", "{label}: concluiu"),
+                    NoticeLevel::Info,
+                );
             }
             AgentState::Error if !shown || closed.is_some() => {
-                let why = closed.unwrap_or_else(|| "o turno falhou".to_string());
+                let why = closed
+                    .unwrap_or_else(|| crate::tr!("the turn failed", "o turno falhou").to_string());
                 self.notify_state(id, format!("{label}: {why}"), NoticeLevel::Error);
             }
             _ => {}
@@ -1889,12 +2243,18 @@ impl App {
     /// Envia `text` à conversa da aba ativa. `typed` é o que foi digitado,
     /// para o histórico de prompts.
     pub(super) fn submit_talk(&mut self, text: &str, typed: &str) -> bool {
+        if let Some(id) = self.active_tab().map(|tab| tab.terminal) {
+            self.flow_brief_front(id);
+        }
         let Some((id, talk)) = self.active_talk_mut() else {
             return false;
         };
         if talk.pending_approval().is_some() {
             self.notify(
-                "o agente espera a sua aprovação — responda antes de escrever",
+                crate::tr!(
+                    "the agent is waiting for your approval — answer before writing",
+                    "o agente espera a sua aprovação — responda antes de escrever"
+                ),
                 NoticeLevel::Attention,
             );
             return true;
@@ -1912,12 +2272,19 @@ impl App {
                     }
                 }
                 self.touch_selected_chat();
-                self.talk_changed(id);
+                self.flow_user_said(id, text);
+                self.talk_changed(id, false);
             }
             Err(why) => {
-                let label = self.tab_label(id).unwrap_or("agente").to_string();
+                let label = self
+                    .tab_label(id)
+                    .unwrap_or(crate::tr!("agent", "agente"))
+                    .to_string();
                 self.notify(
-                    format!("{label}: {why} — o prompt não foi enviado"),
+                    crate::trf!(
+                        "{label}: {why} — the prompt was not sent",
+                        "{label}: {why} — o prompt não foi enviado"
+                    ),
                     NoticeLevel::Error,
                 );
             }
@@ -1929,9 +2296,12 @@ impl App {
     pub(super) fn attach_image(&mut self, written: &str) -> Result<(), String> {
         let dir = match self.work_dir() {
             Some(dir) => dir.to_path_buf(),
-            None => {
-                std::env::current_dir().map_err(|error| format!("sem diretório atual: {error}"))?
-            }
+            None => std::env::current_dir().map_err(|error| {
+                crate::trf!(
+                    "no current directory: {error}",
+                    "sem diretório atual: {error}"
+                )
+            })?,
         };
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         let path = attach::resolve(written, &dir, home.as_deref())?;
@@ -1940,6 +2310,7 @@ impl App {
 
     /// Guarda `text` para seguir quando a conversa da aba `id` abrir.
     pub(super) fn queue_talk(&mut self, id: TerminalId, text: &str) -> bool {
+        self.flow_brief_front(id);
         self.talks
             .get_mut(&id)
             .is_some_and(|talk| talk.prompt(text).is_ok())
@@ -1976,7 +2347,7 @@ impl App {
         if !talk.answer(choice) {
             return false;
         }
-        self.talk_changed(id);
+        self.talk_changed(id, false);
         true
     }
 
@@ -1990,10 +2361,11 @@ impl App {
         if !talk.cancel() {
             return false;
         }
-        let last = talk.entries.iter().rev().find_map(|entry| match entry {
-            Entry::User(text) => Some(text.clone()),
+        // Um turno que a equipe pediu não tem um prompt do usuário a devolver.
+        let last = match talk.entries.get(talk.turn_from) {
+            Some(Entry::User(text)) => Some(text.clone()),
             _ => None,
-        });
+        };
         if let Some(text) = last
             && self.draft().is_some_and(|draft| draft.is_blank())
             && let Err(message) = self.offer_in_prompt(&text)
@@ -2011,7 +2383,11 @@ impl App {
     ) -> Result<String, String> {
         match self.active_talk_mut() {
             Some((_, talk)) => talk.choose(kind, wanted),
-            None => Err("esta aba não é um chat do CLT".to_string()),
+            None => Err(crate::tr!(
+                "this tab is not a CLT chat",
+                "esta aba não é um chat do CLT"
+            )
+            .to_string()),
         }
     }
 
@@ -2022,7 +2398,10 @@ impl App {
         };
         if !talk.toggle_details() {
             self.notify(
-                "nenhuma ferramenta com saída ou diff nesta conversa",
+                crate::tr!(
+                    "no tool with output or diff in this conversation",
+                    "nenhuma ferramenta com saída ou diff nesta conversa"
+                ),
                 NoticeLevel::Info,
             );
         }
@@ -2052,8 +2431,33 @@ impl App {
             tab.state = AgentState::Stopped;
             true
         });
+        self.flow_ended(id, &TurnEnd::Stopped, false);
         true
     }
+}
+
+/// Como um acontecimento encerra um turno, se encerra.
+fn turn_end(event: &Event) -> Option<TurnEnd> {
+    Some(match event {
+        Event::TurnEnded(Stop::Completed) => TurnEnd::Completed,
+        Event::TurnEnded(Stop::Cancelled) => TurnEnd::Stopped,
+        Event::TurnEnded(Stop::Refused) => TurnEnd::Failed(
+            crate::tr!(
+                "the agent refused to continue",
+                "o agente se recusou a continuar"
+            )
+            .to_string(),
+        ),
+        Event::TurnEnded(Stop::Limit) => TurnEnd::Failed(
+            crate::tr!(
+                "the turn limit was reached",
+                "o limite do turno foi atingido"
+            )
+            .to_string(),
+        ),
+        Event::TurnEnded(Stop::Failed(why)) | Event::Closed(why) => TurnEnd::Failed(why.clone()),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -2588,6 +2992,29 @@ mod tests {
         );
         // Os destaques dizem onde começam e quantos caracteres têm.
         assert_eq!(rows[2].marks, [(4, 11, Mark::Bold), (23, 10, Mark::Code)]);
+    }
+
+    #[test]
+    fn what_goes_to_the_team_is_shown_by_who_gets_it() {
+        let rows = said(
+            "Vou dividir.\n````clt task Backend\nCrie a **API**\n````\n```clt user\noi\n```",
+            40,
+        );
+        let shown: Vec<(Tone, &str)> = rows.iter().map(|r| (r.tone, r.text.as_str())).collect();
+        assert_eq!(
+            shown,
+            [
+                (Tone::Text, "Vou dividir."),
+                (Tone::Blank, ""),
+                (Tone::Team, "→ Backend"),
+                (Tone::Text, "  Crie a API"),
+                (Tone::Blank, ""),
+                (Tone::Team, "→ você"),
+                (Tone::Text, "  oi"),
+            ]
+        );
+        // O destaque anda junto com o recuo.
+        assert_eq!(rows[3].marks, [(9, 3, Mark::Bold)]);
     }
 
     #[test]

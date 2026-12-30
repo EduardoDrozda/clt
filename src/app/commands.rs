@@ -17,8 +17,9 @@ use std::sync::LazyLock;
 use super::form::{Form, RenameTarget};
 use super::memory::ACTIONS as MEMORY_ACTIONS;
 use super::palette::InfoLine;
+use super::roles;
 use super::team::ACTIONS as TEAM_ACTIONS;
-use super::{Action, App, Confirm, LaunchTarget, Lookup, NoticeLevel, Overlay, Tab, UNAVAILABLE};
+use super::{Action, App, Confirm, LaunchTarget, Lookup, NoticeLevel, Overlay, Tab, unavailable};
 use crate::agents::AgentState;
 use crate::agents::catalog::{self, ModelEntry};
 use crate::agents::{LaunchMode, Profile, ProfileId, Provider};
@@ -28,9 +29,11 @@ use crate::commands::{
     ArgKind, ArgSpec, Availability, Candidate, Catalog, Command, Context, Registry,
 };
 use crate::config::display_path;
-use crate::config::settings::Key;
+use crate::config::settings::{Key, Value};
+use crate::i18n::Text;
 use crate::sessions::{SessionId, validate_name};
 use crate::terminal::{Terminal, TerminalId};
+use crate::{tr, trf, tx};
 
 /// O que executa um comando: recebe a aplicação e os argumentos informados,
 /// na ordem declarada. O erro é mostrado a quem digitou.
@@ -40,146 +43,244 @@ const READY: Availability = Availability::Ready;
 // Os argumentos. Todos são opcionais: sem eles, o comando age sobre o que
 // está selecionado ou abre a janela em que o resto é informado.
 const ARG_COMMAND: &[ArgSpec] = &[ArgSpec::optional(
-    "comando",
+    tx!("command", "comando"),
     ArgKind::Command,
-    "comando a detalhar; sem ele, lista todos",
+    tx!(
+        "command to detail; without it, lists all",
+        "comando a detalhar; sem ele, lista todos"
+    ),
 )];
-const ARG_IMAGE: &[ArgSpec] =
-    &[ArgSpec::optional("caminho", ArgKind::Text, "o arquivo da imagem").greedy()];
-const ARG_SESSION_NAME: &[ArgSpec] = &[ArgSpec::optional(
-    "nome",
+const ARG_IMAGE: &[ArgSpec] = &[ArgSpec::optional(
+    tx!("path", "caminho"),
     ArgKind::Text,
-    "nome da sessão; o diretório do projeto é pedido em seguida",
+    tx!("the image file", "o arquivo da imagem"),
+)
+.greedy()];
+const ARG_SESSION_NAME: &[ArgSpec] = &[ArgSpec::optional(
+    tx!("name", "nome"),
+    ArgKind::Text,
+    tx!(
+        "session name; the project directory is asked next",
+        "nome da sessão; o diretório do projeto é pedido em seguida"
+    ),
 )
 .greedy()];
 const ARG_SESSION_RENAME: &[ArgSpec] = &[ArgSpec::optional(
-    "nome",
+    tx!("name", "nome"),
     ArgKind::Text,
-    "novo nome da sessão; sem ele, abre o formulário",
+    tx!(
+        "new session name; without it, opens the form",
+        "novo nome da sessão; sem ele, abre o formulário"
+    ),
 )
 .greedy()];
 const ARG_SESSION: &[ArgSpec] = &[ArgSpec::optional(
-    "sessão",
+    tx!("session", "sessão"),
     ArgKind::Session,
-    "nome da sessão; sem ele, a selecionada",
+    tx!(
+        "session name; without it, the selected one",
+        "nome da sessão; sem ele, a selecionada"
+    ),
 )
 .greedy()];
 const ARG_CHAT_NAME: &[ArgSpec] = &[ArgSpec::optional(
-    "nome",
+    tx!("name", "nome"),
     ArgKind::Text,
-    "nome do chat; sem ele, abre o formulário",
+    tx!(
+        "chat name; without it, opens the form",
+        "nome do chat; sem ele, abre o formulário"
+    ),
 )
 .greedy()];
 const ARG_CHAT_RENAME: &[ArgSpec] = &[ArgSpec::optional(
-    "nome",
+    tx!("name", "nome"),
     ArgKind::Text,
-    "novo nome do chat; sem ele, abre o formulário",
+    tx!(
+        "new chat name; without it, opens the form",
+        "novo nome do chat; sem ele, abre o formulário"
+    ),
 )
 .greedy()];
 const ARG_CHAT: &[ArgSpec] = &[ArgSpec::optional(
-    "número",
+    tx!("number", "número"),
     ArgKind::Chat,
-    "número do chat; sem ele, o selecionado",
+    tx!(
+        "chat number; without it, the selected one",
+        "número do chat; sem ele, o selecionado"
+    ),
 )];
-const ARG_PROFILE_NAME: &[ArgSpec] =
-    &[ArgSpec::optional("nome", ArgKind::Text, "nome do perfil novo").greedy()];
+const ARG_PROFILE_NAME: &[ArgSpec] = &[ArgSpec::optional(
+    tx!("name", "nome"),
+    ArgKind::Text,
+    tx!("name of the new profile", "nome do perfil novo"),
+)
+.greedy()];
 const ARG_PROFILE: &[ArgSpec] = &[ArgSpec::optional(
-    "perfil",
+    tx!("profile", "perfil"),
     ArgKind::Profile,
-    "nome do perfil; sem ele, o do agente da aba ativa",
+    tx!(
+        "profile name; without it, the active tab's agent",
+        "nome do perfil; sem ele, o do agente da aba ativa"
+    ),
+)
+.greedy()];
+const ARG_ROLE_NAME: &[ArgSpec] = &[ArgSpec::optional(
+    tx!("name", "nome"),
+    ArgKind::Text,
+    tx!("name of the new role", "nome da role nova"),
+)
+.greedy()];
+const ARG_ROLE: &[ArgSpec] = &[ArgSpec::optional(
+    tx!("role", "role"),
+    ArgKind::Role,
+    tx!(
+        "role name; without it, a list",
+        "nome da role; sem ele, a lista"
+    ),
+)
+.greedy()];
+const ARG_ROLE_CHOICE: &[ArgSpec] = &[ArgSpec::optional(
+    tx!("role", "role"),
+    ArgKind::RoleChoice,
+    tx!(
+        "role name, or none; without it, a list",
+        "nome da role, ou nenhuma; sem ele, a lista"
+    ),
 )
 .greedy()];
 const ARG_PROFILE_TO_OPEN: &[ArgSpec] = &[ArgSpec::optional(
-    "perfil",
+    tx!("profile", "perfil"),
     ArgKind::Profile,
-    "perfil a abrir; sem ele, mostra o seletor",
+    tx!(
+        "profile to open; without it, shows the picker",
+        "perfil a abrir; sem ele, mostra o seletor"
+    ),
 )
 .greedy()];
 const ARG_DEFAULT_AGENT: &[ArgSpec] = &[ArgSpec::optional(
-    "perfil",
-    ArgKind::Text,
-    "perfil padrão; nenhum desfaz; sem ele, diz qual é",
+    tx!("profile", "perfil"),
+    ArgKind::DefaultAgent,
+    tx!(
+        "default profile; none clears it; without it, shows it",
+        "perfil padrão; nenhum desfaz; sem ele, diz qual é"
+    ),
 )
 .greedy()];
 const ARG_TAB: &[ArgSpec] = &[ArgSpec::optional(
-    "aba",
+    tx!("tab", "aba"),
     ArgKind::Tab,
-    "posição da aba; sem ela, a ativa",
+    tx!(
+        "tab position; without it, the active one",
+        "posição da aba; sem ela, a ativa"
+    ),
 )];
 const ARG_MODEL: &[ArgSpec] = &[
     ArgSpec::optional(
-        "modelo",
+        tx!("model", "modelo"),
         ArgKind::Model,
-        "nome, padrão ou atual (mantém o modelo); sem ele, a lista",
+        tx!(
+            "name, default or current (keeps model); without it, a list",
+            "nome, padrão ou atual (mantém o modelo); sem ele, a lista"
+        ),
     ),
     ArgSpec::optional(
-        "esforço",
+        tx!("effort", "esforço"),
         ArgKind::Effort,
-        "nível, ou padrão; sem ele, os que o modelo aceita",
+        tx!(
+            "level, or default; without it, what the model accepts",
+            "nível, ou padrão; sem ele, os que o modelo aceita"
+        ),
     ),
 ];
 const ARG_COPY: &[ArgSpec] = &[ArgSpec::optional(
-    "o quê",
-    ArgKind::Text,
-    "tudo, ou o número do bloco; sem ele, o último bloco",
+    tx!("what", "o quê"),
+    ArgKind::Copy,
+    tx!(
+        "all, or a block number; without it, the last block",
+        "tudo, ou o número do bloco; sem ele, o último bloco"
+    ),
 )];
 const ARG_DIFF: &[ArgSpec] = &[ArgSpec::optional(
-    "arquivo",
+    tx!("file", "arquivo"),
     ArgKind::Text,
-    "o caminho, ou parte dele; sem ele, a lista",
+    tx!(
+        "the path, or part of it; without it, the list",
+        "o caminho, ou parte dele; sem ele, a lista"
+    ),
 )
 .greedy()];
 const ARG_MODE: &[ArgSpec] = &[ArgSpec::optional(
-    "modo",
+    tx!("mode", "modo"),
     ArgKind::Mode,
-    "modo de trabalho; sem ele, mostra os que o agente oferece",
+    tx!(
+        "working mode; without it, shows what the agent offers",
+        "modo de trabalho; sem ele, mostra os que o agente oferece"
+    ),
 )];
 
 const ARG_SETTING: &[ArgSpec] = &[
     ArgSpec::optional(
-        "chave",
+        tx!("key", "chave"),
         ArgKind::Setting,
-        "configuração a ver ou mudar; sem ela, mostra todas",
+        tx!(
+            "setting to view or change; without it, shows all",
+            "configuração a ver ou mudar; sem ela, mostra todas"
+        ),
     ),
     ArgSpec::optional(
-        "valor",
-        ArgKind::Text,
-        "novo valor, ou padrão; sem ele, mostra a configuração",
+        tx!("value", "valor"),
+        ArgKind::SettingValue,
+        tx!(
+            "new value, or default; without it, shows the setting",
+            "novo valor, ou padrão; sem ele, mostra a configuração"
+        ),
     )
     .greedy(),
 ];
 
 const ARG_TEAM: &[ArgSpec] = &[
     ArgSpec::optional(
-        "ação",
+        tx!("action", "ação"),
         ArgKind::TeamAction,
-        "init, plan, run, cancel, done, retry; sem ela, mostra tudo",
+        tx!(
+            "what to do with the team; none shows all",
+            "o que fazer com a equipe; sem ela, mostra tudo"
+        ),
     ),
     ArgSpec::optional(
-        "texto",
+        tx!("text", "texto"),
         ArgKind::Text,
-        "o objetivo (plan) ou o id da tarefa (done, retry)",
+        tx!(
+            "the goal (plan) or the task id (done, retry)",
+            "o objetivo (plan) ou o id da tarefa (done, retry)"
+        ),
     )
     .verbatim(),
 ];
 
 const ARG_MEMORY: &[ArgSpec] = &[
     ArgSpec::optional(
-        "ação",
+        tx!("action", "ação"),
         ArgKind::MemoryAction,
-        "init, add, search, cite, consolidate; sem ela, mostra tudo",
+        tx!(
+            "init, add, search, cite, consolidate; none shows all",
+            "init, add, search, cite, consolidate; sem ela, mostra tudo"
+        ),
     ),
     ArgSpec::optional(
-        "texto",
+        tx!("text", "texto"),
         ArgKind::Text,
-        "a nota (add), os termos (search) ou o número (cite)",
+        tx!(
+            "the note (add), terms (search) or number (cite)",
+            "a nota (add), os termos (search) ou o número (cite)"
+        ),
     )
     .verbatim(),
 ];
 
 /// O valor que devolve a escolha ao CLI: o perfil deixa de pedir um modelo
 /// ou um nível de esforço.
-pub const DEFAULT_CHOICE: &str = "padrão";
+pub const DEFAULT_CHOICE: Text = tx!("default", "padrão");
 
 /// Os comandos, na ordem em que são listados.
 fn library() -> Vec<Command<Handler>> {
@@ -187,8 +288,14 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "help",
             aliases: &[],
-            summary: "Lista os comandos ou detalha um",
-            details: &["As teclas do CLT estão em outra janela: ?"],
+            summary: tx!(
+                "List commands or detail one",
+                "Lista os comandos ou detalha um"
+            ),
+            details: &[tx!(
+                "CLT's keys are in another window: ?",
+                "As teclas do CLT estão em outra janela: ?"
+            )],
             args: ARG_COMMAND,
             context: Context::Any,
             availability: READY,
@@ -197,10 +304,19 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "create-session",
             aliases: &[],
-            summary: "Cria uma sessão para um projeto",
+            summary: tx!(
+                "Create a session for a project",
+                "Cria uma sessão para um projeto"
+            ),
             details: &[
-                "Abre o formulário de nova sessão, com o nome e o diretório do projeto.",
-                "Sem nome, a sessão fica com o nome da pasta.",
+                tx!(
+                    "Opens the new session form, with the name and project directory.",
+                    "Abre o formulário de nova sessão, com o nome e o diretório do projeto."
+                ),
+                tx!(
+                    "Without a name, the session takes the folder's name.",
+                    "Sem nome, a sessão fica com o nome da pasta."
+                ),
             ],
             args: ARG_SESSION_NAME,
             context: Context::Any,
@@ -210,10 +326,19 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "rename-session",
             aliases: &[],
-            summary: "Renomeia a sessão selecionada",
+            summary: tx!(
+                "Rename the selected session",
+                "Renomeia a sessão selecionada"
+            ),
             details: &[
-                "Com o nome, renomeia na hora; sem ele, abre o formulário.",
-                "Também pela tecla r, com a sessão selecionada.",
+                tx!(
+                    "With a name, renames right away; without it, opens the form.",
+                    "Com o nome, renomeia na hora; sem ele, abre o formulário."
+                ),
+                tx!(
+                    "Also with the r key, with the session selected.",
+                    "Também pela tecla r, com a sessão selecionada."
+                ),
             ],
             args: ARG_SESSION_RENAME,
             context: Context::Session,
@@ -223,10 +348,16 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "remove-session",
             aliases: &[],
-            summary: "Remove uma sessão e os chats dela",
+            summary: tx!(
+                "Remove a session and its chats",
+                "Remove uma sessão e os chats dela"
+            ),
             details: &[
-                "Pede confirmação.",
-                "O diretório do projeto, as branches e os worktrees ficam como estão.",
+                tx!("Asks for confirmation.", "Pede confirmação."),
+                tx!(
+                    "The project directory, branches and worktrees are left as they are.",
+                    "O diretório do projeto, as branches e os worktrees ficam como estão."
+                ),
             ],
             args: ARG_SESSION,
             context: Context::Any,
@@ -236,11 +367,23 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "create-chat",
             aliases: &[],
-            summary: "Cria um chat na sessão selecionada",
+            summary: tx!(
+                "Create a chat in the selected session",
+                "Cria um chat na sessão selecionada"
+            ),
             details: &[
-                "Com o nome, o chat é criado no diretório da sessão.",
-                "Sem o nome, abre o formulário, em que se escolhe branch ou worktree.",
-                "Um chat sem nome usa o título que a primeira aba dá a si mesma.",
+                tx!(
+                    "With a name, the chat is created in the session directory.",
+                    "Com o nome, o chat é criado no diretório da sessão."
+                ),
+                tx!(
+                    "Without it, opens the form, where you pick a branch or worktree.",
+                    "Sem o nome, abre o formulário, em que se escolhe branch ou worktree."
+                ),
+                tx!(
+                    "An unnamed chat uses the title its first tab gives itself.",
+                    "Um chat sem nome usa o título que a primeira aba dá a si mesma."
+                ),
             ],
             args: ARG_CHAT_NAME,
             context: Context::Session,
@@ -248,13 +391,25 @@ fn library() -> Vec<Command<Handler>> {
             handler: create_chat,
         },
         Command {
-            name: "conversa",
+            name: "new-conversation",
             aliases: &[],
-            summary: "Cria uma conversa fora das sessões",
+            summary: tx!(
+                "Create a conversation outside sessions",
+                "Cria uma conversa fora das sessões"
+            ),
             details: &[
-                "A conversa fica no grupo Conversas, no fim da barra lateral.",
-                "Não é de nenhum projeto: os agentes rodam em ~/.clt/conversas.",
-                "Sem nome, ela usa o primeiro prompt como nome.",
+                tx!(
+                    "It goes in the Conversations group, at the bottom of the sidebar.",
+                    "A conversa fica no grupo Conversas, no fim da barra lateral."
+                ),
+                tx!(
+                    "It belongs to no project: agents run in ~/.clt/conversas.",
+                    "Não é de nenhum projeto: os agentes rodam em ~/.clt/conversas."
+                ),
+                tx!(
+                    "Without a name, it uses the first prompt as its name.",
+                    "Sem nome, ela usa o primeiro prompt como nome."
+                ),
             ],
             args: ARG_CHAT_NAME,
             context: Context::Any,
@@ -264,12 +419,24 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "rename-chat",
             aliases: &[],
-            summary: "Renomeia o chat selecionado",
+            summary: tx!("Rename the selected chat", "Renomeia o chat selecionado"),
             details: &[
-                "Com o nome, renomeia na hora; sem ele, abre o formulário.",
-                "O nome escolhido fica fixo: deixa de acompanhar a primeira aba.",
-                "No formulário, apagar o nome devolve o chat ao nome automático.",
-                "Também pela tecla r, com o chat selecionado.",
+                tx!(
+                    "With a name, renames right away; without it, opens the form.",
+                    "Com o nome, renomeia na hora; sem ele, abre o formulário."
+                ),
+                tx!(
+                    "The chosen name is fixed: it stops following the first tab.",
+                    "O nome escolhido fica fixo: deixa de acompanhar a primeira aba."
+                ),
+                tx!(
+                    "In the form, clearing the name restores the automatic one.",
+                    "No formulário, apagar o nome devolve o chat ao nome automático."
+                ),
+                tx!(
+                    "Also with the r key, with the chat selected.",
+                    "Também pela tecla r, com o chat selecionado."
+                ),
             ],
             args: ARG_CHAT_RENAME,
             context: Context::Chat,
@@ -279,10 +446,13 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "remove-chat",
             aliases: &[],
-            summary: "Remove um chat",
+            summary: tx!("Remove a chat", "Remove um chat"),
             details: &[
-                "Pede confirmação.",
-                "Os arquivos do projeto, as branches e os worktrees ficam como estão.",
+                tx!("Asks for confirmation.", "Pede confirmação."),
+                tx!(
+                    "Project files, branches and worktrees are left as they are.",
+                    "Os arquivos do projeto, as branches e os worktrees ficam como estão."
+                ),
             ],
             args: ARG_CHAT,
             context: Context::Any,
@@ -292,8 +462,11 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "create-agent",
             aliases: &[],
-            summary: "Cria um perfil de agente",
-            details: &["Abre o formulário de perfil; nele se escolhem o CLI, o modelo e o resto."],
+            summary: tx!("Create an agent profile", "Cria um perfil de agente"),
+            details: &[tx!(
+                "Opens the profile form, where you pick the CLI, model and the rest.",
+                "Abre o formulário de perfil; nele se escolhem o CLI, o modelo e o resto."
+            )],
             args: ARG_PROFILE_NAME,
             context: Context::Any,
             availability: READY,
@@ -302,8 +475,11 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "edit-agent",
             aliases: &[],
-            summary: "Edita um perfil de agente",
-            details: &["As abas já abertas com o perfil não mudam: vale para as próximas."],
+            summary: tx!("Edit an agent profile", "Edita um perfil de agente"),
+            details: &[tx!(
+                "Tabs already open with the profile don't change; new ones do.",
+                "As abas já abertas com o perfil não mudam: vale para as próximas."
+            )],
             args: ARG_PROFILE,
             context: Context::Any,
             availability: READY,
@@ -312,10 +488,13 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "remove-agent",
             aliases: &[],
-            summary: "Remove um perfil de agente",
+            summary: tx!("Remove an agent profile", "Remove um perfil de agente"),
             details: &[
-                "Pede confirmação.",
-                "As abas abertas com o perfil continuam; nada muda no CLI.",
+                tx!("Asks for confirmation.", "Pede confirmação."),
+                tx!(
+                    "Tabs open with the profile stay; nothing changes in the CLI.",
+                    "As abas abertas com o perfil continuam; nada muda no CLI."
+                ),
             ],
             args: ARG_PROFILE,
             context: Context::Any,
@@ -323,10 +502,103 @@ fn library() -> Vec<Command<Handler>> {
             handler: remove_agent,
         },
         Command {
+            name: "create-role",
+            aliases: &[],
+            summary: tx!(
+                "Create a role with its prompt",
+                "Cria uma role com o prompt"
+            ),
+            details: &[
+                tx!(
+                    "A role is a name and instructions, not tied to a model: the same",
+                    "Uma role é um nome e instruções, sem modelo: a mesma role serve"
+                ),
+                tx!(
+                    "role works for a Claude, a Codex or an Antigravity agent.",
+                    "a um agente do Claude, do Codex ou do Antigravity."
+                ),
+            ],
+            args: ARG_ROLE_NAME,
+            context: Context::Any,
+            availability: READY,
+            handler: roles::create,
+        },
+        Command {
+            name: "edit-role",
+            aliases: &[],
+            summary: tx!("Edit a role", "Edita uma role"),
+            details: &[
+                tx!(
+                    "Agents with the role get the new text the next time they open.",
+                    "Os agentes com a role recebem o texto novo na próxima abertura."
+                ),
+                tx!(
+                    "In a role that comes with CLT, clearing the text restores it.",
+                    "Numa role que vem com o CLT, apagar o texto devolve o original."
+                ),
+            ],
+            args: ARG_ROLE,
+            context: Context::Any,
+            availability: READY,
+            handler: roles::edit,
+        },
+        Command {
+            name: "remove-role",
+            aliases: &[],
+            summary: tx!("Remove a role", "Remove uma role"),
+            details: &[
+                tx!("Asks for confirmation.", "Pede confirmação."),
+                tx!(
+                    "Agents that had it keep only its name.",
+                    "Os agentes que a tinham ficam só com o nome dela."
+                ),
+            ],
+            args: ARG_ROLE,
+            context: Context::Any,
+            availability: READY,
+            handler: roles::remove,
+        },
+        Command {
+            name: "list-roles",
+            aliases: &[],
+            summary: tx!("Show the roles", "Mostra as roles"),
+            details: &[],
+            args: &[],
+            context: Context::Any,
+            availability: READY,
+            handler: roles::list,
+        },
+        Command {
+            name: "role",
+            aliases: &[],
+            summary: tx!("Give the agent a role", "Dá uma role ao agente"),
+            details: &[
+                tx!(
+                    "For CLT chat tabs: the agent takes the role from the next",
+                    "Vale para abas de chat do CLT: o agente assume a role a partir"
+                ),
+                tx!(
+                    "prompt on, in this conversation only. The profile stays as is.",
+                    "do próximo prompt, só nesta conversa. O perfil não muda."
+                ),
+                tx!("/role none takes it away.", "/role nenhuma tira a role."),
+            ],
+            args: ARG_ROLE_CHOICE,
+            context: Context::Agent,
+            availability: READY,
+            handler: roles::assign,
+        },
+        Command {
             name: "add-agent",
             aliases: &[],
-            summary: "Abre um agente no chat selecionado",
-            details: &["O mesmo perfil pode ser aberto mais de uma vez no chat."],
+            summary: tx!(
+                "Open an agent in the selected chat",
+                "Abre um agente no chat selecionado"
+            ),
+            details: &[tx!(
+                "The same profile can be opened more than once in a chat.",
+                "O mesmo perfil pode ser aberto mais de uma vez no chat."
+            )],
             args: ARG_PROFILE_TO_OPEN,
             context: Context::Chat,
             availability: READY,
@@ -335,11 +607,17 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "stop-agent",
             aliases: &[],
-            summary: "Encerra o agente de uma aba",
+            summary: tx!("Stop a tab's agent", "Encerra o agente de uma aba"),
             details: &[
-                "Pede confirmação.",
-                "O processo é encerrado e a aba fica aberta, com o que já estava na tela.",
-                "Para fechar a aba: /close-tab.",
+                tx!("Asks for confirmation.", "Pede confirmação."),
+                tx!(
+                    "The process ends and the tab stays open, with what was on screen.",
+                    "O processo é encerrado e a aba fica aberta, com o que já estava na tela."
+                ),
+                tx!(
+                    "To close the tab: /close-tab.",
+                    "Para fechar a aba: /close-tab."
+                ),
             ],
             args: ARG_TAB,
             context: Context::Tab,
@@ -349,11 +627,23 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "image",
             aliases: &[],
-            summary: "Anexa uma imagem ao prompt",
+            summary: tx!(
+                "Attach an image to the prompt",
+                "Anexa uma imagem ao prompt"
+            ),
             details: &[
-                "Põe [imagem: caminho] na área de entrada; escreva o pedido e",
-                "envie. PNG, JPEG, GIF ou WebP, até 5 MB. Vale também colar ou",
-                "arrastar o arquivo para o terminal, em uma aba de chat.",
+                tx!(
+                    "Adds [imagem: path] to the input area; write your request and",
+                    "Põe [imagem: caminho] na área de entrada; escreva o pedido e"
+                ),
+                tx!(
+                    "send it. PNG, JPEG, GIF or WebP, up to 5 MB. You can also paste",
+                    "envie. PNG, JPEG, GIF ou WebP, até 5 MB. Vale também colar ou"
+                ),
+                tx!(
+                    "or drag the file into the terminal, in a chat tab.",
+                    "arrastar o arquivo para o terminal, em uma aba de chat."
+                ),
             ],
             args: ARG_IMAGE,
             context: Context::Chat,
@@ -363,12 +653,27 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "resume-agent",
             aliases: &[],
-            summary: "Retoma uma conversa guardada pelo CLI",
+            summary: tx!(
+                "Resume a conversation saved by the CLI",
+                "Retoma uma conversa guardada pelo CLI"
+            ),
             details: &[
-                "Em uma aba guardada, ou de um agente que já encerrou, retoma a",
-                "conversa dela no lugar, pelo identificador quando o CLT o conhece.",
-                "Com um perfil, ou em uma aba em execução, abre uma aba nova e pede",
-                "ao CLI a conversa mais recente que ele guardou; qual, ele decide.",
+                tx!(
+                    "In a saved tab, or one whose agent has ended, resumes its",
+                    "Em uma aba guardada, ou de um agente que já encerrou, retoma a"
+                ),
+                tx!(
+                    "conversation in place, by its identifier when CLT knows it.",
+                    "conversa dela no lugar, pelo identificador quando o CLT o conhece."
+                ),
+                tx!(
+                    "With a profile, or in a running tab, opens a new tab and asks",
+                    "Com um perfil, ou em uma aba em execução, abre uma aba nova e pede"
+                ),
+                tx!(
+                    "the CLI for its most recent saved conversation; it picks which.",
+                    "ao CLI a conversa mais recente que ele guardou; qual, ele decide."
+                ),
             ],
             args: ARG_PROFILE,
             context: Context::Chat,
@@ -378,8 +683,12 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "list-agents",
             aliases: &[],
-            summary: "Mostra os agentes abertos e os perfis",
+            summary: tx!(
+                "Show open agents and profiles",
+                "Mostra os agentes abertos e os perfis"
+            ),
             details: &[],
+
             args: &[],
             context: Context::Any,
             availability: READY,
@@ -388,8 +697,12 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "create-terminal",
             aliases: &[],
-            summary: "Abre um shell no chat selecionado",
+            summary: tx!(
+                "Open a shell in the selected chat",
+                "Abre um shell no chat selecionado"
+            ),
             details: &[],
+
             args: &[],
             context: Context::Chat,
             availability: READY,
@@ -398,10 +711,16 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "close-tab",
             aliases: &[],
-            summary: "Fecha uma aba",
+            summary: tx!("Close a tab", "Fecha uma aba"),
             details: &[
-                "Vale para qualquer aba, de agente ou de shell.",
-                "Com o processo em execução, pede confirmação.",
+                tx!(
+                    "Works on any tab, agent or shell.",
+                    "Vale para qualquer aba, de agente ou de shell."
+                ),
+                tx!(
+                    "With the process running, asks for confirmation.",
+                    "Com o processo em execução, pede confirmação."
+                ),
             ],
             args: ARG_TAB,
             context: Context::Tab,
@@ -411,19 +730,55 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "model",
             aliases: &[],
-            summary: "Escolhe o modelo e o esforço do agente",
+            summary: tx!(
+                "Choose the agent's model and effort",
+                "Escolhe o modelo e o esforço do agente"
+            ),
             details: &[
-                "Muda o modelo e o esforço de raciocínio do agente da aba ativa.",
-                "Escolhido o modelo, a lista seguinte é a dos níveis de esforço",
-                "que ele aceita; Esc fica só com o modelo.",
-                "/model atual <nível> muda só o esforço.",
-                "No chat do CLT vale na hora, e fica no perfil. No terminal, muda",
-                "o perfil e vale a partir da próxima abertura: /resume-agent",
-                "abre outra aba, já com a escolha nova, continuando a conversa.",
-                "Sem o nome, mostra os modelos que o próprio CLI diz oferecer.",
-                "/model padrão devolve a escolha ao CLI.",
-                "Para trocar na conversa em andamento, use o comando do CLI:",
-                "//model, no prompt, envia /model ao agente.",
+                tx!(
+                    "Changes the model and reasoning effort of the active tab's agent.",
+                    "Muda o modelo e o esforço de raciocínio do agente da aba ativa."
+                ),
+                tx!(
+                    "After you pick a model, the next list shows the effort levels",
+                    "Escolhido o modelo, a lista seguinte é a dos níveis de esforço"
+                ),
+                tx!(
+                    "it accepts; Esc keeps just the model.",
+                    "que ele aceita; Esc fica só com o modelo."
+                ),
+                tx!(
+                    "/model current <level> changes only the effort.",
+                    "/model atual <nível> muda só o esforço."
+                ),
+                tx!(
+                    "In a CLT chat it applies now and is saved. In a terminal, it",
+                    "No chat do CLT vale na hora, e fica no perfil. No terminal, muda"
+                ),
+                tx!(
+                    "changes the profile and applies next time: /resume-agent",
+                    "o perfil e vale a partir da próxima abertura: /resume-agent"
+                ),
+                tx!(
+                    "opens another tab with the new choice, continuing the chat.",
+                    "abre outra aba, já com a escolha nova, continuando a conversa."
+                ),
+                tx!(
+                    "Without a name, shows the models the CLI says it offers.",
+                    "Sem o nome, mostra os modelos que o próprio CLI diz oferecer."
+                ),
+                tx!(
+                    "/model default hands the choice back to the CLI.",
+                    "/model padrão devolve a escolha ao CLI."
+                ),
+                tx!(
+                    "To switch in the ongoing conversation, use the CLI's command:",
+                    "Para trocar na conversa em andamento, use o comando do CLI:"
+                ),
+                tx!(
+                    "//model, in the prompt, sends /model to the agent.",
+                    "//model, no prompt, envia /model ao agente."
+                ),
             ],
             args: ARG_MODEL,
             context: Context::Agent,
@@ -431,15 +786,30 @@ fn library() -> Vec<Command<Handler>> {
             handler: model,
         },
         Command {
-            name: "modo",
+            name: "mode",
             aliases: &[],
-            summary: "Permissões do agente",
+            summary: tx!("Agent permissions", "Permissões do agente"),
             details: &[
-                "Vale para abas de chat do CLT: troca, na conversa em andamento,",
-                "o modo que o agente oferece (quanto ele pergunta antes de agir,",
-                "ou só planejar). Sem o modo, mostra os que o agente oferece.",
-                "A escolha vale só para esta conversa: o CLT nunca muda o modo",
-                "por conta própria, nem o guarda no perfil.",
+                tx!(
+                    "For CLT chat tabs: switches, in the ongoing conversation,",
+                    "Vale para abas de chat do CLT: troca, na conversa em andamento,"
+                ),
+                tx!(
+                    "the mode the agent offers (how much it asks before acting,",
+                    "o modo que o agente oferece (quanto ele pergunta antes de agir,"
+                ),
+                tx!(
+                    "or plan only). Without a mode, shows what the agent offers.",
+                    "ou só planejar). Sem o modo, mostra os que o agente oferece."
+                ),
+                tx!(
+                    "The choice is only for this conversation: CLT never changes the",
+                    "A escolha vale só para esta conversa: o CLT nunca muda o modo"
+                ),
+                tx!(
+                    "mode on its own, nor saves it in the profile.",
+                    "por conta própria, nem o guarda no perfil."
+                ),
             ],
             args: ARG_MODE,
             context: Context::Agent,
@@ -447,13 +817,22 @@ fn library() -> Vec<Command<Handler>> {
             handler: mode,
         },
         Command {
-            name: "copiar",
+            name: "copy",
             aliases: &[],
-            summary: "Copia a resposta do agente",
+            summary: tx!("Copy the agent's answer", "Copia a resposta do agente"),
             details: &[
-                "Copia o último bloco de código da última resposta (ou ela",
-                "inteira, se não há bloco). /copiar tudo copia a resposta;",
-                "/copiar 2, o segundo bloco. O mesmo que Ctrl+Y no chat.",
+                tx!(
+                    "Copies the last code block of the latest answer (or the whole",
+                    "Copia o último bloco de código da última resposta (ou ela"
+                ),
+                tx!(
+                    "answer if there's no block). /copy all copies the answer;",
+                    "inteira, se não há bloco). /copy tudo copia a resposta;"
+                ),
+                tx!(
+                    "/copy 2, the second block. Same as Ctrl+Y in the chat.",
+                    "/copy 2, o segundo bloco. O mesmo que Ctrl+Y no chat."
+                ),
             ],
             args: ARG_COPY,
             context: Context::AgentTab,
@@ -463,11 +842,23 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "diff",
             aliases: &[],
-            summary: "Arquivos mudados na pasta do chat",
+            summary: tx!(
+                "Files changed in the chat folder",
+                "Arquivos mudados na pasta do chat"
+            ),
             details: &[
-                "Os arquivos mudados desde o último commit, na pasta do chat (o",
-                "worktree dele, se houver), com as linhas a mais e a menos.",
-                "/diff <arquivo> mostra as mudanças de um deles. Só lê.",
+                tx!(
+                    "Files changed since the last commit, in the chat folder (its",
+                    "Os arquivos mudados desde o último commit, na pasta do chat (o"
+                ),
+                tx!(
+                    "worktree, if any), with lines added and removed.",
+                    "worktree dele, se houver), com as linhas a mais e a menos."
+                ),
+                tx!(
+                    "Opens a panel on the right; Enter shows one file. Read-only.",
+                    "Abre um painel à direita; Enter mostra um arquivo. Só lê."
+                ),
             ],
             args: ARG_DIFF,
             context: Context::Chat,
@@ -475,16 +866,56 @@ fn library() -> Vec<Command<Handler>> {
             handler: diff,
         },
         Command {
+            name: "files",
+            aliases: &[],
+            summary: tx!("Browse the chat folder", "Navega pela pasta do chat"),
+            details: &[
+                tx!(
+                    "Opens a panel on the right with the folders and files of the chat",
+                    "Abre um painel à direita com as pastas e os arquivos da pasta do"
+                ),
+                tx!(
+                    "folder. A text file opens in an editor: Ctrl+S saves it.",
+                    "chat. Um arquivo de texto abre no editor: Ctrl+S grava."
+                ),
+            ],
+            args: &[],
+            context: Context::Chat,
+            availability: READY,
+            handler: files,
+        },
+        Command {
             name: "usage",
             aliases: &[],
-            summary: "Mostra o uso e o contexto dos agentes",
+            summary: tx!(
+                "Show agents' usage and context",
+                "Mostra o uso e o contexto dos agentes"
+            ),
             details: &[
-                "Do agente da aba ativa: modelo, tokens, contexto, limites da",
-                "assinatura e o uso local de processador e memória.",
-                "Dos demais agentes abertos: um resumo.",
-                "Traz também o que o CLT pediu ao CLI ao abrir o agente: as",
-                "instruções do perfil e o aviso da memória do projeto.",
-                "Só aparece o que o próprio CLI informa; o resto fica N/D.",
+                tx!(
+                    "For the active tab's agent: model, tokens, context, subscription",
+                    "Do agente da aba ativa: modelo, tokens, contexto, limites da"
+                ),
+                tx!(
+                    "limits and local processor and memory use.",
+                    "assinatura e o uso local de processador e memória."
+                ),
+                tx!(
+                    "For other open agents: a summary.",
+                    "Dos demais agentes abertos: um resumo."
+                ),
+                tx!(
+                    "Also shows what CLT asked the CLI when opening the agent: the",
+                    "Traz também o que o CLT pediu ao CLI ao abrir o agente: as"
+                ),
+                tx!(
+                    "profile instructions and the project memory notice.",
+                    "instruções do perfil e o aviso da memória do projeto."
+                ),
+                tx!(
+                    "Only what the CLI reports is shown; the rest is N/D.",
+                    "Só aparece o que o próprio CLI informa; o resto fica N/D."
+                ),
             ],
             args: &[],
             context: Context::Any,
@@ -494,18 +925,48 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "memory",
             aliases: &[],
-            summary: "Memória compartilhada do projeto",
+            summary: tx!("Shared project memory", "Memória compartilhada do projeto"),
             details: &[
-                "A memória são arquivos Markdown em .clt/memory, no diretório da",
-                "sessão. Sem argumentos, mostra os arquivos e o que os agentes recebem.",
-                "init cria os seis arquivos iniciais; nunca altera um que existe.",
-                "add <texto> acrescenta uma nota datada a KNOWLEDGE.md.",
-                "search <termos> procura nas seções, sem enviar nada a nenhum agente.",
-                "cite <n> põe no prompt a referência ao resultado n da busca.",
-                "consolidate põe no prompt o pedido para o agente registrar o que",
-                "o chat produziu; quem envia é você.",
-                "Ao abrir um agente, o CLT só avisa onde a memória está: o conteúdo",
-                "é lido pelo agente quando ele precisa (memory.notice, em /settings).",
+                tx!(
+                    "Memory is Markdown files in .clt/memory, in the session",
+                    "A memória são arquivos Markdown em .clt/memory, no diretório da"
+                ),
+                tx!(
+                    "directory. With no arguments, shows files and what agents get.",
+                    "sessão. Sem argumentos, mostra os arquivos e o que os agentes recebem."
+                ),
+                tx!(
+                    "init creates the six starter files; never changes existing ones.",
+                    "init cria os seis arquivos iniciais; nunca altera um que existe."
+                ),
+                tx!(
+                    "add <text> appends a dated note to KNOWLEDGE.md.",
+                    "add <texto> acrescenta uma nota datada a KNOWLEDGE.md."
+                ),
+                tx!(
+                    "search <terms> looks through sections, sending agents nothing.",
+                    "search <termos> procura nas seções, sem enviar nada a nenhum agente."
+                ),
+                tx!(
+                    "cite <n> puts a reference to search result n in the prompt.",
+                    "cite <n> põe no prompt a referência ao resultado n da busca."
+                ),
+                tx!(
+                    "consolidate puts in the prompt a request for the agent to record",
+                    "consolidate põe no prompt o pedido para o agente registrar o que"
+                ),
+                tx!(
+                    "what the chat produced; you send it.",
+                    "o chat produziu; quem envia é você."
+                ),
+                tx!(
+                    "When opening an agent, CLT only says where memory is: the agent",
+                    "Ao abrir um agente, o CLT só avisa onde a memória está: o conteúdo"
+                ),
+                tx!(
+                    "reads the content when needed (memory.notice, in /settings).",
+                    "é lido pelo agente quando ele precisa (memory.notice, em /settings)."
+                ),
             ],
             args: ARG_MEMORY,
             context: Context::Session,
@@ -515,13 +976,25 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "clear",
             aliases: &[],
-            summary: "Limpa o contexto do agente",
+            summary: tx!("Clear the agent's context", "Limpa o contexto do agente"),
             details: &[
-                "Encerra o agente da aba ativa e abre outro na mesma aba, pelo mesmo",
-                "perfil, com uma conversa nova. Pede confirmação.",
-                "A conversa anterior continua onde o CLI a guarda; a memória do",
-                "projeto não muda.",
-                "Para o comando de limpar do próprio CLI, sem reiniciar: //clear.",
+                tx!(
+                    "Ends the active tab's agent and opens another in the same tab,",
+                    "Encerra o agente da aba ativa e abre outro na mesma aba, pelo mesmo"
+                ),
+                tx!(
+                    "same profile, new conversation. Asks for confirmation.",
+                    "perfil, com uma conversa nova. Pede confirmação."
+                ),
+                tx!(
+                    "The previous conversation stays where the CLI keeps it; the",
+                    "A conversa anterior continua onde o CLI a guarda; a memória do"
+                ),
+                tx!("project memory doesn't change.", "projeto não muda."),
+                tx!(
+                    "For the CLI's own clear command, without restarting: //clear.",
+                    "Para o comando de limpar do próprio CLI, sem reiniciar: //clear."
+                ),
             ],
             args: &[],
             context: Context::AgentTab,
@@ -531,36 +1004,119 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "team",
             aliases: &[],
-            summary: "Plano de equipe: um agente por tarefa",
+            summary: tx!(
+                "Team of agents: roles, work and plans",
+                "Equipe de agentes: roles, trabalho e planos"
+            ),
             details: &[
-                "O plano é o arquivo .clt/chats/<chat>/plan.toml, no diretório do chat:",
-                "uma lista de tarefas, cada uma com um perfil de agente e, se for o",
-                "caso, as tarefas de que depende. Sem argumentos, mostra o plano, o que",
-                "há de errado nele e a execução em andamento.",
-                "init cria o arquivo com um modelo; plan <objetivo> põe no prompt o",
-                "pedido para um agente escrevê-lo (quem envia é você).",
-                "run confere o plano e pede confirmação; depois, cada tarefa abre um",
-                "agente em uma aba do chat, recebe o pedido quando o agente informa que",
-                "está pronto e termina quando ele escreve o arquivo de resultado.",
-                "cancel encerra a execução e os agentes dela. done <tarefa> dá uma",
-                "tarefa por concluída; retry <tarefa> abre outro agente para uma que",
-                "falhou.",
-                "O CLT não responde a pedidos de aprovação nem acrescenta permissões:",
-                "valem as do perfil de cada agente (limites em /settings: team.*).",
+                tx!(
+                    "on chooses this project's team: the roles, the agent of each one",
+                    "on escolhe a equipe deste projeto: as roles, o agente de cada uma"
+                ),
+                tx!(
+                    "and what each one does here; TechLead always takes part. It is",
+                    "e o que cada uma faz aqui; a TechLead sempre participa. Fica em"
+                ),
+                tx!(
+                    "kept in the project's .clt. Requires two or more agents.",
+                    ".clt, no projeto. Requer dois ou mais agentes cadastrados."
+                ),
+                tx!(
+                    "With it on, talk normally in the chat. When the request is ready,",
+                    "Com ela ligada, converse normalmente no chat. Com o pedido pronto,"
+                ),
+                tx!(
+                    "CLT asks you to confirm and hands it to TechLead, who divides it",
+                    "o CLT pede a sua confirmação e o entrega à TechLead, que o divide"
+                ),
+                tx!(
+                    "among the others; each one works in a tab, where you can talk to it.",
+                    "entre os demais; cada um trabalha em uma aba, onde você fala com ele."
+                ),
+                tx!(
+                    "start hands it over or continues; cancel pauses; chat-off turns the",
+                    "start entrega ou continua; cancel põe em pausa; chat-off desliga a"
+                ),
+                tx!("team off in this chat only.", "equipe só neste chat."),
+                tx!(
+                    "The plan is .clt/chats/<chat>/plan.toml, in the chat directory:",
+                    "O plano é o arquivo .clt/chats/<chat>/plan.toml, no diretório do chat:"
+                ),
+                tx!(
+                    "a list of tasks, each with a role (or profile) and, if needed,",
+                    "uma lista de tarefas, cada uma com uma role (ou perfil) e, se for o"
+                ),
+                tx!(
+                    "the tasks it depends on. With no arguments, shows the plan, what",
+                    "caso, as tarefas de que depende. Sem argumentos, mostra o plano, o que"
+                ),
+                tx!(
+                    "is wrong with it and the current run.",
+                    "há de errado nele e a execução em andamento."
+                ),
+                tx!(
+                    "init creates the file from a template; plan <goal> puts in the",
+                    "init cria o arquivo com um modelo; plan <objetivo> põe no prompt o"
+                ),
+                tx!(
+                    "prompt a request for an agent to write it (you send it).",
+                    "pedido para um agente escrevê-lo (quem envia é você)."
+                ),
+                tx!(
+                    "run checks the plan and asks to confirm; then each task opens an",
+                    "run confere o plano e pede confirmação; depois, cada tarefa abre um"
+                ),
+                tx!(
+                    "agent in a chat tab, gets its request when the agent says it is",
+                    "agente em uma aba do chat, recebe o pedido quando o agente informa que"
+                ),
+                tx!(
+                    "ready and finishes when it writes the result file.",
+                    "está pronto e termina quando ele escreve o arquivo de resultado."
+                ),
+                tx!(
+                    "cancel ends the run and its agents. done <task> marks a task",
+                    "cancel encerra a execução e os agentes dela. done <tarefa> dá uma"
+                ),
+                tx!(
+                    "as complete; retry <task> opens another agent for one that",
+                    "tarefa por concluída; retry <tarefa> abre outro agente para uma que"
+                ),
+                tx!("failed.", "falhou."),
+                tx!(
+                    "CLT doesn't answer approval requests or add permissions: each",
+                    "O CLT não responde a pedidos de aprovação nem acrescenta permissões:"
+                ),
+                tx!(
+                    "agent's profile applies (limits in /settings: team.*).",
+                    "valem as do perfil de cada agente (limites em /settings: team.*)."
+                ),
             ],
             args: ARG_TEAM,
-            context: Context::Chat,
+            context: Context::Team,
             availability: READY,
             handler: team,
         },
         Command {
             name: "settings",
             aliases: &[],
-            summary: "Mostra ou muda as configurações do CLT",
+            summary: tx!(
+                "Show or change CLT settings",
+                "Mostra ou muda as configurações do CLT"
+            ),
             details: &[
-                "Sem argumentos, mostra cada configuração, o valor e de onde ele vem.",
-                "Com a chave e um valor, guarda a mudança; com padrão, a desfaz.",
-                "O que o config.toml define só muda no arquivo: o CLT não o altera.",
+                tx!(
+                    "With no arguments, shows each setting, its value and source.",
+                    "Sem argumentos, mostra cada configuração, o valor e de onde ele vem."
+                ),
+                tx!(
+                    "With a key and a value, saves the change; default undoes it.",
+                    "Com a chave e um valor, guarda a mudança; com padrão, a desfaz."
+                ),
+                tx!(
+                    "What config.toml sets only changes in the file: CLT never edits it.",
+                    "O que o config.toml define só muda no arquivo: o CLT não o altera."
+                ),
             ],
             args: ARG_SETTING,
             context: Context::Any,
@@ -570,13 +1126,31 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "default-agent",
             aliases: &[],
-            summary: "Define o agente padrão dos chats sem abas",
+            summary: tx!(
+                "Set the default agent for chats without tabs",
+                "Define o agente padrão dos chats sem abas"
+            ),
             details: &[
-                "Em um chat sem abas, o prompt escrito na área de entrada abre o agente",
-                "padrão e segue para ele; Tab, ali, troca o agente só daquela vez.",
-                "Com o nome de um perfil, ele passa a ser o padrão; com nenhum, volta",
-                "a valer o primeiro perfil cujo CLI está instalado.",
-                "Sem argumentos, diz qual é o padrão.",
+                tx!(
+                    "In a chat without tabs, a prompt typed in the input opens the",
+                    "Em um chat sem abas, o prompt escrito na área de entrada abre o agente"
+                ),
+                tx!(
+                    "default agent and goes to it; Tab there switches it that once.",
+                    "padrão e segue para ele; Tab, ali, troca o agente só daquela vez."
+                ),
+                tx!(
+                    "With a profile name, it becomes the default; with none, the",
+                    "Com o nome de um perfil, ele passa a ser o padrão; com nenhum, volta"
+                ),
+                tx!(
+                    "first profile whose CLI is installed applies again.",
+                    "a valer o primeiro perfil cujo CLI está instalado."
+                ),
+                tx!(
+                    "With no arguments, says which is the default.",
+                    "Sem argumentos, diz qual é o padrão."
+                ),
             ],
             args: ARG_DEFAULT_AGENT,
             context: Context::Any,
@@ -586,8 +1160,11 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "quit",
             aliases: &[],
-            summary: "Sai do CLT",
-            details: &["Com processos em execução, pede confirmação."],
+            summary: tx!("Quit CLT", "Sai do CLT"),
+            details: &[tx!(
+                "With processes running, asks for confirmation.",
+                "Com processos em execução, pede confirmação."
+            )],
             args: &[],
             context: Context::Any,
             availability: READY,
@@ -618,12 +1195,12 @@ pub fn registry() -> &'static Registry<Handler> {
 
 fn help(app: &mut App, args: &[String]) -> Result<(), String> {
     let (title, lines) = match args.first() {
-        None => ("Comandos".to_string(), library_lines(app)),
+        None => (tr!("Commands", "Comandos").to_string(), library_lines(app)),
         Some(name) => {
             let name = name.trim_start_matches('/');
             let command = registry()
                 .find(name)
-                .ok_or_else(|| format!("comando desconhecido: /{name}"))?;
+                .ok_or_else(|| trf!("unknown command: /{name}", "comando desconhecido: /{name}"))?;
             (format!("/{}", command.name), command_lines(command))
         }
     };
@@ -644,7 +1221,10 @@ fn rename_session(app: &mut App, args: &[String]) -> Result<(), String> {
     let session = app
         .selected_session()
         .filter(|session| !app.is_talks(session.id))
-        .ok_or("selecione a sessão a renomear")?;
+        .ok_or(tr!(
+            "select the session to rename",
+            "selecione a sessão a renomear"
+        ))?;
     let id = session.id;
     match args.first() {
         None => {
@@ -654,7 +1234,10 @@ fn rename_session(app: &mut App, args: &[String]) -> Result<(), String> {
         Some(name) => {
             let name = validate_name(name).map_err(|error| error.to_string())?;
             app.rename_session(id, &name)?;
-            app.notify(format!("sessão renomeada: {name}"), NoticeLevel::Info);
+            app.notify(
+                trf!("session renamed: {name}", "sessão renomeada: {name}"),
+                NoticeLevel::Info,
+            );
         }
     }
     Ok(())
@@ -663,13 +1246,17 @@ fn rename_session(app: &mut App, args: &[String]) -> Result<(), String> {
 fn remove_session(app: &mut App, args: &[String]) -> Result<(), String> {
     let id = match args.first() {
         Some(name) => app.session_named(name)?,
-        None => app
-            .selected_session()
-            .map(|session| session.id)
-            .ok_or("nenhuma sessão selecionada: /remove-session <sessão>")?,
+        None => app.selected_session().map(|session| session.id).ok_or(tr!(
+            "no session selected: /remove-session <session>",
+            "nenhuma sessão selecionada: /remove-session <sessão>"
+        ))?,
     };
     if app.is_talks(id) {
-        return Err("selecione a sessão a remover".into());
+        return Err(tr!(
+            "select the session to remove",
+            "selecione a sessão a remover"
+        )
+        .into());
     }
     app.set_overlay(Overlay::Confirm(Confirm::RemoveSession(id)));
     Ok(())
@@ -680,14 +1267,19 @@ fn create_chat(app: &mut App, args: &[String]) -> Result<(), String> {
         app.open_chat_form();
         return Ok(());
     };
-    let session = app
-        .selected_session()
-        .map(|session| session.id)
-        .ok_or("selecione uma sessão para criar o chat")?;
+    let session = app.selected_session().map(|session| session.id).ok_or(tr!(
+        "select a session to create the chat in",
+        "selecione uma sessão para criar o chat"
+    ))?;
     let name = validate_name(name).map_err(|error| error.to_string())?;
     app.create_chat(session, name, false, Workplace::CurrentDir)?;
     if let Some(chat) = app.selected_chat() {
-        let text = format!("chat {:02} · {} criado", chat.id(), chat.name());
+        let text = trf!(
+            "chat {:02} · {} created",
+            "chat {:02} · {} criado",
+            chat.id(),
+            chat.name()
+        );
         app.notify(text, NoticeLevel::Info);
     }
     Ok(())
@@ -703,7 +1295,10 @@ fn new_talk(app: &mut App, args: &[String]) -> Result<(), String> {
 }
 
 fn rename_chat(app: &mut App, args: &[String]) -> Result<(), String> {
-    let chat = app.selected_chat().ok_or("selecione o chat a renomear")?;
+    let chat = app.selected_chat().ok_or(tr!(
+        "select the chat to rename",
+        "selecione o chat a renomear"
+    ))?;
     let id = chat.id();
     match args.first() {
         None => {
@@ -713,7 +1308,13 @@ fn rename_chat(app: &mut App, args: &[String]) -> Result<(), String> {
         Some(name) => {
             let name = validate_name(name).map_err(|error| error.to_string())?;
             app.rename_chat(id, Some(&name))?;
-            app.notify(format!("chat {id:02} renomeado: {name}"), NoticeLevel::Info);
+            app.notify(
+                trf!(
+                    "chat {id:02} renamed: {name}",
+                    "chat {id:02} renomeado: {name}"
+                ),
+                NoticeLevel::Info,
+            );
         }
     }
     Ok(())
@@ -722,10 +1323,10 @@ fn rename_chat(app: &mut App, args: &[String]) -> Result<(), String> {
 fn remove_chat(app: &mut App, args: &[String]) -> Result<(), String> {
     let id = match args.first() {
         Some(number) => app.chat_numbered(number)?,
-        None => app
-            .selected_chat()
-            .map(super::Chat::id)
-            .ok_or("nenhum chat selecionado: /remove-chat <número>")?,
+        None => app.selected_chat().map(super::Chat::id).ok_or(tr!(
+            "no chat selected: /remove-chat <number>",
+            "nenhum chat selecionado: /remove-chat <número>"
+        ))?,
     };
     app.set_overlay(Overlay::Confirm(Confirm::RemoveChat(id)));
     Ok(())
@@ -747,18 +1348,21 @@ fn create_agent(app: &mut App, args: &[String]) -> Result<(), String> {
 }
 
 fn edit_agent(app: &mut App, args: &[String]) -> Result<(), String> {
-    let id = app.profile_or_active(args, "/edit-agent <perfil>")?;
-    let form = app
-        .profile(id)
-        .map(Form::edit_profile)
-        .ok_or("o perfil não existe mais")?;
+    let id = app.profile_or_active(args, tr!("/edit-agent <profile>", "/edit-agent <perfil>"))?;
+    let form = app.profile(id).map(Form::edit_profile).ok_or(tr!(
+        "the profile no longer exists",
+        "o perfil não existe mais"
+    ))?;
     app.begin_profile_flow();
     app.set_overlay(Overlay::Form(Box::new(form)));
     Ok(())
 }
 
 fn remove_agent(app: &mut App, args: &[String]) -> Result<(), String> {
-    let id = app.profile_or_active(args, "/remove-agent <perfil>")?;
+    let id = app.profile_or_active(
+        args,
+        tr!("/remove-agent <profile>", "/remove-agent <perfil>"),
+    )?;
     app.begin_profile_flow();
     app.set_overlay(Overlay::Confirm(Confirm::RemoveProfile(id)));
     Ok(())
@@ -782,7 +1386,8 @@ fn stop_agent(app: &mut App, args: &[String]) -> Result<(), String> {
     let tab = app.tab_or_active(args)?;
     let (id, label, is_agent) = (tab.terminal, tab.label.clone(), tab.agent.is_some());
     if !is_agent {
-        return Err(format!(
+        return Err(trf!(
+            "{label} is not an agent; to close the tab: /close-tab",
             "{label} não é um agente; para fechar a aba: /close-tab"
         ));
     }
@@ -791,7 +1396,10 @@ fn stop_agent(app: &mut App, args: &[String]) -> Result<(), String> {
         .is_some_and(crate::app::talk::Talk::is_live)
         && app.active_tab().is_some_and(|tab| tab.terminal == id);
     if !talking && !app.terminal(id).is_some_and(Terminal::is_running) {
-        return Err(format!("{label}: o processo já encerrou"));
+        return Err(trf!(
+            "{label}: the process has already ended",
+            "{label}: o processo já encerrou"
+        ));
     }
     app.set_overlay(Overlay::Confirm(Confirm::StopAgent(id)));
     Ok(())
@@ -800,7 +1408,11 @@ fn stop_agent(app: &mut App, args: &[String]) -> Result<(), String> {
 fn attach_image(app: &mut App, args: &[String]) -> Result<(), String> {
     let written = args.join(" ");
     if written.trim().is_empty() {
-        return Err("escreva /image <caminho do arquivo>".to_string());
+        return Err(tr!(
+            "type /image <file path>",
+            "escreva /image <caminho do arquivo>"
+        )
+        .to_string());
     }
     app.attach_image(&written)
 }
@@ -810,11 +1422,15 @@ fn resume_agent(app: &mut App, args: &[String]) -> Result<(), String> {
     if args.is_empty() && app.active_is_resumable() {
         return app.resume_in_place();
     }
-    let id = app.profile_or_active(args, "/resume-agent <perfil>")?;
+    let id = app.profile_or_active(
+        args,
+        tr!("/resume-agent <profile>", "/resume-agent <perfil>"),
+    )?;
     // Qual conversa é "a mais recente" quem decide é o CLI; o aviso diz o
     // que foi pedido, não o que ele fez.
     let asked = app.profile(id).map(|profile| {
-        format!(
+        trf!(
+            "{}: asked the CLI — continue {}",
             "{}: pedido ao CLI — continuar {}",
             profile.settings.name,
             profile.settings.provider.adapter().continue_scope()
@@ -829,7 +1445,7 @@ fn resume_agent(app: &mut App, args: &[String]) -> Result<(), String> {
 
 /// O modelo fica como está: `/model atual <nível>` muda só o esforço.
 fn is_kept(wanted: &str) -> bool {
-    matches!(wanted.to_lowercase().as_str(), "atual" | "-")
+    matches!(wanted.to_lowercase().as_str(), "atual" | "current" | "-")
 }
 
 /// `/model`: o modelo e, em seguida, o esforço de raciocínio. Sem nome, a
@@ -898,14 +1514,14 @@ fn profile_model(app: &mut App, wanted: &str) -> Result<(), String> {
             Some(Lookup::Ready(models)) => match catalog::find(models, wanted) {
                 Some(entry) => entry.id.clone(),
                 None => {
-                    remark = " (fora da lista do CLI)";
+                    remark = tr!(" (not in the CLI's list)", " (fora da lista do CLI)");
                     wanted.to_string()
                 }
             },
             // Sem a lista, o nome vale como foi escrito, e o aviso diz que
             // ninguém o conferiu.
             _ => {
-                remark = " (não conferido com o CLI)";
+                remark = tr!(" (not checked with the CLI)", " (não conferido com o CLI)");
                 wanted.to_string()
             }
         };
@@ -915,51 +1531,63 @@ fn profile_model(app: &mut App, wanted: &str) -> Result<(), String> {
     let name = settings.name.clone();
     app.store_profile(Some(profile.id), settings)?;
     app.notify(
-        format!("{name}: modelo {shown}{remark} · vale ao reabrir: /resume-agent"),
+        trf!(
+            "{name}: model {shown}{remark} · applies on reopen: /resume-agent",
+            "{name}: modelo {shown}{remark} · vale ao reabrir: /resume-agent"
+        ),
         NoticeLevel::Info,
     );
     Ok(())
 }
 
-/// `/copiar`: a resposta do agente para a área de transferência.
+/// `/copy`: a resposta do agente para a área de transferência.
 fn copy(app: &mut App, args: &[String]) -> Result<(), String> {
     app.copy_answer(args.first().map(String::as_str))
 }
 
 /// `/diff`: o que mudou na pasta do chat.
+fn files(app: &mut App, _args: &[String]) -> Result<(), String> {
+    app.show_files()
+}
+
 fn diff(app: &mut App, args: &[String]) -> Result<(), String> {
     app.show_diff(args.first().map(String::as_str))
 }
 
-/// `/modo`: o modo de trabalho de uma conversa do chat.
+/// `/mode`: o modo de trabalho de uma conversa do chat.
 fn mode(app: &mut App, args: &[String]) -> Result<(), String> {
     if app.is_home() {
-        return app.open_home_agent_then(format!("/modo {}", args.join(" ")));
+        return app.open_home_agent_then(format!("/mode {}", args.join(" ")));
     }
     if app.active_talk().is_none() {
-        return Err(
+        return Err(tr!(
+            "the mode is chosen here only in a CLT chat; in a terminal, use the CLI's own command",
             "o modo se escolhe aqui só no chat do CLT; no terminal, use o comando do próprio CLI"
-                .to_string(),
-        );
+        )
+        .to_string());
     }
     talk_setting(app, args, SettingKind::Mode)
 }
 
-/// `/model` (modelo e esforço) e `/modo` em uma aba de chat: a troca vale já, na
+/// `/model` (modelo e esforço) e `/mode` em uma aba de chat: a troca vale já, na
 /// conversa em andamento. O modelo e o esforço ficam também no perfil,
 /// para a próxima abertura; o modo, não.
 fn talk_setting(app: &mut App, args: &[String], kind: SettingKind) -> Result<(), String> {
     let (command, what) = match kind {
-        SettingKind::Model => ("/model ", "modelo"),
-        SettingKind::Effort => ("/model atual ", "esforço"),
-        _ => ("/modo ", "modo"),
+        SettingKind::Model => ("/model ", tr!("model", "modelo")),
+        SettingKind::Effort => (
+            tr!("/model current ", "/model atual "),
+            tr!("effort", "esforço"),
+        ),
+        _ => ("/mode ", tr!("mode", "modo")),
     };
     let Some(wanted) = args.first().map(|value| value.trim()) else {
         if app
             .active_talk()
             .is_some_and(|talk| talk.setting(kind).is_none())
         {
-            return Err(format!(
+            return Err(trf!(
+                "this agent doesn't offer a choice of {what} in the chat",
                 "este agente não oferece a escolha de {what} no chat"
             ));
         }
@@ -1000,9 +1628,18 @@ fn talk_setting(app: &mut App, args: &[String], kind: SettingKind) -> Result<(),
         app.store_profile(Some(profile.id), settings)?;
     }
     let text = match (&chosen, kind) {
-        (None, _) => format!("{label}: {what} sem escolha no perfil · a conversa segue como está"),
-        (Some(value), SettingKind::Mode) => format!("{label}: modo {value} · só nesta conversa"),
-        (Some(value), _) => format!("{label}: {what} {value} · vale já, e fica no perfil"),
+        (None, _) => trf!(
+            "{label}: no {what} set in the profile · the conversation stays as is",
+            "{label}: {what} sem escolha no perfil · a conversa segue como está"
+        ),
+        (Some(value), SettingKind::Mode) => trf!(
+            "{label}: mode {value} · this conversation only",
+            "{label}: modo {value} · só nesta conversa"
+        ),
+        (Some(value), _) => trf!(
+            "{label}: {what} {value} · applies now, saved in the profile",
+            "{label}: {what} {value} · vale já, e fica no perfil"
+        ),
     };
     app.notify(text, NoticeLevel::Info);
     Ok(())
@@ -1023,7 +1660,7 @@ fn profile_effort(app: &mut App, wanted: &str) -> Result<(), String> {
         && settings.provider.adapter().efforts().is_empty()
         && app.active_model_entry().is_none();
     let remark = if unchecked {
-        " (não conferido com o CLI)"
+        tr!(" (not checked with the CLI)", " (não conferido com o CLI)")
     } else {
         ""
     };
@@ -1032,7 +1669,10 @@ fn profile_effort(app: &mut App, wanted: &str) -> Result<(), String> {
     let name = settings.name.clone();
     app.store_profile(Some(profile.id), settings)?;
     app.notify(
-        format!("{name}: esforço {shown}{remark} · vale ao reabrir: /resume-agent"),
+        trf!(
+            "{name}: effort {shown}{remark} · applies on reopen: /resume-agent",
+            "{name}: esforço {shown}{remark} · vale ao reabrir: /resume-agent"
+        ),
         NoticeLevel::Info,
     );
     Ok(())
@@ -1045,8 +1685,12 @@ fn settings(app: &mut App, args: &[String]) -> Result<(), String> {
         app.show_settings();
         return Ok(());
     };
-    let key = Key::named(name)
-        .ok_or_else(|| format!("configuração desconhecida: {name} — /settings lista todas"))?;
+    let key = Key::named(name).ok_or_else(|| {
+        trf!(
+            "unknown setting: {name} — /settings lists all",
+            "configuração desconhecida: {name} — /settings lista todas"
+        )
+    })?;
     match args.get(1) {
         Some(value) => app.change_setting(key, value),
         // O tema se escolhe na janela dele, vendo cada um.
@@ -1057,6 +1701,10 @@ fn settings(app: &mut App, args: &[String]) -> Result<(), String> {
         None => {
             let line = app.setting_line(key);
             app.notify(line, NoticeLevel::Info);
+            // Havendo valores a escolher, a lista volta com eles.
+            if !key.spec().options().is_empty() {
+                app.palette_reopen = Some(format!("/settings {} ", key.spec().name));
+            }
             Ok(())
         }
     }
@@ -1065,19 +1713,28 @@ fn settings(app: &mut App, args: &[String]) -> Result<(), String> {
 fn default_agent(app: &mut App, args: &[String]) -> Result<(), String> {
     let Some(name) = args.first() else {
         let said = match (app.chosen_default_agent(), app.default_agent()) {
-            (Some(profile), _) => format!("agente padrão: {}", profile.settings.name),
-            (None, Some(profile)) => format!(
+            (Some(profile), _) => trf!(
+                "default agent: {}",
+                "agente padrão: {}",
+                profile.settings.name
+            ),
+            (None, Some(profile)) => trf!(
+                "default agent: the first installed ({}) — /default-agent <profile> sets another",
                 "agente padrão: o primeiro instalado ({}) — /default-agent <perfil> define outro",
                 profile.settings.name
             ),
-            (None, None) => "agente padrão: nenhum perfil existe".to_string(),
+            (None, None) => tr!(
+                "default agent: no profile exists",
+                "agente padrão: nenhum perfil existe"
+            )
+            .to_string(),
         };
         app.notify(said, NoticeLevel::Info);
         return Ok(());
     };
     if matches!(
         name.trim().to_lowercase().as_str(),
-        "nenhum" | "padrão" | "padrao"
+        "nenhum" | "padrão" | "padrao" | "none" | "default"
     ) {
         return app.set_default_agent(None);
     }
@@ -1100,7 +1757,10 @@ fn memory(app: &mut App, args: &[String]) -> Result<(), String> {
         if rest.trim().is_empty() {
             Ok(())
         } else {
-            Err(format!("/memory {action} não recebe mais nada"))
+            Err(trf!(
+                "/memory {action} takes nothing else",
+                "/memory {action} não recebe mais nada"
+            ))
         }
     };
     match action.trim().to_lowercase().as_str() {
@@ -1115,13 +1775,15 @@ fn memory(app: &mut App, args: &[String]) -> Result<(), String> {
 
 fn unknown_memory_action(action: &str) -> String {
     let known: Vec<&str> = MEMORY_ACTIONS.iter().map(|(name, _)| *name).collect();
-    format!(
+    trf!(
+        "\"{action}\" is not a memory action (actions: {})",
         "\"{action}\" não é uma ação da memória (ações: {})",
         known.join(", ")
     )
 }
 
 fn team(app: &mut App, args: &[String]) -> Result<(), String> {
+    app.reload_team();
     let Some(action) = args.first() else {
         return app.show_team();
     };
@@ -1130,10 +1792,18 @@ fn team(app: &mut App, args: &[String]) -> Result<(), String> {
         if rest.trim().is_empty() {
             Ok(())
         } else {
-            Err(format!("/team {action} não recebe mais nada"))
+            Err(trf!(
+                "/team {action} takes nothing else",
+                "/team {action} não recebe mais nada"
+            ))
         }
     };
     match action.trim().to_lowercase().as_str() {
+        "on" => unexpected("on").and_then(|()| app.team_on()),
+        "off" => unexpected("off").and_then(|()| app.team_off()),
+        "chat-off" => unexpected("chat-off").and_then(|()| app.flow_switch(false)),
+        "chat-on" => unexpected("chat-on").and_then(|()| app.flow_switch(true)),
+        "start" => unexpected("start").and_then(|()| app.flow_start()),
         "init" => unexpected("init").and_then(|()| app.team_init()),
         "plan" => app.team_plan(rest),
         "run" => unexpected("run").and_then(|()| app.team_request_run()),
@@ -1146,7 +1816,8 @@ fn team(app: &mut App, args: &[String]) -> Result<(), String> {
 
 fn unknown_team_action(action: &str) -> String {
     let known: Vec<&str> = TEAM_ACTIONS.iter().map(|(name, _)| *name).collect();
-    format!(
+    trf!(
+        "\"{action}\" is not a team action (actions: {})",
         "\"{action}\" não é uma ação da equipe (ações: {})",
         known.join(", ")
     )
@@ -1157,14 +1828,15 @@ fn unknown_team_action(action: &str) -> String {
 fn clear(app: &mut App, _: &[String]) -> Result<(), String> {
     let tab = app
         .active_tab()
-        .ok_or_else(|| "nenhuma aba aberta".to_string())?;
+        .ok_or_else(|| tr!("no open tab", "nenhuma aba aberta").to_string())?;
     let (id, label, is_agent) = (tab.terminal, tab.label.clone(), tab.agent.is_some());
     if !is_agent {
-        return Err(format!("{label} não é um agente"));
+        return Err(trf!("{label} is not an agent", "{label} não é um agente"));
     }
     // O que impediria a limpeza é dito antes de pedir a confirmação.
     if let Some(task) = app.team_task_of(id) {
-        return Err(format!(
+        return Err(trf!(
+            "{label} is doing task {task} of the team plan: clear after it, or /team cancel",
             "{label} faz a tarefa {task} do plano de equipe: limpe depois dela, ou /team cancel"
         ));
     }
@@ -1184,7 +1856,7 @@ fn is_default(value: &str) -> bool {
 /// Como um modelo ou nível escolhido é dito no aviso.
 fn shown_choice(value: &str) -> String {
     if value.is_empty() {
-        "padrão do CLI".to_string()
+        tr!("CLI default", "padrão do CLI").to_string()
     } else {
         value.to_string()
     }
@@ -1192,7 +1864,7 @@ fn shown_choice(value: &str) -> String {
 
 fn list_agents(app: &mut App, _: &[String]) -> Result<(), String> {
     let lines = agent_lines(app);
-    app.show_info("Agentes".to_string(), lines);
+    app.show_info(tr!("Agents", "Agentes").to_string(), lines);
     Ok(())
 }
 
@@ -1233,10 +1905,22 @@ fn library_lines(app: &App) -> Vec<InfoLine> {
     }
     lines.push(InfoLine::Blank);
     for text in [
-        "/ abre esta biblioteca: Tab completa, Enter executa.",
-        "/help <comando> detalha um comando. As teclas estão em ?",
-        "//texto envia /texto ao agente (os comandos do próprio CLI).",
-        "Apagados: os que pedem outra seleção (um chat, uma aba de agente).",
+        tx!(
+            "/ opens this library: Tab completes, Enter runs.",
+            "/ abre esta biblioteca: Tab completa, Enter executa."
+        ),
+        tx!(
+            "/help <command> details a command. Keys are under ?",
+            "/help <comando> detalha um comando. As teclas estão em ?"
+        ),
+        tx!(
+            "//text sends /text to the agent (the CLI's own commands).",
+            "//texto envia /texto ao agente (os comandos do próprio CLI)."
+        ),
+        tx!(
+            "Dimmed: those needing another selection (a chat, an agent tab).",
+            "Apagados: os que pedem outra seleção (um chat, uma aba de agente)."
+        ),
     ] {
         lines.push(InfoLine::Text(text.to_string()));
     }
@@ -1247,7 +1931,9 @@ fn library_lines(app: &App) -> Vec<InfoLine> {
 /// chega (se ainda não existe), a descrição e os apelidos.
 fn listed(command: &Command<Handler>) -> String {
     let mut text = match command.availability {
-        Availability::Planned { phase, .. } => format!("Fase {phase} · {}", command.summary),
+        Availability::Planned { phase, .. } => {
+            trf!("Phase {phase} · {}", "Fase {phase} · {}", command.summary)
+        }
         Availability::Ready => command.summary.to_string(),
     };
     for alias in command.aliases {
@@ -1268,20 +1954,21 @@ fn command_lines(command: &Command<Handler>) -> Vec<InfoLine> {
         InfoLine::Text(format!("{}.", command.summary)),
     ];
     if let Availability::Planned { phase, topic } = command.availability {
-        lines.push(InfoLine::Text(format!(
+        lines.push(InfoLine::Text(trf!(
+            "Doesn't exist yet: it arrives in Phase {phase} ({topic}).",
             "Ainda não existe: chega na Fase {phase} ({topic})."
         )));
     }
     lines.push(InfoLine::Blank);
     for arg in command.args {
-        lines.push(row(arg.name, arg.help.to_string()));
+        lines.push(row(arg.name.get(), arg.help.to_string()));
     }
     if !command.aliases.is_empty() {
         let aliases: Vec<String> = command.aliases.iter().map(|a| format!("/{a}")).collect();
-        lines.push(row("apelido", aliases.join(" ")));
+        lines.push(row(tr!("alias", "apelido"), aliases.join(" ")));
     }
     if let Some(requirement) = command.context.requirement() {
-        lines.push(row("contexto", requirement.to_string()));
+        lines.push(row(tr!("context", "contexto"), requirement.to_string()));
     }
     if !command.details.is_empty() {
         if !matches!(lines.last(), Some(InfoLine::Blank)) {
@@ -1291,7 +1978,7 @@ fn command_lines(command: &Command<Handler>) -> Vec<InfoLine> {
             command
                 .details
                 .iter()
-                .map(|text| InfoLine::Text((*text).to_string())),
+                .map(|text| InfoLine::Text(text.to_string())),
         );
     }
     while matches!(lines.last(), Some(InfoLine::Blank)) {
@@ -1302,7 +1989,9 @@ fn command_lines(command: &Command<Handler>) -> Vec<InfoLine> {
 
 /// Os agentes abertos, em todos os chats, e os perfis, para `/list-agents`.
 fn agent_lines(app: &App) -> Vec<InfoLine> {
-    let mut lines = vec![InfoLine::Heading("Agentes abertos".to_string())];
+    let mut lines = vec![InfoLine::Heading(
+        tr!("Open agents", "Agentes abertos").to_string(),
+    )];
     let mut open = 0;
     for chat in app.chats() {
         for tab in chat.agents() {
@@ -1317,17 +2006,24 @@ fn agent_lines(app: &App) -> Vec<InfoLine> {
     }
     if open == 0 {
         lines.push(InfoLine::Text(
-            "Nenhum. /add-agent abre um no chat selecionado.".to_string(),
+            tr!(
+                "None. /add-agent opens one in the selected chat.",
+                "Nenhum. /add-agent abre um no chat selecionado."
+            )
+            .to_string(),
         ));
     } else {
         // A lista é montada ao abrir e não acompanha os agentes.
         lines.push(InfoLine::Text(
-            "Estados de quando esta lista foi aberta; o cabeçalho e as abas acompanham."
-                .to_string(),
+            tr!(
+                "States as of when this list was opened; the header and tabs stay current.",
+                "Estados de quando esta lista foi aberta; o cabeçalho e as abas acompanham."
+            )
+            .to_string(),
         ));
     }
     lines.push(InfoLine::Blank);
-    lines.push(InfoLine::Heading("Perfis".to_string()));
+    lines.push(InfoLine::Heading(tr!("Profiles", "Perfis").to_string()));
     // O mesmo que o seletor mostra de cada perfil: o que ele pede ao CLI
     // ou o motivo de não poder ser aberto.
     for entry in app.launcher_entries() {
@@ -1336,7 +2032,7 @@ fn agent_lines(app: &App) -> Vec<InfoLine> {
         }
         let mut right = entry.detail.clone();
         if !entry.unattended.is_empty() {
-            right.push_str(" · confirmações reduzidas");
+            right.push_str(tr!(" · reduced confirmations", " · confirmações reduzidas"));
         }
         lines.push(InfoLine::Row {
             left: entry.label.clone(),
@@ -1345,19 +2041,31 @@ fn agent_lines(app: &App) -> Vec<InfoLine> {
         });
     }
     if app.profiles().is_empty() {
-        lines.push(InfoLine::Text("Nenhum. /create-agent cria um.".to_string()));
+        lines.push(InfoLine::Text(
+            tr!(
+                "None. /create-agent creates one.",
+                "Nenhum. /create-agent cria um."
+            )
+            .to_string(),
+        ));
     }
     lines.push(InfoLine::Blank);
-    lines.push(InfoLine::Heading("Indicadores de estado".to_string()));
+    lines.push(InfoLine::Heading(
+        tr!("State indicators", "Indicadores de estado").to_string(),
+    ));
     for (_, mark, meaning) in STATE_LEGEND {
         lines.push(InfoLine::Row {
-            left: (*mark).to_string(),
-            right: (*meaning).to_string(),
+            left: mark.to_string(),
+            right: meaning.to_string(),
             muted: false,
         });
     }
     lines.push(InfoLine::Text(
-        "O estado vem do que o agente informa; sem isso, fica N/D.".to_string(),
+        tr!(
+            "State comes from what the agent reports; without that, it is N/D.",
+            "O estado vem do que o agente informa; sem isso, fica N/D."
+        )
+        .to_string(),
     ));
     lines
 }
@@ -1365,32 +2073,58 @@ fn agent_lines(app: &App) -> Vec<InfoLine> {
 /// A legenda dos indicadores de estado: o estado, a marca por extenso e o
 /// que quer dizer. As marcas e as cores estão em `tui::indicator`, e um
 /// teste de lá confere uma coisa com a outra.
-pub const STATE_LEGEND: &[(AgentState, &str, &str)] = &[
-    (AgentState::Working, "● verde, piscando", "trabalhando"),
+pub const STATE_LEGEND: &[(AgentState, Text, Text)] = &[
+    (
+        AgentState::Working,
+        tx!("● green, blinking", "● verde, piscando"),
+        tx!("working", "trabalhando"),
+    ),
     (
         AgentState::Completed,
-        "● laranja",
-        "concluído: há um resultado para ver",
+        tx!("● orange", "● laranja"),
+        tx!(
+            "done: there is a result to see",
+            "concluído: há um resultado para ver"
+        ),
     ),
     (
         AgentState::AwaitingApproval,
-        "▲ laranja, piscando",
-        "aguardando aprovação",
+        tx!("▲ orange, blinking", "▲ laranja, piscando"),
+        tx!("awaiting approval", "aguardando aprovação"),
     ),
     (
         AgentState::AwaitingInput,
-        "? laranja, piscando",
-        "aguardando resposta ou login",
+        tx!("? orange, blinking", "? laranja, piscando"),
+        tx!("awaiting reply or login", "aguardando resposta ou login"),
     ),
-    (AgentState::Error, "● vermelho", "erro"),
-    (AgentState::Stopped, "■ cinza", "encerrado"),
-    (AgentState::Idle, "● cinza", "ocioso"),
+    (
+        AgentState::Error,
+        tx!("● red", "● vermelho"),
+        tx!("error", "erro"),
+    ),
+    (
+        AgentState::Stopped,
+        tx!("■ gray", "■ cinza"),
+        tx!("stopped", "encerrado"),
+    ),
+    (
+        AgentState::Idle,
+        tx!("● gray", "● cinza"),
+        tx!("idle", "ocioso"),
+    ),
     (
         AgentState::Unknown,
-        "● azul",
-        "em execução, estado não informado (N/D)",
+        tx!("● blue", "● azul"),
+        tx!(
+            "running, state not reported (N/D)",
+            "em execução, estado não informado (N/D)"
+        ),
     ),
-    (AgentState::Starting, "○ azul", "iniciando"),
+    (
+        AgentState::Starting,
+        tx!("○ blue", "○ azul"),
+        tx!("starting", "iniciando"),
+    ),
 ];
 
 // -- a aplicação, vista pelos comandos -------------------------------------------
@@ -1430,25 +2164,36 @@ impl App {
         let sessions = self.projects().map(|s| (s.id, s.name.clone()));
         pick_by_name(sessions, name).map_err(|ambiguous| {
             if ambiguous {
-                format!(
+                trf!(
+                    "more than one session is named \"{}\": select it and omit the name",
                     "há mais de uma sessão chamada \"{}\": selecione-a e use o comando sem o nome",
                     name.trim()
                 )
             } else {
-                format!("nenhuma sessão chamada \"{}\"", name.trim())
+                trf!(
+                    "no session named \"{}\"",
+                    "nenhuma sessão chamada \"{}\"",
+                    name.trim()
+                )
             }
         })
     }
 
     fn chat_numbered(&self, text: &str) -> Result<ChatId, String> {
-        let number: u32 = text
-            .trim()
-            .parse()
-            .map_err(|_| format!("\"{}\" não é o número de um chat", text.trim()))?;
+        let number: u32 = text.trim().parse().map_err(|_| {
+            trf!(
+                "\"{}\" is not a chat number",
+                "\"{}\" não é o número de um chat",
+                text.trim()
+            )
+        })?;
         let id = ChatId(number);
-        self.chat(id)
-            .map(|_| id)
-            .ok_or_else(|| format!("não existe o chat {number:02}"))
+        self.chat(id).map(|_| id).ok_or_else(|| {
+            trf!(
+                "there is no chat {number:02}",
+                "não existe o chat {number:02}"
+            )
+        })
     }
 
     fn profile_named(&self, name: &str) -> Result<ProfileId, String> {
@@ -1458,12 +2203,17 @@ impl App {
             .map(|profile| (profile.id, profile.settings.name.clone()));
         pick_by_name(profiles, name).map_err(|ambiguous| {
             if ambiguous {
-                format!(
+                trf!(
+                    "more than one profile is named \"{}\": type the exact name",
                     "há mais de um perfil chamado \"{}\": escreva o nome exato",
                     name.trim()
                 )
             } else {
-                format!("nenhum perfil chamado \"{}\"", name.trim())
+                trf!(
+                    "no profile named \"{}\"",
+                    "nenhum perfil chamado \"{}\"",
+                    name.trim()
+                )
             }
         })
     }
@@ -1476,10 +2226,21 @@ impl App {
         let agent = self
             .active_tab()
             .and_then(|tab| tab.agent.as_ref())
-            .ok_or_else(|| format!("informe o perfil: {syntax}"))?;
+            .ok_or_else(|| {
+                trf!(
+                    "specify the profile: {syntax}",
+                    "informe o perfil: {syntax}"
+                )
+            })?;
         self.profile(agent.profile)
             .map(|profile| profile.id)
-            .ok_or_else(|| format!("o perfil \"{}\" não existe mais", agent.profile_name))
+            .ok_or_else(|| {
+                trf!(
+                    "the profile \"{}\" no longer exists",
+                    "o perfil \"{}\" não existe mais",
+                    agent.profile_name
+                )
+            })
     }
 
     /// O perfil do agente da aba ativa.
@@ -1487,10 +2248,17 @@ impl App {
         let agent = self
             .active_tab()
             .and_then(|tab| tab.agent.as_ref())
-            .ok_or("a aba ativa não é de um agente")?;
-        self.profile(agent.profile)
-            .cloned()
-            .ok_or_else(|| format!("o perfil \"{}\" não existe mais", agent.profile_name))
+            .ok_or(tr!(
+                "the active tab is not an agent's",
+                "a aba ativa não é de um agente"
+            ))?;
+        self.profile(agent.profile).cloned().ok_or_else(|| {
+            trf!(
+                "the profile \"{}\" no longer exists",
+                "o perfil \"{}\" não existe mais",
+                agent.profile_name
+            )
+        })
     }
 
     /// O modelo do agente da aba ativa no catálogo do CLI: o que o perfil
@@ -1523,20 +2291,45 @@ impl App {
         }
         if adapter.models_query().is_none() {
             return Some(match kind {
-                ArgKind::Model => format!("o {cli} não lista os modelos; escreva o nome"),
-                _ => format!("o {cli} não lista os níveis; escreva o nível"),
+                ArgKind::Model => trf!(
+                    "{cli} doesn't list models; type the name",
+                    "o {cli} não lista os modelos; escreva o nome"
+                ),
+                _ => trf!(
+                    "{cli} doesn't list levels; type the level",
+                    "o {cli} não lista os níveis; escreva o nível"
+                ),
             });
         }
         match self.models() {
-            Some(Lookup::Loading) => Some(format!("perguntando ao {cli} o que ele oferece")),
+            Some(Lookup::Loading) => Some(trf!(
+                "asking {cli} what it offers",
+                "perguntando ao {cli} o que ele oferece"
+            )),
             // O que fazer vem antes do motivo, que pode ser longo.
             Some(Lookup::Failed(error)) => Some(match kind {
-                ArgKind::Model => format!("escreva o nome — sem lista: {error}"),
-                _ => format!("escreva o nível — sem lista: {error}"),
+                ArgKind::Model => trf!(
+                    "type the name — no list: {error}",
+                    "escreva o nome — sem lista: {error}"
+                ),
+                _ => trf!(
+                    "type the level — no list: {error}",
+                    "escreva o nível — sem lista: {error}"
+                ),
             }),
             Some(Lookup::Ready(_)) if kind == ArgKind::Effort => match self.active_model_entry() {
-                Some(entry) => Some(format!("níveis que o modelo {} aceita", entry.id)),
-                None => Some("níveis de todos os modelos; cada modelo aceita os seus".to_string()),
+                Some(entry) => Some(trf!(
+                    "levels the model {} accepts",
+                    "níveis que o modelo {} aceita",
+                    entry.id
+                )),
+                None => Some(
+                    tr!(
+                        "levels of all models; each model accepts its own",
+                        "níveis de todos os modelos; cada modelo aceita os seus"
+                    )
+                    .to_string(),
+                ),
             },
             Some(Lookup::Ready(_)) | None => None,
         }
@@ -1558,8 +2351,8 @@ impl App {
                 .map(|(value, name)| {
                     let name = if name == value { "" } else { name.as_str() };
                     let detail = match (*value == setting.current, name.is_empty()) {
-                        (true, true) => "em uso".to_string(),
-                        (true, false) => format!("em uso · {name}"),
+                        (true, true) => tr!("in use", "em uso").to_string(),
+                        (true, false) => trf!("in use · {name}", "em uso · {name}"),
                         (false, _) => name.to_string(),
                     };
                     Candidate::new(value.as_str(), detail)
@@ -1578,12 +2371,15 @@ impl App {
             .unwrap_or_default();
         let mark = |chosen: bool, detail: String| match (chosen, detail.is_empty()) {
             (false, _) => detail,
-            (true, true) => "no perfil".to_string(),
-            (true, false) => format!("no perfil · {detail}"),
+            (true, true) => tr!("in profile", "no perfil").to_string(),
+            (true, false) => trf!("in profile · {detail}", "no perfil · {detail}"),
         };
         let mut options = vec![Candidate::new(
-            DEFAULT_CHOICE,
-            mark(current.is_empty(), "deixa a escolha com o CLI".to_string()),
+            DEFAULT_CHOICE.get(),
+            mark(
+                current.is_empty(),
+                tr!("leaves the choice to the CLI", "deixa a escolha com o CLI").to_string(),
+            ),
         )];
         let models = match self.models() {
             Some(Lookup::Ready(models)) => models.as_slice(),
@@ -1623,12 +2419,15 @@ impl App {
         let current = profile.settings.effort;
         let mark = |chosen: bool, detail: &str| match (chosen, detail.is_empty()) {
             (false, _) => detail.to_string(),
-            (true, true) => "no perfil".to_string(),
-            (true, false) => format!("no perfil · {detail}"),
+            (true, true) => tr!("in profile", "no perfil").to_string(),
+            (true, false) => trf!("in profile · {detail}", "no perfil · {detail}"),
         };
         let mut options = vec![Candidate::new(
-            DEFAULT_CHOICE,
-            mark(current.is_empty(), "deixa a escolha com o CLI"),
+            DEFAULT_CHOICE.get(),
+            mark(
+                current.is_empty(),
+                tr!("leaves the choice to the CLI", "deixa a escolha com o CLI"),
+            ),
         )];
         let fixed = profile.settings.provider.adapter().efforts();
         let mut levels: Vec<(String, String)> = Vec::new();
@@ -1642,8 +2441,12 @@ impl App {
             for effort in &entry.efforts {
                 let default = entry.default_effort.as_deref() == Some(effort.level.as_str());
                 let detail = match (default, effort.description.is_empty()) {
-                    (true, true) => "padrão do modelo".to_string(),
-                    (true, false) => format!("padrão do modelo · {}", effort.description),
+                    (true, true) => tr!("model default", "padrão do modelo").to_string(),
+                    (true, false) => trf!(
+                        "model default · {}",
+                        "padrão do modelo · {}",
+                        effort.description
+                    ),
                     (false, _) => effort.description.clone(),
                 };
                 levels.push((effort.level.clone(), detail));
@@ -1656,7 +2459,10 @@ impl App {
                 .flat_map(|entry| &entry.efforts)
             {
                 if !levels.iter().any(|(level, _)| *level == effort.level) {
-                    levels.push((effort.level.clone(), "depende do modelo".to_string()));
+                    levels.push((
+                        effort.level.clone(),
+                        tr!("depends on the model", "depende do modelo").to_string(),
+                    ));
                 }
             }
         }
@@ -1683,7 +2489,8 @@ impl App {
         let fixed = agent.provider.adapter().efforts();
         if !fixed.is_empty() {
             return (!fixed.contains(&value)).then(|| {
-                format!(
+                trf!(
+                    "{value} is not a level of this CLI (valid: {})",
                     "{value} não é um nível deste CLI (valem: {})",
                     fixed.join(", ")
                 )
@@ -1694,7 +2501,8 @@ impl App {
         let entry = self.active_model_entry()?;
         (entry.accepts(value) == Some(false)).then(|| {
             let accepted: Vec<&str> = entry.efforts.iter().map(|e| e.level.as_str()).collect();
-            format!(
+            trf!(
+                "the model {} doesn't accept {value} (valid: {})",
                 "o modelo {} não aceita {value} (valem: {})",
                 entry.id,
                 accepted.join(", ")
@@ -1705,17 +2513,31 @@ impl App {
     /// A aba do chat selecionado na posição informada (1, 2, …).
     fn tab_at(&self, text: &str) -> Result<&Tab, String> {
         let tabs = self.tabs();
-        let position: usize = text
-            .trim()
-            .parse()
-            .map_err(|_| format!("\"{}\" não é a posição de uma aba", text.trim()))?;
+        let position: usize = text.trim().parse().map_err(|_| {
+            trf!(
+                "\"{}\" is not a tab position",
+                "\"{}\" não é a posição de uma aba",
+                text.trim()
+            )
+        })?;
         position
             .checked_sub(1)
             .and_then(|index| tabs.get(index))
             .ok_or_else(|| match tabs.len() {
-                0 => "o chat selecionado não tem abas".to_string(),
-                1 => "o chat selecionado só tem a aba 1".to_string(),
-                count => format!("o chat selecionado tem as abas 1 a {count}"),
+                0 => tr!(
+                    "the selected chat has no tabs",
+                    "o chat selecionado não tem abas"
+                )
+                .to_string(),
+                1 => tr!(
+                    "the selected chat only has tab 1",
+                    "o chat selecionado só tem a aba 1"
+                )
+                .to_string(),
+                count => trf!(
+                    "the selected chat has tabs 1 to {count}",
+                    "o chat selecionado tem as abas 1 a {count}"
+                ),
             })
     }
 
@@ -1723,7 +2545,11 @@ impl App {
     /// processo quando o programa não informa nada.
     fn state_line(&self, tab: &Tab) -> String {
         match self.tab_state(tab) {
-            AgentState::Unknown => format!("em execução · estado {UNAVAILABLE}"),
+            AgentState::Unknown => trf!(
+                "running · state {nd}",
+                "em execução · estado {nd}",
+                nd = unavailable()
+            ),
             _ => self.state_text(tab),
         }
     }
@@ -1732,9 +2558,13 @@ impl App {
     fn tab_or_active(&self, args: &[String]) -> Result<&Tab, String> {
         match args.first() {
             Some(position) => self.tab_at(position),
-            None => self
-                .active_tab()
-                .ok_or_else(|| "o chat selecionado não tem abas".to_string()),
+            None => self.active_tab().ok_or_else(|| {
+                tr!(
+                    "the selected chat has no tabs",
+                    "o chat selecionado não tem abas"
+                )
+                .to_string()
+            }),
         }
     }
 
@@ -1767,6 +2597,15 @@ impl Catalog for App {
             Context::Session => self.selected_session().is_some(),
             Context::Chat => self.selected_chat().is_some(),
             Context::Tab => self.active_tab().is_some(),
+            // Um plano em execução continua ao alcance, mesmo se um agente
+            // saiu do cadastro no meio.
+            Context::Team => {
+                self.selected_session().is_some()
+                    && (self.enough_for_a_team()
+                        || self
+                            .selected_chat()
+                            .is_some_and(|chat| self.team_is_live(chat.id())))
+            }
             Context::AgentTab => self.active_tab().is_some_and(|tab| tab.agent.is_some()),
             Context::Agent => {
                 self.active_tab().is_some_and(|tab| tab.agent.is_some())
@@ -1778,8 +2617,7 @@ impl Catalog for App {
     fn candidates(&self, kind: ArgKind) -> Vec<Candidate> {
         match kind {
             ArgKind::Session => self
-                .sessions
-                .iter()
+                .projects()
                 .map(|session| Candidate::new(&session.name, display_path(&session.project_dir)))
                 .collect(),
             ArgKind::Chat => {
@@ -1811,6 +2649,19 @@ impl Catalog for App {
                     )
                 })
                 .collect(),
+            ArgKind::Role => self
+                .roles
+                .iter()
+                .map(|role| Candidate::new(&role.name, role.summary()))
+                .collect(),
+            ArgKind::RoleChoice => self
+                .candidates(ArgKind::Role)
+                .into_iter()
+                .chain(std::iter::once(Candidate::new(
+                    tr!("none", "nenhuma"),
+                    tr!("takes the role away", "tira a role"),
+                )))
+                .collect(),
             ArgKind::Tab => self
                 .tabs()
                 .iter()
@@ -1822,7 +2673,7 @@ impl Catalog for App {
                 .collect(),
             ArgKind::Command => registry()
                 .iter()
-                .map(|command| Candidate::new(command.name, command.summary))
+                .map(|command| Candidate::new(command.name, command.summary.get()))
                 .collect(),
             // Nomes de modelos e níveis de esforço não são inventados aqui:
             // vêm do que cada CLI lista.
@@ -1841,14 +2692,64 @@ impl Catalog for App {
                 .collect(),
             ArgKind::MemoryAction => MEMORY_ACTIONS
                 .iter()
-                .map(|(name, what)| Candidate::new(*name, *what))
+                .map(|(name, what)| Candidate::new(*name, what.to_string()))
                 .collect(),
             ArgKind::TeamAction => TEAM_ACTIONS
                 .iter()
-                .map(|(name, what)| Candidate::new(*name, *what))
+                .map(|(name, what)| Candidate::new(*name, what.to_string()))
                 .collect(),
-            ArgKind::Text => Vec::new(),
+            ArgKind::DefaultAgent => std::iter::once(Candidate::new(
+                tr!("none", "nenhum"),
+                tr!("clears the default", "desfaz o padrão"),
+            ))
+            .chain(self.candidates(ArgKind::Profile))
+            .collect(),
+            ArgKind::Copy => vec![Candidate::new(
+                tr!("all", "tudo"),
+                tr!("the whole answer", "a resposta inteira"),
+            )],
+            ArgKind::Text | ArgKind::SettingValue => Vec::new(),
         }
+    }
+
+    fn candidates_after(&self, kind: ArgKind, previous: &[&str]) -> Vec<Candidate> {
+        if kind != ArgKind::SettingValue {
+            return self.candidates(kind);
+        }
+        let Some(key) = previous.first().and_then(|name| Key::named(name)) else {
+            return Vec::new();
+        };
+        let spec = key.spec();
+        let used = match key {
+            // Sem escolha, o idioma pode vir do ambiente.
+            Key::Language => Value::Choice(match crate::i18n::language() {
+                crate::i18n::Language::English => "en",
+                crate::i18n::Language::Portuguese => "pt",
+            }),
+            _ => self.settings().value(key).0,
+        };
+        let options = spec.options();
+        if options.is_empty() {
+            // Um número se escreve; o que há para escolher é o padrão.
+            return vec![Candidate::new(tr!("default", "padrão"), spec.accepts())];
+        }
+        options
+            .into_iter()
+            .map(|option| {
+                let shown = spec.shown(option);
+                let what = match shown.as_str() {
+                    "en" => "English",
+                    "pt" => "Português",
+                    _ => "",
+                };
+                let detail = if option == used {
+                    format!("{} {what}", tr!("in use", "em uso"))
+                } else {
+                    what.to_string()
+                };
+                Candidate::new(shown, detail.trim())
+            })
+            .collect()
     }
 
     fn check(&self, kind: ArgKind, value: &str) -> Result<(), String> {
@@ -1856,23 +2757,38 @@ impl Catalog for App {
             ArgKind::Session => self.session_named(value).map(drop),
             ArgKind::Chat => self.chat_numbered(value).map(drop),
             ArgKind::Profile => self.profile_named(value).map(drop),
+            ArgKind::RoleChoice if crate::roles::is_none_name(value) => Ok(()),
+            ArgKind::Role | ArgKind::RoleChoice => self.role_named(value).map(drop),
             ArgKind::Tab => self.tab_at(value).map(drop),
             ArgKind::Command => {
                 let name = value.trim().trim_start_matches('/');
                 match registry().find(name) {
                     Some(_) => Ok(()),
-                    None => Err(format!("comando desconhecido: /{name}")),
+                    None => Err(trf!(
+                        "unknown command: /{name}",
+                        "comando desconhecido: /{name}"
+                    )),
                 }
             }
             // Um modelo fora da lista é aceito: o CLT não conhece todos.
-            ArgKind::Text | ArgKind::Model | ArgKind::Mode => Ok(()),
+            ArgKind::Text
+            // Quem confere o valor é a mudança, que diz o que se aceita.
+            | ArgKind::SettingValue
+            | ArgKind::Model
+            | ArgKind::Mode
+            | ArgKind::DefaultAgent
+            | ArgKind::Copy => Ok(()),
             // No chat, quem confere é a conversa, ao trocar.
             // No chat, quem confere é a conversa, ao trocar.
             ArgKind::Effort if self.active_talk().is_some() => Ok(()),
             ArgKind::Effort => self.effort_problem(value).map_or(Ok(()), Err),
             ArgKind::Setting => match Key::named(value) {
                 Some(_) => Ok(()),
-                None => Err(format!("configuração desconhecida: {}", value.trim())),
+                None => Err(trf!(
+                    "unknown setting: {}",
+                    "configuração desconhecida: {}",
+                    value.trim()
+                )),
             },
             ArgKind::MemoryAction => {
                 let wanted = value.trim().to_lowercase();
@@ -1913,12 +2829,17 @@ mod tests {
                 "rename-session",
                 "remove-session",
                 "create-chat",
-                "conversa",
+                "new-conversation",
                 "rename-chat",
                 "remove-chat",
                 "create-agent",
                 "edit-agent",
                 "remove-agent",
+                "create-role",
+                "edit-role",
+                "remove-role",
+                "list-roles",
+                "role",
                 "add-agent",
                 "stop-agent",
                 "image",
@@ -1927,9 +2848,10 @@ mod tests {
                 "create-terminal",
                 "close-tab",
                 "model",
-                "modo",
-                "copiar",
+                "mode",
+                "copy",
                 "diff",
+                "files",
                 "usage",
                 "memory",
                 "clear",
@@ -1971,29 +2893,43 @@ mod tests {
     fn descriptions_fit_the_list() {
         // A lista tem 72 colunas úteis: a sintaxe (a coluna tem a largura da
         // maior), dois espaços e o resto — a fase, a descrição e os
-        // apelidos. Nada pode ser cortado.
-        let label = registry()
-            .iter()
-            .map(|command| command.syntax().chars().count())
-            .max()
-            .unwrap();
-        assert!(label <= 26, "sintaxe longa demais: {label}");
-        for command in registry().iter() {
-            let text = listed(command);
-            assert!(
-                label + 2 + text.chars().count() <= 72,
-                "/{}: não cabe na lista ({}): {text}",
-                command.name,
-                text.chars().count()
-            );
-            assert!(!command.summary.ends_with('.'), "/{}", command.name);
-            // As linhas de detalhe do /help também não.
-            for detail in command.details {
-                assert!(detail.chars().count() <= 72, "/{}: {detail}", command.name);
-            }
-            for arg in command.args {
-                let width = arg.name.chars().count().max(8) + 2 + arg.help.chars().count();
-                assert!(width <= 72, "/{} {}: {}", command.name, arg.name, arg.help);
+        // apelidos. Nada pode ser cortado, em nenhum dos dois idiomas.
+        type Pick = fn(Text) -> &'static str;
+        let languages: [Pick; 2] = [|text| text.en, |text| text.pt];
+        for pick in languages {
+            let label = registry()
+                .iter()
+                .map(|command| {
+                    // `/nome` e, por argumento, o espaço e os colchetes.
+                    1 + command.name.len()
+                        + command
+                            .args
+                            .iter()
+                            .map(|arg| 3 + pick(arg.name).chars().count())
+                            .sum::<usize>()
+                })
+                .max()
+                .unwrap();
+            assert!(label <= 26, "sintaxe longa demais: {label}");
+            for command in registry().iter() {
+                let summary = pick(command.summary);
+                let aliases: usize = command.aliases.iter().map(|a| 4 + a.len()).sum();
+                assert!(
+                    label + 2 + summary.chars().count() + aliases <= 72,
+                    "/{}: não cabe na lista: {summary}",
+                    command.name
+                );
+                assert!(!summary.ends_with('.'), "/{}", command.name);
+                // As linhas de detalhe do /help também não.
+                for detail in command.details {
+                    let detail = pick(*detail);
+                    assert!(detail.chars().count() <= 72, "/{}: {detail}", command.name);
+                }
+                for arg in command.args {
+                    let (name, help) = (pick(arg.name), pick(arg.help));
+                    let width = name.chars().count().max(8) + 2 + help.chars().count();
+                    assert!(width <= 72, "/{} {name}: {help}", command.name);
+                }
             }
         }
     }

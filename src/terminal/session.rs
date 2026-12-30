@@ -978,7 +978,12 @@ fn spawn_thread(
         .name(format!("clt-pty-{id}-{role}"))
         .spawn(body)
         .map(drop)
-        .map_err(|e| TerminalError::Setup(format!("não foi possível criar a thread {role}: {e}")))
+        .map_err(|e| {
+            TerminalError::Setup(crate::trf!(
+                "could not create thread {role}: {e}",
+                "não foi possível criar a thread {role}: {e}"
+            ))
+        })
 }
 
 /// Envia um sinal ao grupo do processo (o filho é líder de sessão e de grupo,

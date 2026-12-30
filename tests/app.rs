@@ -133,6 +133,8 @@ impl Harness {
             db,
         };
         harness.log_notice();
+        // Como a execução de verdade faz ao começar.
+        harness.app.offer_team();
         harness
     }
 
@@ -664,6 +666,17 @@ fn quitting_with_live_processes_requires_confirmation() {
     let mut h = Harness::new();
     h.app.apply(Action::Quit);
     assert!(h.app.should_quit(), "sem processos, sair é imediato");
+
+    // Pelo Ctrl+C, nem assim: ele sempre pergunta.
+    let mut h = Harness::new();
+    h.app.apply(Action::AskQuit);
+    assert_eq!(*h.app.overlay(), Overlay::Confirm(Confirm::Quit));
+    assert!(!h.app.should_quit());
+    h.app.apply(Action::OverlayCancel);
+    assert!(!h.app.should_quit());
+    h.app.apply(Action::AskQuit);
+    h.app.apply(Action::OverlayAccept);
+    assert!(h.app.should_quit());
 
     let mut h = Harness::new();
     h.open_agent();
@@ -1982,7 +1995,7 @@ fn a_profile_is_created_edited_and_removed_from_the_launcher() {
         &[
             ("Nome", "Claude Architect"),
             ("Modelo", "opus"),
-            ("Papel", "Arquiteto"),
+            ("Role", "Arquiteto"),
             ("Executável", &fake.path()),
         ],
     );
@@ -1996,7 +2009,7 @@ fn a_profile_is_created_edited_and_removed_from_the_launcher() {
         .find(|e| e.label == "Claude Architect");
     let entry = entry.expect("perfil no seletor");
     assert!(entry.is_available());
-    assert_eq!(entry.detail, "Anthropic Claude Code · opus");
+    assert_eq!(entry.detail, "Anthropic Claude Code · Arquiteto · opus");
 
     // Editar: o formulário traz o que foi salvo.
     h.app.apply(Action::ProfileEdit);
@@ -2109,7 +2122,7 @@ fn each_provider_receives_what_its_profile_configures() {
             ("Nome", &name),
             ("Modelo", "modelo-x"),
             ("Esforço", "high"),
-            ("Papel", "Backend Developer"),
+            ("Role", "Backend Developer"),
             ("Instruções", instructions),
             ("Argumentos", "--add-dir '../lib comum'"),
             ("Ambiente", "CLT_TESTE=42 OUTRA=\"a b\""),
@@ -2295,7 +2308,7 @@ fn saving_a_profile_that_reduces_confirmations_needs_an_explicit_yes() {
 
     // Salvar de novo sem acrescentar nada desse tipo não pergunta outra vez…
     h.app.apply(Action::ProfileEdit);
-    h.fill(&[("Papel", "Automação")]);
+    h.fill(&[("Role", "Automação")]);
     h.app.apply(Action::OverlayAccept);
     assert!(matches!(h.app.overlay(), Overlay::Launcher { .. }));
     // …mas uma opção nova, mesmo escrita nos argumentos, pergunta.
@@ -2502,7 +2515,7 @@ fn changing_the_cli_of_an_approved_profile_asks_again() {
 
     // Mudar só o papel, não.
     h.app.apply(Action::ProfileEdit);
-    h.fill(&[("Papel", "Automação")]);
+    h.fill(&[("Role", "Automação")]);
     h.app.apply(Action::OverlayAccept);
     assert!(matches!(h.app.overlay(), Overlay::Launcher { .. }));
     let settings = &h.app.profiles().last().expect("perfil").settings;
@@ -2815,9 +2828,9 @@ fn the_slash_key_opens_the_command_library() {
     let view = h.palette();
     assert_eq!((view.line, view.cursor), ("/", 1));
     // Todos os comandos, na ordem da especificação, com o primeiro marcado.
-    assert_eq!(view.items.len(), 29);
+    assert_eq!(view.items.len(), 35);
     assert_eq!(view.items[0].label, "/help [comando]");
-    assert_eq!(view.items[28].label, "/quit");
+    assert_eq!(view.items[34].label, "/quit");
     assert_eq!(view.selected, Some(0));
     assert_eq!(view.headline, "/help [comando]");
     assert_eq!(view.hint, "Lista os comandos ou detalha um.");
@@ -2868,10 +2881,12 @@ fn typing_narrows_the_list_and_the_help_follows_what_is_typed() {
             "/rename-chat [nome]",
             "/remove-chat [número]",
             "/remove-agent [perfil]",
+            "/remove-role [role]",
             "/resume-agent [perfil]",
             "/create-session [nome]",
             "/create-chat [nome]",
             "/create-agent [nome]",
+            "/create-role [nome]",
             "/create-terminal",
         ]
     );
@@ -2882,7 +2897,7 @@ fn typing_narrows_the_list_and_the_help_follows_what_is_typed() {
     assert_eq!(h.palette().hint, "Remove uma sessão e os chats dela.");
     h.app.apply(Action::OverlayUp);
     h.app.apply(Action::OverlayUp);
-    assert_eq!(h.palette().selected, Some(9));
+    assert_eq!(h.palette().selected, Some(11));
 
     // Tab completa com a opção marcada e deixa o cursor no argumento.
     for _ in 0..4 {
@@ -7666,7 +7681,7 @@ fn an_agent_is_told_where_the_memory_is_and_never_what_it_says() {
         &[
             ("Nome", "Codex Dev"),
             ("Executável", &codex.path()),
-            ("Papel", "Revisor"),
+            ("Role", "Revisor"),
         ],
     );
     h.app.apply(Action::OverlayCancel);
@@ -7794,7 +7809,7 @@ fn context_shows_what_the_cli_informs_and_what_clt_asked_of_it() {
         &[
             ("Nome", "Claude Dev"),
             ("Executável", &claude.path()),
-            ("Papel", "Backend"),
+            ("Role", "Revisor"),
             ("Instruções", "Escreva testes."),
         ],
     );
@@ -7802,7 +7817,7 @@ fn context_shows_what_the_cli_informs_and_what_clt_asked_of_it() {
     h.command("/add-agent Claude Dev");
     h.wait_agent();
     let sent = Harness::delivered(&claude, 0).expect("o texto entregue");
-    let own = "Papel: Backend\n\nEscreva testes.";
+    let own = "Papel: Revisor\n\nEscreva testes.";
     assert!(
         sent.starts_with(&format!("{own}\n\nEste projeto tem uma memória")),
         "{sent}"
@@ -8217,8 +8232,21 @@ impl Harness {
             .join(format!("{:02}", chat.id()))
     }
 
+    /// Uma equipe pede dois agentes: cadastra mais um, que nenhum plano usa,
+    /// se só há um que possa ser aberto.
+    fn second_agent(&mut self) {
+        if !self.app.enough_for_a_team() {
+            self.create_profile(
+                Provider::Claude,
+                &[("Nome", "Reserva"), ("Executável", "/bin/true")],
+            );
+            self.app.apply(Action::OverlayCancel);
+        }
+    }
+
     /// Escreve o plano de equipe do chat selecionado.
-    fn write_plan(&self, text: &str) {
+    fn write_plan(&mut self, text: &str) {
+        self.second_agent();
         std::fs::create_dir_all(self.team_dir()).expect("criar a pasta da equipe");
         std::fs::write(self.team_dir().join("plan.toml"), text).expect("gravar o plano");
     }
@@ -8633,7 +8661,7 @@ fn a_failed_task_stalls_the_run_and_retries_are_counted() {
     );
     // Depois do fim, não há o que cancelar nem concluir.
     h.command("/team cancel");
-    assert_eq!(h.refusal(), "este chat não tem um plano em execução");
+    assert_eq!(h.refusal(), "ninguém está trabalhando neste chat");
 }
 
 #[test]
@@ -8713,6 +8741,15 @@ fn a_plan_with_problems_is_refused_before_any_agent_opens() {
     h.fake_profile("Dev", &fake);
     let chat = h.chat().id();
 
+    // Com um agente só não há equipe: o comando fica desligado, e diz por quê.
+    h.command("/team");
+    assert_eq!(
+        h.refusal(),
+        "/team requer dois ou mais agentes com o CLI instalado (/create-agent)"
+    );
+    h.app.apply(Action::OverlayCancel);
+    h.second_agent();
+
     // Sem plano: o comando diz como criar um.
     h.command("/team run");
     assert_eq!(
@@ -8760,7 +8797,7 @@ fn a_plan_with_problems_is_refused_before_any_agent_opens() {
     assert_eq!(
         h.refusal(),
         "o plano tem 2 problemas (/team mostra todos): tarefa a: nenhum perfil chamado \"Ninguém\" \
-         (perfis: Codex, Claude, Antigravity, Dev)"
+         (perfis: Codex, Claude, Antigravity, Dev, Reserva)"
     );
     h.app.apply(Action::OverlayCancel);
     h.command("/team");
@@ -8855,6 +8892,8 @@ fn the_team_window_follows_the_run_and_planning_goes_through_the_prompt() {
     let fake = FakeCli::worker("codex");
     h.fake_profile("Dev", &fake);
     let chat = h.chat().id();
+
+    h.second_agent();
 
     // Pedir o plano a um agente só prepara o texto: quem envia é o usuário.
     h.command("/team plan");
@@ -9872,9 +9911,9 @@ fn model_effort_and_mode_are_changed_in_the_running_chat() {
         // O nome que o agente mostra também serve; "atual" mantém o modelo.
         h.command("/model atual Low");
         h.command(if codex {
-            "/modo workspace-write"
+            "/mode workspace-write"
         } else {
-            "/modo plan"
+            "/mode plan"
         });
         let mode = if codex { "workspace-write" } else { "plan" };
         assert_eq!(
@@ -9912,7 +9951,7 @@ fn model_effort_and_mode_are_changed_in_the_running_chat() {
         h.app.apply(Action::OverlayCancel);
         if codex {
             // O acesso total não é proposto pelo CLT.
-            h.command("/modo danger-full-access");
+            h.command("/mode danger-full-access");
             assert!(h.refusal().contains("não está entre as escolhas"));
             h.app.apply(Action::OverlayCancel);
         }
@@ -9944,7 +9983,7 @@ fn a_setting_waits_for_the_agent_to_finish_and_mode_is_only_for_chats() {
     h.pick("Term");
     h.app.apply(Action::OverlayAccept);
     assert!(h.app.active_talk().is_none());
-    h.command("/modo plan");
+    h.command("/mode plan");
     let said = h.refusal();
     assert!(said.contains("só no chat do CLT"), "{said}");
 }
@@ -10358,7 +10397,7 @@ fn the_voice_model_is_only_downloaded_after_a_yes() {
 
 #[test]
 fn model_and_permission_work_on_the_home_screen() {
-    for command in ["/model", "/modo plan"] {
+    for command in ["/model", "/mode plan"] {
         let mut h = Harness::persistent_chat();
         assert!(h.app.is_home());
         h.command(command);
@@ -10384,8 +10423,8 @@ fn a_mode_picked_in_the_list_is_the_one_applied() {
     use clt::acp::chat::SettingKind;
     let mut h = Harness::persistent_chat();
     h.open_chat_agent(Provider::Codex, "Meu Codex");
-    h.command("/modo");
-    assert!(h.palette().line.starts_with("/modo "));
+    h.command("/mode");
+    assert!(h.palette().line.starts_with("/mode "));
     // A lista abre com o modo em uso marcado: um passo vai ao seguinte.
     assert_eq!(h.palette().selected, Some(0));
     h.app.apply(Action::OverlayDown);
@@ -10448,19 +10487,128 @@ fn diff_shows_what_changed_in_the_folder_of_the_chat() {
         .expect("git");
     assert!(git.success());
     std::fs::write(dir.join("nota.txt"), "um\ndois\n").unwrap();
+    let panel = |h: &Harness| match h.app.overlay() {
+        Overlay::Side(panel) => panel.clone(),
+        other => panic!("sem o painel: {other:?}"),
+    };
     h.command("/diff");
-    let (title, lines) = h.info();
-    assert!(title.starts_with("Mudanças — chat "), "{title}");
-    assert!(
-        lines.contains(&"? +2 −0 | nota.txt".to_string()),
-        "{lines:?}"
-    );
+    let list = panel(&h);
+    assert!(list.title.starts_with("Mudanças — chat "), "{}", list.title);
+    assert_eq!(list.summary, "1 arquivo · +2 −0");
+    assert_eq!(list.entries[0].name, "nota.txt");
+    assert!(list.open.is_none());
+
+    // Enter abre o arquivo no próprio painel; Esc volta à lista e fecha.
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(panel(&h).open.unwrap().lines, ["+um", "+dois"]);
     h.app.apply(Action::OverlayCancel);
+    assert!(panel(&h).open.is_none());
+    h.app.apply(Action::OverlayCancel);
+    assert_eq!(*h.app.overlay(), Overlay::None);
 
     h.command("/diff nota");
-    let (title, lines) = h.info();
-    assert_eq!(title, "Mudanças — nota.txt");
-    assert_eq!(lines, ["? +2 −0", "+um", "+dois"]);
+    assert_eq!(panel(&h).open.unwrap().lines, ["+um", "+dois"]);
+    h.app.apply(Action::OverlayCancel);
+    h.app.apply(Action::OverlayCancel);
+
+    // Num arquivo já no índice, o cabeçalho do Git não aparece.
+    let add = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["add", "nota.txt"])
+        .status()
+        .expect("git");
+    assert!(add.success());
+    h.command("/diff nota");
+    assert_eq!(
+        panel(&h).open.unwrap().lines,
+        ["@@ -0,0 +1,2 @@", "+um", "+dois"]
+    );
+}
+
+#[test]
+fn files_walks_the_folders_of_the_chat_and_stays_inside_them() {
+    fn work(h: &Harness) -> std::path::PathBuf {
+        h.app
+            .selected_chat()
+            .expect("chat")
+            .work_dir()
+            .to_path_buf()
+    }
+    let mut h = Harness::persistent_chat();
+    let dir = h
+        .app
+        .selected_chat()
+        .expect("chat")
+        .work_dir()
+        .to_path_buf();
+    std::fs::create_dir_all(dir.join("src/inner")).unwrap();
+    std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(dir.join("src/blob"), [0u8, 1, 2]).unwrap();
+    std::fs::write(dir.join("zeta.txt"), "um\n").unwrap();
+    std::os::unix::fs::symlink("/etc", dir.join("fora")).unwrap();
+    let panel = |h: &Harness| match h.app.overlay() {
+        Overlay::Side(panel) => panel.clone(),
+        other => panic!("sem o painel: {other:?}"),
+    };
+    let names =
+        |h: &Harness| -> Vec<String> { panel(h).entries.iter().map(|e| e.name.clone()).collect() };
+    let go = |h: &mut Harness, name: &str| {
+        let at = names(h).iter().position(|n| n == name).expect(name);
+        h.app.apply(Action::OverlayPick(at));
+    };
+    h.command("/files");
+    // Pastas primeiro.
+    let top = names(&h);
+    assert_eq!(&top[..2], ["fora/", "src/"], "{top:?}");
+
+    // Um atalho para fora do projeto não é seguido.
+    go(&mut h, "fora/");
+    assert_eq!(names(&h), top);
+    assert!(
+        h.app
+            .notice()
+            .is_some_and(|n| n.text.contains("fora da pasta"))
+    );
+
+    go(&mut h, "src/");
+    assert_eq!(names(&h), ["inner/", "blob", "main.rs"]);
+    go(&mut h, "main.rs");
+    let open = panel(&h).open.expect("arquivo aberto");
+    let editor = open.editor.expect("no editor");
+    assert_eq!(open.title, "main.rs");
+    assert_eq!(editor.lines, ["fn main() {}"]);
+    assert_eq!(editor.language(), Some("Rust"));
+
+    // Editar e gravar; o que não foi gravado pede um segundo Esc.
+    let file = work(&h).join("src/main.rs");
+    let text = || std::fs::read_to_string(&file).unwrap();
+    h.app
+        .apply(Action::Edit(EditOp::Insert("// x".to_string())));
+    h.app.apply(Action::Edit(EditOp::Newline));
+    assert_eq!(text(), "fn main() {}\n", "nada é gravado sozinho");
+    h.app.apply(Action::OverlayCancel);
+    assert!(panel(&h).open.is_some(), "o primeiro Esc só avisa");
+    h.app.apply(Action::SaveFile);
+    assert_eq!(text(), "// x\nfn main() {}\n");
+    h.app.apply(Action::Edit(EditOp::Insert("y".to_string())));
+    h.app.apply(Action::OverlayCancel);
+    h.app.apply(Action::OverlayCancel);
+    assert!(panel(&h).open.is_none(), "o segundo descarta");
+    assert_eq!(text(), "// x\nfn main() {}\n");
+    go(&mut h, "main.rs");
+    h.app.apply(Action::OverlayCancel);
+    go(&mut h, "blob");
+    assert_eq!(panel(&h).open.unwrap().lines, ["arquivo binário"]);
+
+    // Voltar: do arquivo à lista, da pasta à de cima (com ela marcada), e
+    // no alto fecha.
+    h.app.apply(Action::OverlayCancel);
+    h.app.apply(Action::OverlayCancel);
+    let back = panel(&h);
+    assert_eq!(back.entries[back.selected].name, "src/");
+    h.app.apply(Action::OverlayCancel);
+    assert_eq!(*h.app.overlay(), Overlay::None);
 }
 
 #[test]
@@ -10471,7 +10619,7 @@ fn conversations_live_outside_any_session() {
     let before = group(&h);
 
     // A primeira conversa cria o grupo, no fim da barra.
-    h.command("/conversa ideias");
+    h.command("/new-conversation ideias");
     let chat = h.app.selected_chat().expect("conversa selecionada");
     let (first, talks) = (chat.id(), chat.session());
     assert_eq!(chat.name(), "ideias");
@@ -10501,4 +10649,823 @@ fn conversations_live_outside_any_session() {
     assert_eq!(group(&h), before);
     assert!(h.app.selected_row().is_some());
     assert!(!h.app.is_talks(h.app.selected_session().unwrap().id));
+}
+
+#[test]
+fn the_options_of_a_command_show_as_soon_as_its_name_is_written() {
+    let mut h = Harness::new();
+    let listed = |h: &mut Harness, line: &str| -> Vec<String> {
+        h.app.apply(Action::OverlayCancel);
+        h.app.apply(Action::OpenCommands);
+        h.type_command(&line[1..]);
+        let view = h.app.palette_view().expect("lista aberta");
+        view.items.iter().map(|item| item.label.clone()).collect()
+    };
+    assert_eq!(
+        listed(&mut h, "/team"),
+        [
+            "/team [ação] [texto]",
+            "/team on",
+            "/team off",
+            "/team chat-off",
+            "/team chat-on",
+            "/team start",
+            "/team init",
+            "/team plan",
+            "/team run",
+            "/team cancel",
+            "/team done",
+            "/team retry",
+        ]
+    );
+    assert!(listed(&mut h, "/memory").contains(&"/memory init".to_string()));
+    // Uma configuração com valores a escolher os lista: com a chave inteira
+    // escrita e depois dela.
+    let values = listed(&mut h, "/settings interface.language");
+    for value in ["interface.language en", "interface.language pt"] {
+        assert!(values.contains(&value.to_string()), "{values:?}");
+    }
+    assert_eq!(
+        listed(&mut h, "/settings interface.language "),
+        ["en", "pt"]
+    );
+    assert_eq!(listed(&mut h, "/settings interface.blink "), ["sim", "não"]);
+    assert!(listed(&mut h, "/settings").contains(&"/settings interface.theme".to_string()));
+    assert!(listed(&mut h, "/default-agent").contains(&"/default-agent nenhum".to_string()));
+    assert_eq!(listed(&mut h, "/copy"), ["/copy [o quê]", "/copy tudo"]);
+    // Um nome pela metade mostra só os comandos.
+    assert_eq!(listed(&mut h, "/tea"), ["/team [ação] [texto]"]);
+
+    // `Tab` completa a opção marcada e mostra o nível seguinte.
+    let labels = |h: &Harness| -> Vec<String> {
+        let view = h.app.palette_view().expect("lista aberta");
+        view.items.iter().map(|item| item.label.clone()).collect()
+    };
+    listed(&mut h, "/settings");
+    for _ in 0..60 {
+        let view = h.app.palette_view().expect("lista aberta");
+        let at = view.selected.expect("opção marcada");
+        if view.items[at].label == "/settings interface.language" {
+            break;
+        }
+        h.app.apply(Action::OverlayDown);
+    }
+    assert!(h.app.apply(Action::Complete));
+    assert_eq!(labels(&h), ["en", "pt"]);
+    assert_eq!(listed(&mut h, "/settings terminal.scrollback "), ["padrão"]);
+
+    // Escolher uma opção com as setas a executa.
+    listed(&mut h, "/settings");
+    for _ in 0..60 {
+        let view = h.app.palette_view().expect("lista aberta");
+        let at = view.selected.expect("opção marcada");
+        if view.items[at].label == "/settings interface.theme" {
+            break;
+        }
+        h.app.apply(Action::OverlayDown);
+    }
+    h.app.apply(Action::OverlayAccept);
+    assert!(
+        matches!(h.app.overlay(), Overlay::Themes { .. }),
+        "{:?}",
+        h.app.overlay()
+    );
+}
+
+// -- roles ----------------------------------------------------------------------
+
+impl Harness {
+    fn role_names(&self) -> Vec<String> {
+        self.app.roles().iter().map(|r| r.name.clone()).collect()
+    }
+
+    /// Manda um prompt ao agente fictício e devolve o que ele recebeu.
+    fn heard(&mut self, id: TerminalId) -> String {
+        self.send_prompt("repita");
+        self.wait_state(id, AgentState::Idle);
+        match self.entries().last() {
+            Some(Entry::Agent(text)) => text.clone(),
+            other => panic!("esperava a resposta, havia {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn roles_come_ready_and_are_created_edited_and_removed_by_command() {
+    let mut h = Harness::persistent();
+    let ready = ["QA", "Backend", "Frontend", "UX", "TechLead", "PM"];
+    assert_eq!(h.role_names(), ready);
+
+    // Criar: o nome já vem do comando, e faltam as instruções.
+    h.command("/create-role DevOps");
+    assert!(h.form().is_role());
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(h.form().view().error, Some("escreva as instruções da role"));
+    h.edit(EditOp::Insert("Cuide do deploy.\nE dos alertas.".into()));
+    // Fechar com texto não salvo avisa antes.
+    h.app.apply(Action::OverlayCancel);
+    assert!(h.form().view().notice.is_some());
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(*h.app.overlay(), Overlay::None);
+    assert_eq!(h.notice_text(), "role \"DevOps\" salva");
+
+    // O nome é único.
+    h.command("/create-role devops");
+    h.edit(EditOp::Insert("x".into()));
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(
+        h.form().view().error,
+        Some("já existe uma role chamada \"DevOps\"")
+    );
+    h.app.apply(Action::OverlayCancel);
+    h.app.apply(Action::OverlayCancel);
+
+    // Sem o nome, `/edit-role` lista as que existem.
+    h.command("/edit-role");
+    assert_eq!(h.palette().line, "/edit-role ");
+    assert_eq!(h.palette().items.len(), 7);
+    h.app.apply(Action::OverlayCancel);
+
+    // Mudar o texto de uma pronta; apagar tudo devolve o original.
+    h.command("/edit-role qa");
+    h.edit(EditOp::Clear);
+    h.edit(EditOp::Insert("Teste só o login.".into()));
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(h.app.roles()[0].instructions(), "Teste só o login.");
+    h.command("/edit-role QA");
+    h.edit(EditOp::Clear);
+    h.app.apply(Action::OverlayAccept);
+    assert!(h.app.roles()[0].is_original());
+
+    // Renomear leva junto os agentes que a usam.
+    h.create_profile(Provider::Codex, &[("Nome", "Infra"), ("Role", "DevOps")]);
+    h.app.apply(Action::OverlayCancel);
+    h.command("/edit-role DevOps");
+    h.app.apply(Action::FocusPrev);
+    h.edit(EditOp::Clear);
+    h.edit(EditOp::Insert("SRE".into()));
+    h.app.apply(Action::OverlayAccept);
+    let infra = h.app.profiles().last().expect("perfil");
+    assert_eq!(infra.settings.role, "SRE");
+
+    h.command("/list-roles");
+    let text = h.info_text();
+    assert!(text.contains("testes, bugs e evidências"), "{text}");
+    assert!(text.contains("Cuide do deploy."), "{text}");
+    assert!(text.contains("usada por: Infra"), "{text}");
+    h.app.apply(Action::OverlayCancel);
+
+    // Remover pede confirmação.
+    h.command("/remove-role pm");
+    assert!(matches!(
+        h.app.overlay(),
+        Overlay::Confirm(Confirm::RemoveRole(_))
+    ));
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(h.notice_text(), "role \"PM\" removida");
+
+    // Tudo isso volta ao reabrir, e a removida não.
+    let h = h.restart();
+    assert_eq!(
+        h.role_names(),
+        ["QA", "Backend", "Frontend", "UX", "TechLead", "SRE"]
+    );
+    assert!(h.app.roles()[0].is_original());
+    assert_eq!(h.app.profiles().last().unwrap().settings.role, "SRE");
+}
+
+#[test]
+fn the_agent_form_offers_the_roles_that_exist() {
+    let mut h = Harness::new();
+    h.new_profile_form();
+    assert_eq!(h.choice("Role").as_deref(), Some("nenhuma"));
+    h.choose("Role", "UX");
+    h.fill(&[("Nome", "Designer")]);
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(h.app.profiles().last().unwrap().settings.role, "UX");
+}
+
+#[test]
+fn the_same_role_reaches_any_agent_with_its_instructions() {
+    // No terminal: pela opção de cada CLI, na abertura.
+    let claude = FakeCli::new("claude");
+    let mut h = Harness::new();
+    h.create_profile(
+        Provider::Claude,
+        &[
+            ("Nome", "Claude Backend"),
+            ("Executável", &claude.path()),
+            ("Role", "Backend"),
+            ("Instruções", "Use Rust."),
+        ],
+    );
+    h.app.apply(Action::OverlayCancel);
+    h.command("/add-agent Claude Backend");
+    h.wait_agent();
+    let sent = Harness::delivered(&claude, 0).expect("o texto entregue");
+    let backend = clt::roles::Builtin::from_key("backend").unwrap();
+    let whole = format!("Papel: Backend\n\n{}\n\nUse Rust.", backend.instructions.pt);
+    assert_eq!(sent, whole);
+
+    // No chat: junto com o primeiro prompt, e só com ele.
+    for provider in [Provider::Codex, Provider::Claude, Provider::Antigravity] {
+        let mut h = Harness::with_chat_agents();
+        let fields = [
+            ("Nome", "Dev"),
+            ("Role", "Backend"),
+            ("Instruções", "Use Rust."),
+        ];
+        h.create_profile_as(provider, "chat do CLT", &fields);
+        h.pick("Dev");
+        h.app.apply(Action::OverlayAccept);
+        let id = h.app.active_tab().expect("aba aberta").terminal;
+        h.wait_state(id, AgentState::Idle);
+        assert_eq!(h.heard(id), format!("{whole}\n\nrepita"), "{provider:?}");
+        assert_eq!(h.heard(id), "repita", "{provider:?}");
+    }
+}
+
+#[test]
+fn a_role_is_given_to_an_open_conversation_and_survives_clear() {
+    let mut h = Harness::with_chat_agents();
+    let id = h.open_chat_agent(Provider::Claude, "Claude Solo");
+    let role = |h: &Harness| {
+        h.app
+            .active_tab()
+            .unwrap()
+            .agent
+            .as_ref()
+            .unwrap()
+            .role
+            .clone()
+    };
+    assert_eq!(role(&h), None);
+
+    // Antes do primeiro prompt, é a role com que ele começa.
+    h.command("/role qa");
+    assert_eq!(role(&h).as_deref(), Some("QA"));
+    let heard = h.heard(id);
+    assert!(heard.starts_with("Papel: QA\n\nVocê é o QA"), "{heard}");
+
+    // Depois, é uma troca; o perfil não muda.
+    h.command("/role UX");
+    let heard = h.heard(id);
+    assert!(heard.starts_with("A partir de agora"), "{heard}");
+    assert!(heard.contains("Papel: UX\n\nVocê é o designer"), "{heard}");
+    assert_eq!(h.app.profiles().last().unwrap().settings.role, "");
+
+    // `/clear` recomeça como chat, com a mesma role.
+    h.command("/clear");
+    h.app.apply(Action::OverlayAccept);
+    h.wait_state(id, AgentState::Idle);
+    assert!(h.app.active_talk().is_some(), "continua uma aba de chat");
+    assert!(!h.entries().contains(&Entry::User("repita".into())));
+    let heard = h.heard(id);
+    assert!(
+        heard.starts_with("Papel: UX\n\nVocê é o designer"),
+        "{heard}"
+    );
+
+    h.command("/role nenhuma");
+    assert_eq!(role(&h), None);
+    let heard = h.heard(id);
+    assert!(heard.contains("não tem mais um papel"), "{heard}");
+
+    h.command("/role dba");
+    assert!(
+        h.refusal().contains("nenhuma role chamada \"dba\""),
+        "{}",
+        h.refusal()
+    );
+}
+
+#[test]
+fn a_terminal_tab_takes_its_role_from_the_profile() {
+    let claude = FakeCli::new("claude");
+    let mut h = Harness::new();
+    h.open_fake(Provider::Claude, "Dev", &claude);
+    h.command("/role QA");
+    assert!(h.refusal().contains("/edit-agent"), "{}", h.refusal());
+}
+
+// -- a equipe de um projeto --------------------------------------------------------
+
+impl Harness {
+    /// Uma aplicação nova, com dois agentes que fazem tarefas: "Um" e "Dois".
+    fn with_two_agents() -> (Self, FakeCli) {
+        let mut h = Harness::new();
+        let fake = FakeCli::worker("codex");
+        for name in ["Um", "Dois"] {
+            h.fake_profile(name, &fake);
+        }
+        (h, fake)
+    }
+
+    fn create_project(&mut self, name: &str, dir: &str) {
+        self.app
+            .run_command_line(&format!("/create-session {name}"))
+            .expect("o formulário");
+        self.type_form(dir);
+        self.app.apply(Action::OverlayAccept);
+    }
+
+    /// Um arquivo de `.clt`, no projeto.
+    fn project_file(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(self.dir.join(".clt").join(name)).ok()
+    }
+
+    /// As roles da janela da equipe: a marca, o nome, o agente e a nota.
+    fn seats(&self) -> Vec<String> {
+        self.form()
+            .view()
+            .lines
+            .iter()
+            .filter_map(|line| match line {
+                FormLine::Seat {
+                    role,
+                    agent,
+                    chosen,
+                    note,
+                    ..
+                } => Some(format!(
+                    "{} {role} {agent} {note}",
+                    if *chosen { "x" } else { "-" }
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Monta uma equipe com a TechLead ("Um") e QA ("Dois").
+    fn build_team(&mut self) {
+        self.command("/team on");
+        self.app.apply(Action::OverlayDown);
+        assert!(self.seats()[1].contains(" QA "), "{:?}", self.seats());
+        self.type_form(" ");
+        while !self.seats()[1].contains(" Dois ") {
+            assert!(self.edit(EditOp::Right));
+        }
+        self.app.apply(Action::OverlayAccept);
+        assert_eq!(*self.app.overlay(), Overlay::None);
+        self.log_notice();
+    }
+}
+
+#[test]
+fn a_new_project_asks_about_the_team_only_with_two_agents() {
+    let mut h = Harness::new();
+    // Nenhum agente instalado: nada é perguntado, nem depois.
+    assert!(!h.app.offer_team());
+    let first = h.chat().id();
+    let fake = FakeCli::worker("codex");
+    h.fake_profile("Um", &fake);
+    let dir = temp_dir("projeto-um").display().to_string();
+    h.create_project("A", &dir);
+    assert_eq!(*h.app.overlay(), Overlay::None);
+
+    h.select(Selection::Chat(first));
+    h.fake_profile("Dois", &fake);
+    h.create_project("B", &dir);
+    let session = h.app.selected_session().expect("a sessão nova").id;
+    assert_eq!(
+        *h.app.overlay(),
+        Overlay::Confirm(Confirm::TeamMode(session))
+    );
+    // "Não": segue sem equipe, sem deixar nada no projeto nem voltar a
+    // perguntar.
+    h.app.apply(Action::OverlayCancel);
+    assert_eq!(*h.app.overlay(), Overlay::None);
+    assert!(!h.app.offer_team());
+    assert!(!h.app.team_is_on(session));
+    assert!(!Path::new(&dir).join(".clt").exists());
+
+    // "Sim": a janela da equipe, com a TechLead já marcada.
+    h.create_project("C", &dir);
+    h.app.apply(Action::OverlayAccept);
+    assert!(h.form().is_team());
+    assert_eq!(h.seats()[0], "x TechLead Um lidera");
+    assert!(h.seats()[1..].iter().all(|seat| seat.starts_with('-')));
+}
+
+#[test]
+fn the_team_is_saved_in_the_project_with_its_prompts() {
+    let (mut h, _) = Harness::with_two_agents();
+    let session = h.app.selected_session().expect("uma sessão").id;
+    h.command("/team on");
+    // A TechLead não sai…
+    h.type_form(" ");
+    assert_eq!(h.seats()[0], "x TechLead Um lidera");
+    assert!(h.form().view().error.unwrap().contains("sempre na equipe"));
+    // …mas o que ela faz pode mudar, só neste projeto.
+    h.type_form("e");
+    assert!(h.form().is_role());
+    h.edit(EditOp::Finish);
+    h.type_form(" Fale pouco.");
+    h.app.apply(Action::OverlayAccept);
+    assert!(h.form().is_team());
+    assert_eq!(h.seats()[0], "x TechLead Um mudada");
+    // Sozinha ela não é uma equipe.
+    h.app.apply(Action::OverlayAccept);
+    assert!(h.form().view().error.unwrap().contains("mais uma role"));
+    // Desistir de editar um prompt volta à janela, como ela estava.
+    h.app.apply(Action::OverlayDown);
+    h.type_form(" ");
+    h.type_form("e");
+    h.app.apply(Action::OverlayCancel);
+    assert!(h.seats()[1].starts_with("x QA Um"));
+    h.edit(EditOp::Right);
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(*h.app.overlay(), Overlay::None);
+
+    let team = h.project_file("team.toml").expect("a equipe");
+    assert!(team.contains("leader = \"TechLead\""), "{team}");
+    assert!(team.contains("role = \"QA\"\nagent = \"Dois\""), "{team}");
+    let lead = h.project_file("roles/TechLead.md").expect("o prompt");
+    assert!(lead.trim_end().ends_with("Fale pouco."), "{lead}");
+    assert!(h.project_file("roles/QA.md").is_some());
+    assert!(h.project_file("roles/Backend.md").is_none());
+    // A role do CLT continua como era.
+    let stored = h.app.roles().iter().find(|r| r.name == "TechLead").unwrap();
+    assert!(stored.is_original());
+
+    // `/team` a mostra; reaberta, a janela parte do que está no projeto.
+    h.command("/team");
+    let text = h.info_flat();
+    assert!(text.contains("TechLead | Um · lidera"), "{text}");
+    h.app.apply(Action::OverlayCancel);
+    h.command("/team on");
+    assert_eq!(h.seats()[0], "x TechLead Um lidera");
+    assert_eq!(h.seats()[1], "x QA Dois do projeto");
+    h.app.apply(Action::OverlayCancel);
+
+    // Desligada, os arquivos ficam.
+    h.command("/team off");
+    assert!(!h.app.team_is_on(session));
+    assert!(h.project_file("team.toml").is_some());
+}
+
+#[test]
+fn a_team_stays_on_across_restarts() {
+    let mut h = Harness::persistent();
+    let fake = FakeCli::worker("codex");
+    for name in ["Um", "Dois"] {
+        h.fake_profile(name, &fake);
+    }
+    h.build_team();
+    let session = h.app.selected_session().expect("uma sessão").id;
+    let h = h.restart();
+    assert!(h.app.team_is_on(session));
+    // O chat continua normal: quem o abre é o agente de sempre.
+    assert!(h.app.home_agent().unwrap().settings.role.is_empty());
+}
+
+#[test]
+fn a_plan_gives_tasks_to_the_roles_of_the_team() {
+    let (mut h, fake) = Harness::with_two_agents();
+    let chat = h.chat().id();
+    let plan = "[[task]]\nid = \"a\"\nrole = \"qa\"\nprompt = \"Teste.\"\n\n\
+                [[task]]\nid = \"b\"\nprofile = \"Um\"\nprompt = \"Faça.\"\n";
+    h.write_plan(plan);
+    // Sem a equipe ligada, uma role não diz quem faz a tarefa.
+    h.command("/team run");
+    assert!(h.refusal().contains("/team on"), "{}", h.refusal());
+    h.app.apply(Action::OverlayCancel);
+
+    h.build_team();
+    std::fs::write(h.dir.join(".clt/roles/QA.md"), "Teste tudo.\n").unwrap();
+    h.command("/team plan cadastro");
+    let draft = h.draft().text().to_string();
+    assert!(draft.contains("- role: a role da equipe"), "{draft}");
+    assert!(draft.contains("- \"QA\" — "), "{draft}");
+    h.app.apply(Action::FocusInput);
+    h.edit(EditOp::Clear);
+    h.app.apply(Action::FocusNavigation);
+
+    h.command("/team run");
+    let pending = h.app.team_pending().expect("um plano à espera");
+    assert_eq!(pending.profiles, ["QA (Dois)", "Um"]);
+    h.app.apply(Action::OverlayCancel);
+    h.run_plan();
+    // Com um plano em execução, a equipe não é desligada.
+    h.command("/team off");
+    assert!(h.refusal().contains("/team cancel"), "{}", h.refusal());
+    h.app.apply(Action::OverlayCancel);
+    h.wait_run(chat, "concluída");
+    let args: Vec<String> = (0..2).map(|n| fake.args(n).join(" ")).collect();
+    assert!(
+        args.iter()
+            .any(|args| args.contains("Papel: QA") && args.contains("Teste tudo.")),
+        "{args:?}"
+    );
+    // Quem lidera, fazendo uma tarefa, não a faz como quem lidera.
+    assert!(
+        args.iter().all(|args| !args.contains("TechLead")),
+        "{args:?}"
+    );
+}
+
+#[test]
+fn a_broken_team_file_is_said_and_never_overwritten() {
+    let (mut h, _) = Harness::with_two_agents();
+    h.build_team();
+    std::fs::write(h.dir.join(".clt/team.toml"), "leader = 1\n").unwrap();
+    h.command("/team");
+    let text = h.info_flat();
+    assert!(text.contains(".clt/team.toml: "), "{text}");
+    h.app.apply(Action::OverlayCancel);
+    h.command("/team on");
+    assert!(h.refusal().contains(".clt/team.toml"), "{}", h.refusal());
+    assert_eq!(h.project_file("team.toml").as_deref(), Some("leader = 1\n"));
+}
+
+// -- o trabalho em equipe pela conversa ----------------------------------------
+
+/// A linha que faz o agente fictício responder `text`.
+fn responds(text: &str) -> String {
+    let text = text.replace('\\', "\\\\").replace('\n', "\\n");
+    format!("responda: {text}")
+}
+
+fn block(what: &str, text: &str) -> String {
+    format!("````clt {what}\n{text}\n````")
+}
+
+impl Harness {
+    /// Um projeto com a TechLead, Backend e QA, e agentes que conversam.
+    fn with_chat_team() -> Self {
+        let db = temp_dir("app-db").join("clt.db");
+        let dir = std::fs::canonicalize(temp_dir("app")).expect("caminho canônico");
+        let mut h = Self::chat_team_at(db, dir);
+        h.app.apply(Action::OverlayCancel);
+        h.command("/team on");
+        for (at, role) in ["TechLead", "QA", "Backend"].into_iter().enumerate() {
+            assert!(h.seats()[at].contains(role), "{:?}", h.seats());
+            if at > 0 {
+                h.type_form(" ");
+            }
+            h.app.apply(Action::OverlayDown);
+        }
+        h.app.apply(Action::OverlayAccept);
+        assert_eq!(*h.app.overlay(), Overlay::None);
+        h
+    }
+
+    fn chat_team_at(db: PathBuf, dir: PathBuf) -> Self {
+        Self::build_at(
+            Store::open(&db).expect("abrir o banco"),
+            dir,
+            EngineConfig::default(),
+            Settings::default(),
+            temp_dir("app-home"),
+            Some(db),
+            common::fake_chat_path("app-time").into_os_string(),
+        )
+    }
+
+    fn labels(&self) -> Vec<String> {
+        self.chat().tabs().iter().map(|t| t.label.clone()).collect()
+    }
+
+    fn tab_called(&self, start: &str) -> Option<usize> {
+        self.labels()
+            .iter()
+            .position(|label| label.starts_with(start))
+    }
+
+    /// As partes da conversa da aba `at`.
+    fn entries_of(&self, at: usize) -> Vec<Entry> {
+        let tab = &self.chat().tabs()[at];
+        self.app.talk_of(tab).expect("um chat").entries.clone()
+    }
+
+    /// Os recados da equipe no chat principal.
+    fn posts(&self) -> Vec<(String, String)> {
+        self.entries_of(0)
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Team {
+                    from,
+                    text,
+                    task: false,
+                } => Some((from, text)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn wait_posts(&mut self, count: usize) {
+        self.pump_until("um recado no chat principal", |app| {
+            let chat = app.selected_chat().expect("um chat");
+            let talk = app.talk_of(&chat.tabs()[0]).expect("um chat");
+            let team = |entry: &&Entry| matches!(entry, Entry::Team { task: false, .. });
+            talk.entries.iter().filter(team).count() >= count
+        });
+    }
+
+    /// Escreve no chat principal um pedido pronto e confirma.
+    fn confirm_request(&mut self, lead: &str) {
+        let start = block("start", &format!("Um cadastro\n{lead}"));
+        self.app.apply(Action::FocusInput);
+        self.send_prompt(&responds(&format!("Certo.\n{start}")));
+        self.pump_until("o pedido pronto", |app| {
+            matches!(app.overlay(), Overlay::Confirm(Confirm::TeamStart(_)))
+        });
+        // Nada é aberto antes do "sim".
+        assert_eq!(self.chat().tabs().len(), 1);
+        self.app.apply(Action::OverlayAccept);
+    }
+
+    /// A TechLead divide entre Backend e QA e, com os resultados, termina.
+    fn run_team(&mut self) {
+        let done = responds(&block("done", "Tudo pronto"));
+        let tasks = [
+            block(
+                "task Backend",
+                &format!("A api\n{}", responds(&format!("api feita\n{done}"))),
+            ),
+            block("task QA", "Os testes\nresponda: passou"),
+        ];
+        self.confirm_request(&responds(&tasks.join("\n")));
+        self.wait_posts(1);
+    }
+}
+
+#[test]
+fn a_confirmed_request_runs_through_the_team_and_comes_back_to_the_chat() {
+    let mut h = Harness::with_chat_team();
+    h.run_team();
+    let leader = h.app.talk_of(&h.chat().tabs()[1]).is_some();
+    assert!(leader);
+    let labels = h.labels();
+    assert_eq!(labels.len(), 4, "{labels:?}");
+    // O chat principal é um chat comum: sem role, com o agente de sempre.
+    assert!(!labels[0].contains('·'), "{labels:?}");
+    for (at, role) in ["TechLead", "Backend", "QA"].into_iter().enumerate() {
+        assert!(
+            labels[at + 1].starts_with(&format!("{role} · ")),
+            "{labels:?}"
+        );
+    }
+    assert_eq!(h.chat().active_index(), 0, "o usuário continua onde estava");
+    assert_eq!(h.posts(), [("TechLead".into(), "Tudo pronto".into())]);
+    // Só quem lidera chama a atenção; o fim de cada tarefa é assunto dela.
+    let states: Vec<AgentState> = h
+        .chat()
+        .tabs()
+        .iter()
+        .map(|tab| h.app.tab_state(tab))
+        .collect();
+    assert_eq!(states[1], AgentState::Completed, "{states:?}");
+    assert_eq!(states[2..], [AgentState::Idle, AgentState::Idle]);
+    let results = h.entries_of(1);
+    assert!(
+        results.iter().any(|entry| matches!(entry, Entry::Team { from, text, task: true }
+            if from == "CLT" && text.contains("## Backend\napi feita") && text.contains("## QA\npassou"))),
+        "{results:?}"
+    );
+    h.command("/team");
+    let text = h.info_flat();
+    assert!(text.contains("Backend | livre"), "{text}");
+    h.app.apply(Action::OverlayCancel);
+
+    // O chat principal recebe as notícias com o próximo prompt.
+    h.app.apply(Action::FocusInput);
+    h.send_prompt("repita");
+    h.wait_state(h.chat().tabs()[0].terminal, AgentState::Idle);
+    let echo = format!("{:?}", h.entries_of(0).last());
+    assert!(echo.contains("TechLead: Tudo pronto"), "{echo}");
+    assert!(!echo.contains("clt start"), "o guia vai uma vez só: {echo}");
+}
+
+#[test]
+fn talking_to_a_member_reaches_the_leader_and_then_the_main_chat() {
+    let mut h = Harness::with_chat_team();
+    h.run_team();
+    let backend = h.tab_called("Backend").expect("a aba");
+    h.app.apply(Action::SelectTab(backend));
+    h.app.apply(Action::FocusInput);
+    let warn = responds(&block("user", "Os ids agora são UUID"));
+    h.send_prompt(&format!(
+        "use UUID\n{}",
+        responds(&format!("troquei\n{warn}"))
+    ));
+    h.wait_posts(2);
+    assert_eq!(
+        h.posts()[1],
+        ("TechLead".into(), "Os ids agora são UUID".into())
+    );
+    let told = h.entries_of(1);
+    assert!(
+        told.iter()
+            .any(|entry| matches!(entry, Entry::Team { text, .. }
+            if text.contains("falou direto com Backend") && text.contains("use UUID"))),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_chat_can_leave_the_team_alone() {
+    let mut h = Harness::with_chat_team();
+    h.command("/team chat-off");
+    let chat = h.chat().id();
+    assert!(!h.app.chat_has_team(chat));
+    h.app.apply(Action::FocusInput);
+    h.send_prompt("repita");
+    h.pump_until("a resposta", |app| {
+        app.active_talk()
+            .is_some_and(|talk| talk.phase == Phase::Idle && talk.entries.len() > 1)
+    });
+    let echo = format!("{:?}", h.entries_of(0).last());
+    assert!(!echo.contains("[CLT]"), "{echo}");
+    // Os outros chats do projeto continuam em equipe.
+    h.app.apply(Action::FocusNavigation);
+    h.new_chat();
+    assert!(h.app.chat_has_team(h.chat().id()));
+    h.select(Selection::Chat(chat));
+    h.command("/team chat-on");
+    assert!(h.app.chat_has_team(chat));
+}
+
+#[test]
+fn an_interrupted_member_pauses_the_team_until_the_user_says_so() {
+    let mut h = Harness::with_chat_team();
+    let task = block("task Backend", "demorar");
+    h.confirm_request(&responds(&task));
+    h.pump_until("a aba do Backend", |app| {
+        let chat = app.selected_chat().expect("um chat");
+        chat.tabs().iter().any(|tab| {
+            tab.label.starts_with("Backend") && app.tab_state(tab) == AgentState::Working
+        })
+    });
+    // Com alguém trabalhando, a equipe não é desligada por baixo dele.
+    h.command("/team off");
+    assert!(h.refusal().contains("/team cancel"), "{}", h.refusal());
+    h.app.apply(Action::OverlayCancel);
+    let backend = h.tab_called("Backend").expect("a aba");
+    h.app.apply(Action::SelectTab(backend));
+    let id = h.chat().tabs()[backend].terminal;
+    h.app.apply(Action::CancelTurn);
+    h.wait_state(id, AgentState::Idle);
+    assert_eq!(h.app.team_alert(), Some("equipe espera você"));
+    h.app.apply(Action::FocusInput);
+    h.send_prompt(&format!(
+        "faça curto\n{}",
+        responds(&format!("curto\n{}", responds(&block("done", "Fim"))))
+    ));
+    h.wait_posts(1);
+    assert_eq!(h.posts(), [("TechLead".into(), "Fim".into())]);
+    assert_eq!(h.app.team_alert(), None);
+}
+
+#[test]
+fn the_team_comes_back_paused_and_continues_when_asked() {
+    let mut h = Harness::with_chat_team();
+    h.confirm_request(&responds(&block("task Backend", "demorar")));
+    h.pump_until("a aba do Backend", |app| {
+        let chat = app.selected_chat().expect("um chat");
+        chat.tabs().iter().any(|tab| {
+            tab.label.starts_with("Backend") && app.tab_state(tab) == AgentState::Working
+        })
+    });
+    let chat = h.chat().id();
+    let (db, dir) = (h.db.clone().expect("o banco"), h.dir.clone());
+    h.app.shutdown();
+    drop(h);
+    let mut h = Harness::chat_team_at(db, dir);
+    h.select(Selection::Chat(chat));
+    // Reabrir não faz ninguém trabalhar.
+    assert_eq!(h.app.team_alert(), Some("equipe espera você"));
+    let backend = h.tab_called("Backend").expect("a aba");
+    let id = h.chat().tabs()[backend].terminal;
+    assert_eq!(h.state(id), AgentState::Stopped);
+    h.command("/team start");
+    h.wait_state(id, AgentState::Working);
+    let last = h.entries_of(backend);
+    assert!(
+        last.iter()
+            .rev()
+            .any(|entry| matches!(entry, Entry::Team { text, .. }
+            if text.contains("foi interrompido"))),
+        "{last:?}"
+    );
+    // Fechar a aba de quem trabalha põe a equipe em pausa.
+    h.app.apply(Action::SelectTab(backend));
+    h.app.apply(Action::CloseTab);
+    h.app.apply(Action::OverlayAccept);
+    assert_eq!(h.app.team_alert(), Some("equipe espera você"));
+}
+
+#[test]
+fn an_answer_without_the_block_opens_nobody() {
+    let mut h = Harness::with_chat_team();
+    h.app.apply(Action::FocusInput);
+    h.send_prompt("oi");
+    h.pump_until("a resposta", |app| {
+        app.active_talk()
+            .is_some_and(|talk| talk.phase == Phase::Idle && talk.entries.len() > 1)
+    });
+    assert_eq!(*h.app.overlay(), Overlay::None);
+    assert_eq!(h.chat().tabs().len(), 1);
+    h.command("/team start");
+    assert!(h.refusal().contains("nada a iniciar"), "{}", h.refusal());
 }

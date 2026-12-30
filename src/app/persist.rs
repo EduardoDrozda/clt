@@ -95,15 +95,29 @@ impl Restored {
     pub fn describe(&self) -> Option<String> {
         let saved = match self.tabs {
             0 => None,
-            1 => Some("1 conversa de agente guardada da última vez: Enter na aba retoma".into()),
-            count => Some(format!(
+            1 => Some(
+                crate::tr!(
+                    "1 agent conversation saved from last time: Enter on the tab resumes it",
+                    "1 conversa de agente guardada da última vez: Enter na aba retoma"
+                )
+                .into(),
+            ),
+            count => Some(crate::trf!(
+                "{count} agent conversations saved from last time: Enter on the tab resumes it",
                 "{count} conversas de agentes guardadas da última vez: Enter na aba retoma"
             )),
         };
         let elsewhere = match self.elsewhere {
             0 => None,
-            1 => Some("1 aba de agente está em outro CLT aberto e continua com ele".to_string()),
-            count => Some(format!(
+            1 => Some(
+                crate::tr!(
+                    "1 agent tab is in another open CLT and stays with it",
+                    "1 aba de agente está em outro CLT aberto e continua com ele"
+                )
+                .to_string(),
+            ),
+            count => Some(crate::trf!(
+                "{count} agent tabs are in another open CLT and stay with it",
                 "{count} abas de agentes estão em outro CLT aberto e continuam com ele"
             )),
         };
@@ -188,8 +202,10 @@ impl App {
             }
             Err(error) => {
                 tracing::warn!(%error, "abas guardadas não lidas");
-                restored.problem =
-                    Some(format!("as abas guardadas não puderam ser lidas: {error}"));
+                restored.problem = Some(crate::trf!(
+                    "the saved tabs could not be read: {error}",
+                    "as abas guardadas não puderam ser lidas: {error}"
+                ));
             }
         }
         match self.store.active_instances() {
@@ -227,7 +243,10 @@ impl App {
                 Err(error) => {
                     tracing::warn!(%error, "rascunhos não lidos");
                     restored.problem.get_or_insert_with(|| {
-                        format!("os rascunhos guardados não puderam ser lidos: {error}")
+                        crate::trf!(
+                            "the saved drafts could not be read: {error}",
+                            "os rascunhos guardados não puderam ser lidos: {error}"
+                        )
                     });
                 }
             }
@@ -284,7 +303,10 @@ impl App {
             Err(error) => {
                 tracing::warn!(%error, "execução não registrada");
                 self.notify(
-                    format!("não foi possível guardar esta aba para a próxima vez: {error}"),
+                    crate::trf!(
+                        "could not save this tab for next time: {error}",
+                        "não foi possível guardar esta aba para a próxima vez: {error}"
+                    ),
                     NoticeLevel::Error,
                 );
             }
@@ -504,10 +526,19 @@ impl App {
             .get(position)
             .filter(|_| self.active_is_resumable())
             .and_then(Past::of)
-            .ok_or_else(|| "esta aba não tem uma conversa encerrada para retomar".to_string())?;
+            .ok_or_else(|| {
+                crate::tr!(
+                    "this tab has no ended conversation to resume",
+                    "esta aba não tem uma conversa encerrada para retomar"
+                )
+                .to_string()
+            })?;
         let name = &past.profile_name;
         let profile = self.profile(past.profile).cloned().ok_or_else(|| {
-            format!("o perfil {name} foi removido: não há como reabrir esta aba (x fecha a aba)")
+            crate::trf!(
+                "profile {name} was removed: this tab cannot be reopened (x closes the tab)",
+                "o perfil {name} foi removido: não há como reabrir esta aba (x fecha a aba)"
+            )
         })?;
         // Outro CLT aberto pode ter retomado esta mesma conversa: duas
         // retomadas ao mesmo tempo escreveriam na mesma conversa do CLI.
@@ -518,7 +549,8 @@ impl App {
                     if past.saved {
                         self.drop_saved(index, position);
                     }
-                    return Err(format!(
+                    return Err(crate::trf!(
+                        "{}: this conversation was already resumed or closed in another open CLT",
                         "{}: esta conversa já foi retomada ou fechada em outro CLT aberto",
                         past.label
                     ));
@@ -530,7 +562,8 @@ impl App {
         // A conversa é do CLI em que ela aconteceu: um perfil que passou a
         // usar outro não tem como retomá-la.
         if settings.provider != past.provider {
-            return Err(format!(
+            return Err(crate::trf!(
+                "{}: the profile now uses {}, and this conversation belongs to {} — it cannot be resumed (x closes the tab)",
                 "{}: o perfil agora usa o {}, e esta conversa é do {} — não há como retomá-la \
                  (x fecha a aba)",
                 past.label,
@@ -545,7 +578,7 @@ impl App {
             .and_then(|chat| chat.tabs.get(position))
             .is_some_and(|tab| self.talks.contains_key(&tab.terminal))
         {
-            return self.resume_talk(index, position, &profile, &past);
+            return self.resume_talk(index, position, &profile, &past, true);
         }
         let env = settings.env_vars().unwrap_or_default();
         let data_dir = self.agent_data_dir(settings.provider, &env);
@@ -562,16 +595,24 @@ impl App {
         let scope = settings.provider.adapter().continue_scope();
         self.relaunch(index, position, &profile, &past, &resume)?;
         let said = match resume {
-            Resume::ById(_) => format!("{label}: pedido ao CLI — retomar a conversa desta aba"),
+            Resume::ById(_) => crate::trf!(
+                "{label}: asked the CLI to resume this tab's conversation",
+                "{label}: pedido ao CLI — retomar a conversa desta aba"
+            ),
             Resume::Latest => {
-                format!("{label}: o CLI não informou a conversa desta aba — pedida {scope}")
+                crate::trf!(
+                    "{label}: the CLI did not report this tab's conversation — asked for {scope}",
+                    "{label}: o CLI não informou a conversa desta aba — pedida {scope}"
+                )
             }
             Resume::Fresh => {
-                format!(
+                crate::trf!(
+                    "{label}: the CLI did not keep this tab's conversation — opened a new one",
                     "{label}: o CLI não guardou a conversa desta aba — aberta uma conversa nova"
                 )
             }
-            Resume::Profile => format!(
+            Resume::Profile => crate::trf!(
+                "{label}: the profile arguments choose the conversation — the CLI was opened with them",
                 "{label}: os argumentos do perfil escolhem a conversa — o CLI foi aberto com eles"
             ),
         };
@@ -589,17 +630,22 @@ impl App {
         let Some((index, position)) = found else {
             return Ok(None);
         };
-        let past = Past::of(&self.chats[index].tabs[position])
-            .ok_or_else(|| "esta aba não é de um agente".to_string())?;
+        let past = Past::of(&self.chats[index].tabs[position]).ok_or_else(|| {
+            crate::tr!("this tab is not an agent's", "esta aba não é de um agente").to_string()
+        })?;
         let name = &past.profile_name;
         let profile = self.profile(past.profile).cloned().ok_or_else(|| {
-            format!("o perfil {name} foi removido: não há como abrir outro agente nesta aba")
+            crate::trf!(
+                "profile {name} was removed: another agent cannot be opened in this tab",
+                "o perfil {name} foi removido: não há como abrir outro agente nesta aba"
+            )
         })?;
         let settings = &profile.settings;
         // A aba é de um CLI: se o perfil passou a usar outro, o agente novo
         // seria de outro CLI, com o nome e o ícone do antigo.
         if settings.provider != past.provider {
-            return Err(format!(
+            return Err(crate::trf!(
+                "{}: the profile now uses {}, and this tab belongs to {} — close the tab (x) and open another with the profile",
                 "{}: o perfil agora usa o {}, e esta aba é do {} — feche a aba (x) e abra outra \
                  com o perfil",
                 past.label,
@@ -612,7 +658,8 @@ impl App {
             .adapter()
             .picks_conversation(&settings.extra_args().unwrap_or_default())
         {
-            return Err(format!(
+            return Err(crate::trf!(
+                "{}: the profile arguments choose the conversation — CLT has no way to ask for a new one",
                 "{}: os argumentos do perfil escolhem a conversa — o CLT não tem como pedir uma \
                  nova",
                 past.label
@@ -641,9 +688,40 @@ impl App {
             self.read_session(id, true);
             self.save_seen(id, true);
         }
+        if let Some(old) = self.talks.remove(&id) {
+            // Uma aba de chat recomeça como chat, com a tela limpa e a role
+            // que o usuário tinha dado a ela.
+            let role = old.picked_role().map(str::to_string);
+            let past = Past {
+                session: None,
+                ..past
+            };
+            if let Err(error) = self.resume_talk(index, position, &profile, &past, true) {
+                // Nada foi aberto: a conversa que havia continua.
+                self.talks.insert(id, old);
+                return Err(error);
+            }
+            drop(old);
+            if let Some(role) = role {
+                self.give_role(id, &role)?;
+            }
+            self.notify(
+                crate::trf!(
+                    "{}: agent restarted, with a new conversation",
+                    "{}: agente reiniciado, com uma conversa nova",
+                    past.label
+                ),
+                NoticeLevel::Info,
+            );
+            return Ok(());
+        }
         self.relaunch(index, position, &profile, &past, &Resume::Fresh)?;
         self.notify(
-            format!("{}: agente reiniciado, com uma conversa nova", past.label),
+            crate::trf!(
+                "{}: agent restarted, with a new conversation",
+                "{}: agente reiniciado, com uma conversa nova",
+                past.label
+            ),
             NoticeLevel::Info,
         );
         Ok(())
@@ -662,9 +740,12 @@ impl App {
         resume: &Resume,
     ) -> Result<(), String> {
         let chat = &self.chats[index];
+        let session = chat.session();
+        let profile = &self.staffed(session, profile);
         let cwd = chat.work_dir().to_path_buf();
         if !cwd.is_dir() {
-            return Err(format!(
+            return Err(crate::trf!(
+                "the chat's working directory no longer exists: {}",
                 "o diretório de trabalho do chat não existe mais: {}",
                 crate::config::display_path(&cwd)
             ));
@@ -676,7 +757,13 @@ impl App {
         let (path, home) = (self.agent_search_path(), std::env::var_os("HOME"));
         let executable = settings
             .resolve_executable(path.as_deref(), home.as_deref())
-            .map_err(|reason| format!("{}: indisponível: {reason}", settings.name))?;
+            .map_err(|reason| {
+                crate::trf!(
+                    "{}: unavailable: {reason}",
+                    "{}: indisponível: {reason}",
+                    settings.name
+                )
+            })?;
         let env = settings.env_vars().unwrap_or_default();
         let data_dir = self.agent_data_dir(settings.provider, &env);
         let (mode, session) = match resume {
@@ -791,7 +878,10 @@ impl App {
         }
         if let Some(what) = secret_shape(text) {
             self.notify(
-                format!("o prompt parece conter {what}: não foi guardado no histórico em disco"),
+                crate::trf!(
+                    "the prompt seems to contain {what}: it was not saved to the history on disk",
+                    "o prompt parece conter {what}: não foi guardado no histórico em disco"
+                ),
                 NoticeLevel::Info,
             );
             return;
@@ -827,6 +917,7 @@ impl App {
     /// serem encerrados, para o que cada CLI informou por último ser lido.
     pub(super) fn save_exit(&mut self) {
         self.save_talks();
+        self.save_flows();
         let live: Vec<TerminalId> = self
             .chats
             .iter()
@@ -968,10 +1059,12 @@ impl Past {
             data_dir.and_then(|dir| adapter.whole_session(dir, session))
         };
         let Some(id) = whole else {
-            return Err(format!(
+            return Err(crate::trf!(
+                "{}: the conversation's full identifier was not found in the CLI files — /resume-agent {} opens the most recent one",
                 "{}: o identificador completo da conversa não foi encontrado nos arquivos do \
                  CLI — /resume-agent {} abre a mais recente",
-                self.label, self.profile_name
+                self.label,
+                self.profile_name
             ));
         };
         match data_dir.and_then(|dir| adapter.session_exists(dir, &id)) {

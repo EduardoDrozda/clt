@@ -38,6 +38,7 @@ pub enum Key {
     SidebarWidth,
     SidebarSide,
     Theme,
+    Language,
     Blink,
     SubmitPause,
     ReactionTimeout,
@@ -66,9 +67,9 @@ pub enum Kind {
         min: i64,
         max: i64,
         /// Unidade, para exibir (`linhas`, `ms`, `colunas`).
-        unit: &'static str,
+        unit: crate::i18n::Text,
         /// O que o zero quer dizer, quando ele não é uma quantidade.
-        zero: Option<&'static str>,
+        zero: Option<crate::i18n::Text>,
     },
     Choice(&'static [&'static str]),
 }
@@ -89,10 +90,15 @@ pub enum Applies {
 impl Applies {
     pub fn describe(self) -> &'static str {
         match self {
-            Applies::Now => "vale na hora",
-            Applies::NewTerminals => "vale nos próximos terminais abertos",
-            Applies::Restart => "vale ao reabrir o CLT",
-            Applies::NextRun => "vale no próximo /team run",
+            Applies::Now => crate::tr!("applies now", "vale na hora"),
+            Applies::NewTerminals => crate::tr!(
+                "applies to new terminals",
+                "vale nos próximos terminais abertos"
+            ),
+            Applies::Restart => crate::tr!("applies when CLT restarts", "vale ao reabrir o CLT"),
+            Applies::NextRun => {
+                crate::tr!("applies on the next /team run", "vale no próximo /team run")
+            }
         }
     }
 }
@@ -112,10 +118,10 @@ pub enum Source {
 impl Source {
     pub fn label(self) -> &'static str {
         match self {
-            Source::Default => "padrão",
+            Source::Default => crate::tr!("default", "padrão"),
             Source::File => "config.toml",
-            Source::Stored => "definido no CLT",
-            Source::CommandLine => "linha de comando",
+            Source::Stored => crate::tr!("set in CLT", "definido no CLT"),
+            Source::CommandLine => crate::tr!("command line", "linha de comando"),
         }
     }
 }
@@ -128,7 +134,7 @@ pub struct Spec {
     pub name: &'static str,
     pub kind: Kind,
     pub default: Value,
-    pub summary: &'static str,
+    pub summary: crate::i18n::Text,
     pub applies: Applies,
 }
 
@@ -148,6 +154,29 @@ pub const DEFAULT_AGENT: &str = "agents.default";
 /// O valor que apaga uma configuração guardada: volta a valer o padrão.
 pub const DEFAULT_WORD: &str = "padrão";
 
+/// A mesma palavra no idioma em uso, para mostrar (`default` também é aceita).
+pub fn default_word() -> &'static str {
+    crate::tr!("default", DEFAULT_WORD)
+}
+
+/// Os valores guardados em português e como aparecem em inglês.
+const ENGLISH_CHOICES: &[(&str, &str)] = &[
+    ("esquerda", "left"),
+    ("direita", "right"),
+    ("roxo", "purple"),
+    ("verde", "green"),
+    ("azul", "blue"),
+];
+
+/// Um valor de escolha, no idioma em uso.
+fn choice_name(stored: &'static str) -> &'static str {
+    let english = ENGLISH_CHOICES
+        .iter()
+        .find(|(known, _)| *known == stored)
+        .map_or(stored, |(_, english)| *english);
+    crate::tr!(english, stored)
+}
+
 const SPECS: &[Spec] = &[
     Spec {
         key: Key::Scrollback,
@@ -155,11 +184,14 @@ const SPECS: &[Spec] = &[
         kind: Kind::Int {
             min: 0,
             max: 100_000,
-            unit: "linhas",
+            unit: crate::tx!("lines", "linhas"),
             zero: None,
         },
         default: Value::Int(2_000),
-        summary: "Linhas de histórico de tela guardadas por terminal",
+        summary: crate::tx!(
+            "Lines of screen history kept per terminal",
+            "Linhas de histórico de tela guardadas por terminal"
+        ),
         applies: Applies::NewTerminals,
     },
     Spec {
@@ -167,7 +199,10 @@ const SPECS: &[Spec] = &[
         name: "interface.mouse",
         kind: Kind::Bool,
         default: Value::Bool(true),
-        summary: "Capturar o mouse (sem isso, vale a seleção do seu terminal)",
+        summary: crate::tx!(
+            "Capture the mouse (off: your terminal's selection works)",
+            "Capturar o mouse (sem isso, vale a seleção do seu terminal)"
+        ),
         applies: Applies::Restart,
     },
     Spec {
@@ -175,7 +210,7 @@ const SPECS: &[Spec] = &[
         name: "interface.sidebar",
         kind: Kind::Bool,
         default: Value::Bool(true),
-        summary: "Mostrar a barra lateral",
+        summary: crate::tx!("Show the sidebar", "Mostrar a barra lateral"),
         applies: Applies::Now,
     },
     Spec {
@@ -184,11 +219,14 @@ const SPECS: &[Spec] = &[
         kind: Kind::Int {
             min: 0,
             max: 60,
-            unit: "colunas",
-            zero: Some("automática"),
+            unit: crate::tx!("columns", "colunas"),
+            zero: Some(crate::tx!("automatic", "automática")),
         },
         default: Value::Int(0),
-        summary: "Largura da barra lateral (0: automática; de 12 a metade da janela)",
+        summary: crate::tx!(
+            "Sidebar width (0: automatic; from 12 to half the window)",
+            "Largura da barra lateral (0: automática; de 12 a metade da janela)"
+        ),
         applies: Applies::Now,
     },
     Spec {
@@ -196,7 +234,10 @@ const SPECS: &[Spec] = &[
         name: "interface.sidebar_side",
         kind: Kind::Choice(SIDES),
         default: Value::Choice("esquerda"),
-        summary: "Lado da janela em que a barra lateral fica",
+        summary: crate::tx!(
+            "Side of the window where the sidebar sits",
+            "Lado da janela em que a barra lateral fica"
+        ),
         applies: Applies::Now,
     },
     Spec {
@@ -204,7 +245,18 @@ const SPECS: &[Spec] = &[
         name: "interface.theme",
         kind: Kind::Choice(THEMES),
         default: Value::Choice("clt"),
-        summary: "Tema de cores da interface",
+        summary: crate::tx!("Interface color theme", "Tema de cores da interface"),
+        applies: Applies::Now,
+    },
+    Spec {
+        key: Key::Language,
+        name: "interface.language",
+        kind: Kind::Choice(crate::i18n::CODES),
+        default: Value::Choice("en"),
+        summary: crate::tx!(
+            "Language of CLT's text (commands do not change)",
+            "Idioma do que o CLT escreve (os comandos não mudam)"
+        ),
         applies: Applies::Now,
     },
     Spec {
@@ -212,7 +264,10 @@ const SPECS: &[Spec] = &[
         name: "interface.blink",
         kind: Kind::Bool,
         default: Value::Bool(true),
-        summary: "Piscar os indicadores de quem espera você",
+        summary: crate::tx!(
+            "Blink the indicators of who is waiting for you",
+            "Piscar os indicadores de quem espera você"
+        ),
         applies: Applies::Now,
     },
     Spec {
@@ -221,11 +276,14 @@ const SPECS: &[Spec] = &[
         kind: Kind::Int {
             min: 0,
             max: 5_000,
-            unit: "ms",
+            unit: crate::tx!("ms", "ms"),
             zero: None,
         },
         default: Value::Int(150),
-        summary: "Pausa entre o texto de um prompt e o Enter que o envia",
+        summary: crate::tx!(
+            "Pause between a prompt's text and the Enter that sends it",
+            "Pausa entre o texto de um prompt e o Enter que o envia"
+        ),
         applies: Applies::NewTerminals,
     },
     Spec {
@@ -236,11 +294,14 @@ const SPECS: &[Spec] = &[
         kind: Kind::Int {
             min: 200,
             max: 10_000,
-            unit: "ms",
+            unit: crate::tx!("ms", "ms"),
             zero: None,
         },
         default: Value::Int(1_000),
-        summary: "Prazo para o agente reagir ao texto antes do Enter (sem reação, não envia)",
+        summary: crate::tx!(
+            "Time for the agent to react before Enter (no reaction, no send)",
+            "Prazo para o agente reagir ao texto antes do Enter (sem reação, não envia)"
+        ),
         applies: Applies::NewTerminals,
     },
     Spec {
@@ -248,7 +309,10 @@ const SPECS: &[Spec] = &[
         name: "history.prompts",
         kind: Kind::Bool,
         default: Value::Bool(true),
-        summary: "Guardar em disco o histórico de prompts e o rascunho de cada chat",
+        summary: crate::tx!(
+            "Save each chat's prompt history and draft to disk",
+            "Guardar em disco o histórico de prompts e o rascunho de cada chat"
+        ),
         applies: Applies::Now,
     },
     Spec {
@@ -256,7 +320,10 @@ const SPECS: &[Spec] = &[
         name: "memory.notice",
         kind: Kind::Bool,
         default: Value::Bool(true),
-        summary: "Avisar cada agente, ao abri-lo, de onde está a memória do projeto",
+        summary: crate::tx!(
+            "Tell each agent, on opening, where the project memory is",
+            "Avisar cada agente, ao abri-lo, de onde está a memória do projeto"
+        ),
         applies: Applies::NewTerminals,
     },
     Spec {
@@ -265,11 +332,14 @@ const SPECS: &[Spec] = &[
         kind: Kind::Int {
             min: 1,
             max: 8,
-            unit: "agentes",
+            unit: crate::tx!("agents", "agentes"),
             zero: None,
         },
         default: Value::Int(2),
-        summary: "Quantos agentes um plano de equipe mantém abertos ao mesmo tempo",
+        summary: crate::tx!(
+            "How many agents a team plan keeps open at once",
+            "Quantos agentes um plano de equipe mantém abertos ao mesmo tempo"
+        ),
         applies: Applies::NextRun,
     },
     Spec {
@@ -278,11 +348,14 @@ const SPECS: &[Spec] = &[
         kind: Kind::Int {
             min: 0,
             max: 1_440,
-            unit: "min",
-            zero: Some("sem limite"),
+            unit: crate::tx!("min", "min"),
+            zero: Some(crate::tx!("no limit", "sem limite")),
         },
         default: Value::Int(60),
-        summary: "Tempo de trabalho de cada tarefa antes de o agente dela ser encerrado",
+        summary: crate::tx!(
+            "Working time per task before its agent is closed",
+            "Tempo de trabalho de cada tarefa antes de o agente dela ser encerrado"
+        ),
         applies: Applies::NextRun,
     },
     Spec {
@@ -290,7 +363,10 @@ const SPECS: &[Spec] = &[
         name: "team.unattended",
         kind: Kind::Bool,
         default: Value::Bool(false),
-        summary: "Aceitar, em um plano, perfis que dispensam as confirmações do agente",
+        summary: crate::tx!(
+            "Allow, in a plan, profiles that skip the agent's confirmations",
+            "Aceitar, em um plano, perfis que dispensam as confirmações do agente"
+        ),
         applies: Applies::NextRun,
     },
     Spec {
@@ -298,7 +374,10 @@ const SPECS: &[Spec] = &[
         name: "log.level",
         kind: Kind::Choice(LOG_LEVELS),
         default: Value::Choice("info"),
-        summary: "Nível do log gravado em logs/clt.log",
+        summary: crate::tx!(
+            "Level of the log written to logs/clt.log",
+            "Nível do log gravado em logs/clt.log"
+        ),
         applies: Applies::Restart,
     },
 ];
@@ -341,23 +420,45 @@ impl Spec {
         let text = text.trim();
         match self.kind {
             Kind::Bool => match text.to_lowercase().as_str() {
-                "sim" | "true" | "on" | "ligado" | "1" => Ok(Value::Bool(true)),
-                "não" | "nao" | "false" | "off" | "desligado" | "0" => Ok(Value::Bool(false)),
-                _ => Err(format!("{}: escreva sim ou não", self.name)),
+                "sim" | "yes" | "true" | "on" | "ligado" | "1" => Ok(Value::Bool(true)),
+                "não" | "nao" | "no" | "false" | "off" | "desligado" | "0" => {
+                    Ok(Value::Bool(false))
+                }
+                _ => Err(crate::trf!(
+                    "{}: type yes or no",
+                    "{}: escreva sim ou não",
+                    self.name
+                )),
             },
             Kind::Int { .. } => {
-                let number = text
-                    .parse::<i64>()
-                    .map_err(|_| format!("{}: escreva um número inteiro", self.name))?;
+                let number = text.parse::<i64>().map_err(|_| {
+                    crate::trf!(
+                        "{}: type a whole number",
+                        "{}: escreva um número inteiro",
+                        self.name
+                    )
+                })?;
                 self.checked(Value::Int(number))
             }
             Kind::Choice(options) => {
                 let wanted = text.to_lowercase();
+                // O nome em inglês de um valor vale pelo guardado.
+                let wanted = ENGLISH_CHOICES
+                    .iter()
+                    .find(|(_, english)| *english == wanted)
+                    .map_or(wanted, |(stored, _)| (*stored).to_string());
                 options
                     .iter()
                     .find(|option| **option == wanted)
                     .map(|option| Value::Choice(option))
-                    .ok_or_else(|| format!("{}: escolha entre {}", self.name, options.join(", ")))
+                    .ok_or_else(|| {
+                        crate::trf!(
+                            "{}: choose one of {}",
+                            "{}: escolha entre {}",
+                            self.name,
+                            options.join(", ")
+                        )
+                    })
             }
         }
     }
@@ -370,21 +471,29 @@ impl Spec {
                 if (min..=max).contains(&number) {
                     Ok(value)
                 } else {
-                    Err(format!("{}: de {min} a {max} {unit}", self.name))
+                    Err(crate::trf!(
+                        "{}: from {min} to {max} {unit}",
+                        "{}: de {min} a {max} {unit}",
+                        self.name
+                    ))
                 }
             }
             (Kind::Choice(options), Value::Choice(chosen)) if options.contains(&chosen) => {
                 Ok(value)
             }
-            _ => Err(format!("{}: valor de outro tipo", self.name)),
+            _ => Err(crate::trf!(
+                "{}: value of another type",
+                "{}: valor de outro tipo",
+                self.name
+            )),
         }
     }
 
     /// O valor como é mostrado ao usuário.
     pub fn shown(&self, value: Value) -> String {
         match (self.kind, value) {
-            (_, Value::Bool(true)) => "sim".to_string(),
-            (_, Value::Bool(false)) => "não".to_string(),
+            (_, Value::Bool(true)) => crate::tr!("yes", "sim").to_string(),
+            (_, Value::Bool(false)) => crate::tr!("no", "não").to_string(),
             (
                 Kind::Int {
                     zero: Some(zero), ..
@@ -393,16 +502,31 @@ impl Spec {
             ) => zero.to_string(),
             (Kind::Int { unit, .. }, Value::Int(number)) => format!("{number} {unit}"),
             (_, Value::Int(number)) => number.to_string(),
-            (_, Value::Choice(chosen)) => chosen.to_string(),
+            (_, Value::Choice(chosen)) => choice_name(chosen).to_string(),
+        }
+    }
+
+    /// Os valores que se escolhem em uma lista; vazio para um número.
+    pub fn options(&self) -> Vec<Value> {
+        match self.kind {
+            Kind::Bool => vec![Value::Bool(true), Value::Bool(false)],
+            Kind::Choice(options) => options.iter().map(|option| Value::Choice(option)).collect(),
+            Kind::Int { .. } => Vec::new(),
         }
     }
 
     /// Os valores que a configuração aceita, em palavras.
     pub fn accepts(&self) -> String {
         match self.kind {
-            Kind::Bool => "sim ou não".to_string(),
-            Kind::Int { min, max, unit, .. } => format!("de {min} a {max} {unit}"),
-            Kind::Choice(options) => options.join(", "),
+            Kind::Bool => crate::tr!("yes or no", "sim ou não").to_string(),
+            Kind::Int { min, max, unit, .. } => {
+                crate::trf!("from {min} to {max} {unit}", "de {min} a {max} {unit}")
+            }
+            Kind::Choice(options) => options
+                .iter()
+                .map(|option| choice_name(option))
+                .collect::<Vec<_>>()
+                .join(", "),
         }
     }
 }
@@ -463,18 +587,20 @@ impl Settings {
             // Uma chave ou um valor que esta versão não entende pode ter
             // sido gravado por outra: fica no banco, sem uso.
             let Some(key) = Key::named(name) else {
-                settings
-                    .problems
-                    .push(format!("configuração guardada desconhecida: {name}"));
+                settings.problems.push(crate::trf!(
+                    "unknown stored setting: {name}",
+                    "configuração guardada desconhecida: {name}"
+                ));
                 continue;
             };
             match key.spec().parse(text) {
                 Ok(value) => {
                     settings.stored.insert(key, value);
                 }
-                Err(_) => settings
-                    .problems
-                    .push(format!("valor guardado inválido para {name}: ignorado")),
+                Err(_) => settings.problems.push(crate::trf!(
+                    "invalid stored value for {name}: ignored",
+                    "valor guardado inválido para {name}: ignorado"
+                )),
             }
         }
         let mut flag = |key: Key, value: Option<Value>| {
@@ -676,19 +802,32 @@ fn read_text(path: &Path) -> (Option<String>, Option<String>) {
     let unread = |why: String| {
         (
             None,
-            Some(format!("config.toml: {why} — o arquivo foi ignorado")),
+            Some(crate::trf!(
+                "config.toml: {why} — the file was ignored",
+                "config.toml: {why} — o arquivo foi ignorado"
+            )),
         )
     };
     match fs::metadata(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => (None, None),
-        Err(error) => unread(format!("não pôde ser lido ({error})")),
-        Ok(found) if !found.is_file() => unread("não é um arquivo".to_string()),
-        Ok(found) if found.len() > MAX_FILE_BYTES => {
-            unread(format!("tem mais de {} KiB", MAX_FILE_BYTES / 1024))
+        Err(error) => unread(crate::trf!(
+            "could not be read ({error})",
+            "não pôde ser lido ({error})"
+        )),
+        Ok(found) if !found.is_file() => {
+            unread(crate::tr!("is not a file", "não é um arquivo").to_string())
         }
+        Ok(found) if found.len() > MAX_FILE_BYTES => unread(crate::trf!(
+            "is larger than {} KiB",
+            "tem mais de {} KiB",
+            MAX_FILE_BYTES / 1024
+        )),
         Ok(_) => match fs::read_to_string(path) {
             Ok(text) => (Some(text), None),
-            Err(error) => unread(format!("não pôde ser lido ({error})")),
+            Err(error) => unread(crate::trf!(
+                "could not be read ({error})",
+                "não pôde ser lido ({error})"
+            )),
         },
     }
 }
@@ -706,11 +845,18 @@ pub fn read_file(text: &str) -> (HashMap<Key, Value>, Vec<String>) {
                 text.get(..span.start)
                     .map_or(1, |before| before.lines().count().max(1))
             });
-            let place = line.map_or_else(String::new, |line| format!("linha {line}: "));
+            let place = line.map_or_else(String::new, |line| {
+                crate::trf!("line {line}: ", "linha {line}: ")
+            });
             // A primeira linha da mensagem diz o que há de errado; o resto
             // repete o trecho do arquivo.
-            let what = error.message().lines().next().unwrap_or("erro de sintaxe");
-            problems.push(format!(
+            let what = error
+                .message()
+                .lines()
+                .next()
+                .unwrap_or(crate::tr!("syntax error", "erro de sintaxe"));
+            problems.push(crate::trf!(
+                "config.toml: {place}{what} — the file was ignored",
                 "config.toml: {place}{what} — o arquivo foi ignorado"
             ));
             return (values, problems);
@@ -718,13 +864,19 @@ pub fn read_file(text: &str) -> (HashMap<Key, Value>, Vec<String>) {
     };
     for (section, entry) in &table {
         let toml::Value::Table(entries) = entry else {
-            problems.push(format!("config.toml: chave desconhecida: {section}"));
+            problems.push(crate::trf!(
+                "config.toml: unknown key: {section}",
+                "config.toml: chave desconhecida: {section}"
+            ));
             continue;
         };
         for (name, raw) in entries {
             let full = format!("{section}.{name}");
             let Some(key) = Key::named(&full) else {
-                problems.push(format!("config.toml: chave desconhecida: {full}"));
+                problems.push(crate::trf!(
+                    "config.toml: unknown key: {full}",
+                    "config.toml: chave desconhecida: {full}"
+                ));
                 continue;
             };
             let spec = key.spec();
@@ -734,9 +886,16 @@ pub fn read_file(text: &str) -> (HashMap<Key, Value>, Vec<String>) {
                     spec.checked(Value::Int(*number))
                 }
                 (Kind::Choice(_), toml::Value::String(chosen)) => spec.parse(chosen),
-                (Kind::Bool, _) => Err(format!("{full}: escreva true ou false")),
-                (Kind::Int { .. }, _) => Err(format!("{full}: escreva um número inteiro")),
-                (Kind::Choice(options), _) => Err(format!(
+                (Kind::Bool, _) => Err(crate::trf!(
+                    "{full}: write true or false",
+                    "{full}: escreva true ou false"
+                )),
+                (Kind::Int { .. }, _) => Err(crate::trf!(
+                    "{full}: write a whole number",
+                    "{full}: escreva um número inteiro"
+                )),
+                (Kind::Choice(options), _) => Err(crate::trf!(
+                    "{full}: write, in quotes, {}",
                     "{full}: escreva, entre aspas, {}",
                     options.join(", ")
                 )),
@@ -778,7 +937,7 @@ mod tests {
             );
             // O nome é sempre `tabela.chave`.
             assert_eq!(spec.name.split('.').count(), 2, "{}", spec.name);
-            assert!(!spec.summary.is_empty());
+            assert!(!spec.summary.en.is_empty() && !spec.summary.pt.is_empty());
         }
         // Todas as variantes estão na tabela.
         for key in [

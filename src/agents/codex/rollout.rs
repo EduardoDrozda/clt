@@ -37,7 +37,9 @@ pub fn read(
     cursor: &mut Cursor,
 ) -> Result<Option<SessionUsage>, String> {
     if !is_session_id(session, false) {
-        return Err("identificador de sessão inválido".to_string());
+        return Err(
+            crate::tr!("invalid session id", "identificador de sessão inválido").to_string(),
+        );
     }
     // O arquivo já localizado só serve se for o desta sessão: dentro do
     // Codex o usuário pode começar ou retomar outra conversa, e o
@@ -49,7 +51,12 @@ pub fn read(
     let Some(path) = cursor.path.as_ref() else {
         return Ok(None);
     };
-    let bytes = tail(path).map_err(|error| format!("ler o arquivo de sessão: {error}"))?;
+    let bytes = tail(path).map_err(|error| {
+        crate::trf!(
+            "read the session file: {error}",
+            "ler o arquivo de sessão: {error}"
+        )
+    })?;
     Ok(Some(parse(&bytes)))
 }
 
@@ -245,7 +252,7 @@ fn read_limits(limits: &Value, usage: &mut SessionUsage) {
         usage.limits.push(Limit {
             label: window["window_minutes"]
                 .as_i64()
-                .map_or_else(|| "janela".to_string(), window_label),
+                .map_or_else(|| crate::tr!("window", "janela").to_string(), window_label),
             left_permille: used.and_then(|used| permille(100.0 - used.clamp(0.0, 100.0), 100.0)),
             resets_at: window["resets_at"].as_i64(),
         });

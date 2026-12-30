@@ -118,7 +118,9 @@ struct Loaded {
 }
 
 fn load(dir: &Path) -> Result<Loaded, String> {
-    let fail = |error: &dyn std::fmt::Display| format!("modelo de voz: {error}");
+    let fail = |error: &dyn std::fmt::Display| {
+        crate::trf!("voice model: {error}", "modelo de voz: {error}")
+    };
     let config = std::fs::read_to_string(dir.join("config.json")).map_err(|e| fail(&e))?;
     let config: Config = serde_json::from_str(&config).map_err(|e| fail(&e))?;
     let tokenizer = Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| fail(&e))?;
@@ -155,7 +157,7 @@ fn transcribe(dir: &Path, slot: &mut Option<Loaded>, samples: &[i16]) -> Result<
         pool,
     } = loaded;
     pool.install(|| decode(model, config, tokenizer, filters, samples))
-        .map_err(|error| format!("transcrição: {error}"))
+        .map_err(|error| crate::trf!("transcription: {error}", "transcrição: {error}"))
 }
 
 fn decode(
@@ -177,9 +179,9 @@ fn decode(
     let features = model.encoder.forward(&mel, true)?;
 
     let id = |token: &str| {
-        tokenizer
-            .token_to_id(token)
-            .ok_or_else(|| candle_core::Error::Msg(format!("sem o token {token}")))
+        tokenizer.token_to_id(token).ok_or_else(|| {
+            candle_core::Error::Msg(crate::trf!("missing token {token}", "sem o token {token}"))
+        })
     };
     let end = id(w::EOT_TOKEN)?;
     let mut tokens = vec![

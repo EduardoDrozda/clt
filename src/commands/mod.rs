@@ -18,6 +18,8 @@ pub mod parser;
 use std::collections::HashMap;
 use std::fmt;
 
+use crate::i18n::Text;
+
 /// O tipo de um argumento: decide como ele é conferido e completado.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArgKind {
@@ -29,6 +31,10 @@ pub enum ArgKind {
     Chat,
     /// Um perfil de agente, pelo nome.
     Profile,
+    /// Uma role, pelo nome.
+    Role,
+    /// Uma role a dar a um agente, ou nenhuma.
+    RoleChoice,
     /// Uma aba do chat selecionado, pela posição (1, 2, …).
     Tab,
     /// Um nome de modelo.
@@ -41,17 +47,23 @@ pub enum ArgKind {
     Command,
     /// Uma configuração do CLT, pelo nome (`terminal.scrollback`).
     Setting,
+    /// Um valor da configuração escrita antes dele.
+    SettingValue,
     /// O que fazer com a memória do projeto (`init`, `search`, …).
     MemoryAction,
     /// O que fazer com o plano de equipe do chat (`init`, `run`, …).
     TeamAction,
+    /// O perfil que abre sozinho ao escrever num chat, ou nenhum.
+    DefaultAgent,
+    /// O que `/copy` leva: o último bloco (sem nada), tudo ou um número.
+    Copy,
 }
 
 /// Um argumento de um comando.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArgSpec {
     /// Como o argumento aparece na sintaxe (`nome`, `número`).
-    pub name: &'static str,
+    pub name: Text,
     pub kind: ArgKind,
     pub required: bool,
     /// Fica com tudo o que sobrar na linha: `/create-chat Melhorias no login`
@@ -62,11 +74,11 @@ pub struct ArgSpec {
     /// que `don't` não é uma aspa aberta.
     pub verbatim: bool,
     /// O que o argumento é e o que acontece sem ele.
-    pub help: &'static str,
+    pub help: Text,
 }
 
 impl ArgSpec {
-    pub const fn optional(name: &'static str, kind: ArgKind, help: &'static str) -> Self {
+    pub const fn optional(name: Text, kind: ArgKind, help: Text) -> Self {
         Self {
             name,
             kind,
@@ -77,7 +89,7 @@ impl ArgSpec {
         }
     }
 
-    pub const fn required(name: &'static str, kind: ArgKind, help: &'static str) -> Self {
+    pub const fn required(name: Text, kind: ArgKind, help: Text) -> Self {
         Self {
             name,
             kind,
@@ -115,6 +127,8 @@ pub enum Context {
     Tab,
     /// Um chat cuja aba ativa é de um agente.
     AgentTab,
+    /// Um projeto (ou um chat) e agentes bastantes para uma equipe.
+    Team,
     /// Como [`Context::AgentTab`], ou um chat sem abas: ali o comando abre
     /// antes o agente da tela inicial.
     Agent,
@@ -122,13 +136,29 @@ pub enum Context {
 
 impl Context {
     /// O que falta, em palavras, quando o contexto não está presente.
-    pub fn requirement(self) -> Option<&'static str> {
+    pub fn requirement(self) -> Option<Text> {
         match self {
             Context::Any => None,
-            Context::Session => Some("requer uma sessão selecionada"),
-            Context::Chat => Some("requer um chat selecionado"),
-            Context::Tab => Some("requer uma aba aberta no chat selecionado"),
-            Context::AgentTab | Context::Agent => Some("requer que a aba ativa seja de um agente"),
+            Context::Session => Some(crate::tx!(
+                "requires a selected session",
+                "requer uma sessão selecionada"
+            )),
+            Context::Chat => Some(crate::tx!(
+                "requires a selected chat",
+                "requer um chat selecionado"
+            )),
+            Context::Team => Some(crate::tx!(
+                "requires two or more agents with the CLI installed (/create-agent)",
+                "requer dois ou mais agentes com o CLI instalado (/create-agent)"
+            )),
+            Context::Tab => Some(crate::tx!(
+                "requires an open tab in the selected chat",
+                "requer uma aba aberta no chat selecionado"
+            )),
+            Context::AgentTab | Context::Agent => Some(crate::tx!(
+                "requires the active tab to be an agent's",
+                "requer que a aba ativa seja de um agente"
+            )),
         }
     }
 }
@@ -141,7 +171,7 @@ pub enum Availability {
     /// fase em que chega, mas não executa nada.
     Planned {
         phase: u8,
-        topic: &'static str,
+        topic: Text,
     },
 }
 
@@ -154,9 +184,9 @@ pub struct Command<H> {
     /// Outros nomes para o mesmo comando.
     pub aliases: &'static [&'static str],
     /// Uma linha: o que o comando faz.
-    pub summary: &'static str,
+    pub summary: Text,
     /// O que mais vale saber, para a ajuda do comando.
-    pub details: &'static [&'static str],
+    pub details: &'static [Text],
     pub args: &'static [ArgSpec],
     pub context: Context,
     pub availability: Availability,
@@ -348,6 +378,10 @@ pub trait Catalog {
     fn has(&self, context: Context) -> bool;
     /// Valores que existem agora para um tipo de argumento.
     fn candidates(&self, kind: ArgKind) -> Vec<Candidate>;
+    /// Os valores que dependem dos argumentos já escritos (`previous`).
+    fn candidates_after(&self, kind: ArgKind, _previous: &[&str]) -> Vec<Candidate> {
+        self.candidates(kind)
+    }
     /// O valor serve para este tipo de argumento? O erro diz por que não.
     fn check(&self, kind: ArgKind, value: &str) -> Result<(), String>;
 }
@@ -389,31 +423,47 @@ pub enum CommandError {
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotACommand => write!(f, "comandos começam com /"),
-            Self::Empty => write!(f, "digite o nome de um comando"),
+            Self::NotACommand => f.write_str(crate::tr!(
+                "commands start with /",
+                "comandos começam com /"
+            )),
+            Self::Empty => f.write_str(crate::tr!(
+                "type a command name",
+                "digite o nome de um comando"
+            )),
             Self::Unknown { name, nearest } => {
-                write!(f, "comando desconhecido: /{name}")?;
+                f.write_str(&crate::trf!(
+                    "unknown command: /{name}",
+                    "comando desconhecido: /{name}"
+                ))?;
                 match nearest.as_slice() {
-                    [] => write!(f, " (para enviar ao agente: //{name})"),
+                    [] => f.write_str(&crate::trf!(
+                        " (to send it to the agent: //{name})",
+                        " (para enviar ao agente: //{name})"
+                    )),
                     names => {
                         let names: Vec<String> = names.iter().map(|n| format!("/{n}")).collect();
-                        write!(
-                            f,
-                            " — parecidos: {} (ao agente: //{name})",
-                            names.join(", ")
-                        )
+                        let names = names.join(", ");
+                        f.write_str(&crate::trf!(
+                            " — similar: {names} (to the agent: //{name})",
+                            " — parecidos: {names} (ao agente: //{name})"
+                        ))
                     }
                 }
             }
-            Self::Planned { name, phase, topic } => {
-                write!(
-                    f,
-                    "/{name} ainda não existe: chega na Fase {phase} ({topic})"
-                )
-            }
-            Self::UnclosedQuote => write!(f, "aspas não fechadas"),
-            Self::Missing { arg, syntax } => write!(f, "falta <{arg}>: {syntax}"),
-            Self::TooMany { syntax } => write!(f, "argumentos demais: {syntax}"),
+            Self::Planned { name, phase, topic } => f.write_str(&crate::trf!(
+                "/{name} doesn't exist yet: it arrives in Phase {phase} ({topic})",
+                "/{name} ainda não existe: chega na Fase {phase} ({topic})"
+            )),
+            Self::UnclosedQuote => f.write_str(crate::tr!("unclosed quotes", "aspas não fechadas")),
+            Self::Missing { arg, syntax } => f.write_str(&crate::trf!(
+                "missing <{arg}>: {syntax}",
+                "falta <{arg}>: {syntax}"
+            )),
+            Self::TooMany { syntax } => f.write_str(&crate::trf!(
+                "too many arguments: {syntax}",
+                "argumentos demais: {syntax}"
+            )),
             Self::Context { name, requirement } => write!(f, "/{name} {requirement}"),
             Self::Invalid { arg, reason } => write!(f, "{arg}: {reason}"),
         }
@@ -427,15 +477,36 @@ pub(crate) mod testing {
     //! Um registro e um catálogo pequenos, para os testes deste módulo.
 
     use super::*;
+    use crate::tx;
 
-    pub const NAME: &[ArgSpec] =
-        &[ArgSpec::optional("nome", ArgKind::Text, "nome do chat").greedy()];
-    pub const CHAT: &[ArgSpec] = &[ArgSpec::optional("número", ArgKind::Chat, "número do chat")];
-    pub const PROFILE: &[ArgSpec] =
-        &[ArgSpec::required("perfil", ArgKind::Profile, "nome do perfil").greedy()];
+    pub const NAME: &[ArgSpec] = &[ArgSpec::optional(
+        tx!("nome", "nome"),
+        ArgKind::Text,
+        tx!("nome do chat", "nome do chat"),
+    )
+    .greedy()];
+    pub const CHAT: &[ArgSpec] = &[ArgSpec::optional(
+        tx!("número", "número"),
+        ArgKind::Chat,
+        tx!("número do chat", "número do chat"),
+    )];
+    pub const PROFILE: &[ArgSpec] = &[ArgSpec::required(
+        tx!("perfil", "perfil"),
+        ArgKind::Profile,
+        tx!("nome do perfil", "nome do perfil"),
+    )
+    .greedy()];
     pub const TWO: &[ArgSpec] = &[
-        ArgSpec::required("aba", ArgKind::Tab, "posição da aba"),
-        ArgSpec::optional("nível", ArgKind::Effort, "nível de esforço"),
+        ArgSpec::required(
+            tx!("aba", "aba"),
+            ArgKind::Tab,
+            tx!("posição da aba", "posição da aba"),
+        ),
+        ArgSpec::optional(
+            tx!("nível", "nível"),
+            ArgKind::Effort,
+            tx!("nível de esforço", "nível de esforço"),
+        ),
     ];
 
     pub fn command(
@@ -447,7 +518,7 @@ pub(crate) mod testing {
         Command {
             name,
             aliases,
-            summary: "faz algo",
+            summary: tx!("faz algo", "faz algo"),
             details: &[],
             args,
             context,
@@ -467,7 +538,7 @@ pub(crate) mod testing {
             Command {
                 availability: Availability::Planned {
                     phase: 7,
-                    topic: "modelos e consumo",
+                    topic: tx!("modelos e consumo", "modelos e consumo"),
                 },
                 ..command("usage", &["payroll"], &[], Context::Any)
             },
@@ -521,6 +592,7 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
+    use crate::tx;
 
     #[test]
     fn syntax_comes_from_the_declared_arguments() {
@@ -587,12 +659,12 @@ mod tests {
         // Obrigatório depois de opcional, e "resto da linha" que não é o
         // último: a leitura não saberia a quem dar cada palavra.
         const REQUIRED_LATE: &[ArgSpec] = &[
-            ArgSpec::optional("a", ArgKind::Text, ""),
-            ArgSpec::required("b", ArgKind::Text, ""),
+            ArgSpec::optional(tx!("a", "a"), ArgKind::Text, tx!("", "")),
+            ArgSpec::required(tx!("b", "b"), ArgKind::Text, tx!("", "")),
         ];
         const GREEDY_EARLY: &[ArgSpec] = &[
-            ArgSpec::optional("a", ArgKind::Text, "").greedy(),
-            ArgSpec::optional("b", ArgKind::Text, ""),
+            ArgSpec::optional(tx!("a", "a"), ArgKind::Text, tx!("", "")).greedy(),
+            ArgSpec::optional(tx!("b", "b"), ArgKind::Text, tx!("", "")),
         ];
         for args in [REQUIRED_LATE, GREEDY_EARLY] {
             assert_eq!(

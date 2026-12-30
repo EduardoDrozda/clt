@@ -48,11 +48,11 @@ impl Timestamp {
         let seconds = now.0.saturating_sub(self.0).max(0) / 1000;
         let (minutes, hours, days) = (seconds / 60, seconds / 3_600, seconds / 86_400);
         match () {
-            () if minutes < 1 => "agora há pouco".to_string(),
-            () if hours < 1 => format!("há {minutes} min"),
-            () if days < 1 => format!("há {hours} h"),
-            () if days == 1 => "há 1 dia".to_string(),
-            () => format!("há {days} dias"),
+            () if minutes < 1 => crate::tr!("just now", "agora há pouco").to_string(),
+            () if hours < 1 => crate::trf!("{minutes} min ago", "há {minutes} min"),
+            () if days < 1 => crate::trf!("{hours} h ago", "há {hours} h"),
+            () if days == 1 => crate::tr!("1 day ago", "há 1 dia").to_string(),
+            () => crate::trf!("{days} days ago", "há {days} dias"),
         }
     }
 }
@@ -75,12 +75,28 @@ pub struct Session {
 /// Por que um nome foi recusado.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NameError {
-    #[error("o nome não pode ficar vazio")]
     Empty,
-    #[error("o nome pode ter no máximo {MAX_NAME_CHARS} caracteres")]
     TooLong,
-    #[error("o nome não pode conter quebras de linha nem caracteres de controle")]
     Control,
+}
+
+impl fmt::Display for NameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str(crate::tr!(
+                "the name cannot be empty",
+                "o nome não pode ficar vazio"
+            )),
+            Self::TooLong => f.write_str(&crate::trf!(
+                "the name can have at most {MAX_NAME_CHARS} characters",
+                "o nome pode ter no máximo {MAX_NAME_CHARS} caracteres"
+            )),
+            Self::Control => f.write_str(crate::tr!(
+                "the name cannot contain line breaks or control characters",
+                "o nome não pode conter quebras de linha nem caracteres de controle"
+            )),
+        }
+    }
 }
 
 /// Valida um nome de sessão ou de chat e devolve a forma que será guardada

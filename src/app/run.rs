@@ -35,11 +35,19 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
         mut talks,
     } = events;
     let mut input = EventStream::new();
-    let mut sigterm = signal(SignalKind::terminate()).context("instalar tratador de SIGTERM")?;
-    let mut sighup = signal(SignalKind::hangup()).context("instalar tratador de SIGHUP")?;
+    let mut sigterm = signal(SignalKind::terminate()).context(crate::tr!(
+        "installing the SIGTERM handler",
+        "instalar tratador de SIGTERM"
+    ))?;
+    let mut sighup = signal(SignalKind::hangup()).context(crate::tr!(
+        "installing the SIGHUP handler",
+        "instalar tratador de SIGHUP"
+    ))?;
 
     // Na primeira abertura, a escolha do tema.
-    app.offer_theme();
+    if !app.offer_theme() {
+        app.offer_team();
+    }
     let mut redraw = true;
     let mut last_frame: Option<Instant> = None;
     // Quando redesenhar mesmo sem eventos (ex.: um aviso expira).
@@ -53,9 +61,10 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
             // O layout é a única fonte do tamanho do painel: mudanças que não
             // vêm de um redimensionamento da janela (mostrar ou ocultar a
             // barra lateral) são aplicadas aqui, antes de desenhar.
-            let panel = ui
-                .panel_size(Side::of(app))
-                .context("obter o tamanho do terminal")?;
+            let panel = ui.panel_size(Side::of(app)).context(crate::tr!(
+                "getting the terminal size",
+                "obter o tamanho do terminal"
+            ))?;
             if panel != app.panel() {
                 app.apply(Action::PanelResized(panel));
             }
@@ -63,15 +72,21 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
             // se a última leitura é recente demais para repetir agora, uma
             // conferência fica agendada para depois deste quadro.
             branch_at = app.refresh_branch();
-            wake_at = ui.draw(app).context("desenhar a interface")?;
+            wake_at = ui
+                .draw(app)
+                .context(crate::tr!("drawing the interface", "desenhar a interface"))?;
             last_frame = Some(Instant::now());
             redraw = false;
         }
         if let Some(sequence) = app.take_clipboard() {
-            ui.send(&sequence).context("copiar para o terminal")?;
+            ui.send(&sequence).context(crate::tr!(
+                "copying to the terminal",
+                "copiar para o terminal"
+            ))?;
         }
         if app.take_ring() {
-            ui.ring().context("avisar o terminal")?;
+            ui.ring()
+                .context(crate::tr!("notifying the terminal", "avisar o terminal"))?;
         }
         if app.should_quit() {
             return Ok(());
@@ -108,7 +123,7 @@ pub async fn run(app: &mut App, ui: &mut Ui, events: Events) -> anyhow::Result<(
                         redraw |= app.apply(action);
                     }
                 }
-                Some(Err(error)) => return Err(error).context("ler eventos do terminal"),
+                Some(Err(error)) => return Err(error).context(crate::tr!("reading terminal events", "ler eventos do terminal")),
                 // A entrada foi fechada: não há mais como interagir.
                 None => return Ok(()),
             },

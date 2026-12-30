@@ -36,14 +36,17 @@ pub fn read(launch: &Launch) -> AgentUsage {
         return fail(usage, format!("initialize: {error}"));
     }
     if client.notify("initialized", json!({})).is_err() {
-        return fail(usage, "o codex encerrou a conexão".to_string());
+        return fail(
+            usage,
+            crate::tr!("codex closed the connection", "o codex encerrou a conexão").to_string(),
+        );
     }
     usage.source = Some("codex app-server".to_string());
     usage.note = None;
 
     let account = match client.call("account/read", json!({"refreshToken": false}), CALL) {
         Ok(account) => account,
-        Err(error) => return fail(usage, format!("conta: {error}")),
+        Err(error) => return fail(usage, crate::trf!("account: {error}", "conta: {error}")),
     };
     match account["account"]["type"].as_str() {
         Some("chatgpt") => usage.plan = Some(plan_label(account["account"]["planType"].as_str())),
@@ -53,17 +56,35 @@ pub fn read(launch: &Launch) -> AgentUsage {
             let other = clean(other, 30);
             return fail(
                 usage,
-                format!("o login do Codex não é o do ChatGPT ({other})"),
+                crate::trf!(
+                    "Codex is not signed in with ChatGPT ({other})",
+                    "o login do Codex não é o do ChatGPT ({other})"
+                ),
             );
         }
-        None => return fail(usage, "sem login: entre com `codex login`".to_string()),
+        None => {
+            return fail(
+                usage,
+                crate::tr!(
+                    "not signed in: run `codex login`",
+                    "sem login: entre com `codex login`"
+                )
+                .to_string(),
+            );
+        }
     }
     match client.call("account/rateLimits/read", Value::Null, CALL) {
         Ok(limits) => read_limits(&limits, &mut usage),
-        Err(error) => return fail(usage, format!("cota: {error}")),
+        Err(error) => return fail(usage, crate::trf!("quota: {error}", "cota: {error}")),
     }
     if usage.windows.is_empty() {
-        usage.note = Some("o codex não informou nenhum limite".to_string());
+        usage.note = Some(
+            crate::tr!(
+                "codex reported no limits",
+                "o codex não informou nenhum limite"
+            )
+            .to_string(),
+        );
     }
     usage
 }
@@ -81,8 +102,8 @@ fn plan_label(plan: Option<&str>) -> String {
 /// O nome de uma janela pela duração dela.
 fn window_name(minutes: i64) -> String {
     match minutes {
-        10_080 => "limite semanal".to_string(),
-        300 => "limite de 5 h".to_string(),
+        10_080 => crate::tr!("weekly limit", "limite semanal").to_string(),
+        300 => crate::tr!("5 h limit", "limite de 5 h").to_string(),
         other => window_label(other),
     }
 }
@@ -114,7 +135,7 @@ fn read_limits(limits: &Value, usage: &mut AgentUsage) {
         let credits = &group["credits"];
         if usage.credits.is_none() && credits["hasCredits"] == true {
             usage.credits = if credits["unlimited"] == true {
-                Some("ilimitados".to_string())
+                Some(crate::tr!("unlimited", "ilimitados").to_string())
             } else {
                 let balance = credits["balance"]
                     .as_str()

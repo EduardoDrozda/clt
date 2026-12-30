@@ -10,7 +10,9 @@
 
 use super::form::{FooterLine, FormLine};
 use super::prompt::{EditOp, Outcome, PromptEditor};
+use crate::agents::catalog::{self, ModelEntry};
 use crate::agents::{Interface, Profile, ProfileId, ProfileSettings, Provider};
+use crate::roles::same_name;
 
 /// Largura de quebra das instruções. A interface usa a mesma (ou menos, em
 /// janelas estreitas, onde os movimentos verticais ficam aproximados).
@@ -56,6 +58,16 @@ pub struct ProfileForm {
     /// escolhido; `None` é o padrão do CLI.
     permissions: Vec<Option<usize>>,
     focus: Field,
+    /// Os modelos que o CLI escolhido listou.
+    models: Vec<ModelEntry>,
+    /// Por que não há lista (ainda não chegou, ou o CLI não respondeu).
+    models_status: Option<String>,
+    /// O usuário está escrevendo um nome que não está na lista.
+    typed_model: bool,
+    typed_effort: bool,
+    /// As roles que existem, pelo nome.
+    roles: Vec<String>,
+    typed_role: bool,
     /// Algo foi alterado desde que o formulário abriu.
     dirty: bool,
 }
@@ -120,8 +132,143 @@ impl ProfileForm {
             icon: editor(&settings.icon),
             permissions,
             focus: Field::Name,
+            models: Vec::new(),
+            models_status: None,
+            typed_model: false,
+            typed_effort: false,
+            roles: Vec::new(),
+            typed_role: false,
             dirty: false,
         }
+    }
+
+    /// O foco está em um campo que precisa da lista de modelos. Só então
+    /// ela é pedida: nos demais, o que se digita muda de tecla em tecla.
+    pub fn wants_models(&self) -> bool {
+        matches!(self.focus, Field::Model | Field::Effort)
+    }
+
+    /// A lista de modelos do CLI escolhido, como está agora.
+    pub fn set_models(&mut self, models: Vec<ModelEntry>, status: Option<String>) {
+        self.models = models;
+        self.models_status = status;
+    }
+
+    /// As roles que existem agora.
+    pub fn set_roles(&mut self, roles: Vec<String>) {
+        self.roles = roles;
+    }
+
+    /// O nome escrito no campo da role é o de uma que existe?
+    fn role_known(&self) -> bool {
+        let wanted = self.role.text();
+        self.roles.iter().any(|role| same_name(role, wanted))
+    }
+
+    /// Os modelos a escolher: os do catálogo do CLI ou, se ele não lista,
+    /// os apelidos que a ajuda dele informa.
+    fn model_options(&self) -> Vec<String> {
+        let listed: Vec<String> = self
+            .models
+            .iter()
+            .filter(|model| !model.hidden)
+            .map(|model| model.id.clone())
+            .collect();
+        if !listed.is_empty() {
+            return listed;
+        }
+        let aliases = self.provider.adapter().model_aliases();
+        aliases.iter().map(|alias| (*alias).to_string()).collect()
+    }
+
+    /// Os níveis de esforço: os do provedor ou, quando dependem do modelo,
+    /// os do modelo escolhido (sem um, todos os que o catálogo cita).
+    fn effort_options(&self) -> Vec<String> {
+        let fixed = self.provider.adapter().efforts();
+        if !fixed.is_empty() {
+            return fixed.iter().map(|level| (*level).to_string()).collect();
+        }
+        let chosen = catalog::find(&self.models, self.model.text());
+        let entries: Vec<&ModelEntry> = match chosen {
+            Some(entry) => vec![entry],
+            None => self.models.iter().filter(|model| !model.hidden).collect(),
+        };
+        let mut levels: Vec<String> = Vec::new();
+        for effort in entries.iter().flat_map(|entry| &entry.efforts) {
+            if !levels.contains(&effort.level) {
+                levels.push(effort.level.clone());
+            }
+        }
+        levels
+    }
+
+    /// O campo em foco é escolhido em lista (e não está sendo escrito)?
+    fn options_of(&self, field: Field) -> Option<Vec<String>> {
+        let (options, typed) = match field {
+            Field::Model => (self.model_options(), self.typed_model),
+            Field::Effort => (self.effort_options(), self.typed_effort),
+            Field::Role => (self.roles.clone(), self.typed_role),
+            _ => return None,
+        };
+        (!typed && !options.is_empty()).then_some(options)
+    }
+
+    /// Uma edição num campo de escolha em lista. `None`: não é um campo
+    /// desses, e segue como texto.
+    fn choose(&mut self, op: &EditOp) -> Option<bool> {
+        let field = self.focus;
+        let options = self.options_of(field)?;
+        let text = match field {
+            Field::Model => self.model.text(),
+            Field::Role => self.role.text(),
+            _ => self.effort.text(),
+        }
+        .to_string();
+        let next = match op {
+            EditOp::Insert(typed) if typed != " " => {
+                // Um nome fora da lista: o que se escreve substitui a
+                // escolha.
+                let written = typed.replace(['\n', '\r', '\t'], " ");
+                match field {
+                    Field::Model => self.typed_model = true,
+                    Field::Role => self.typed_role = true,
+                    _ => self.typed_effort = true,
+                }
+                written
+            }
+            EditOp::Backspace if !text.is_empty() => String::new(),
+            _ => {
+                let forward = direction(op)?;
+                // O ciclo passa por "padrão do CLI" (vazio) e por cada valor.
+                let count = options.len() + 1;
+                let at = options
+                    .iter()
+                    .position(|option| same_name(option, &text))
+                    .map_or(0, |position| position + 1);
+                let next = (at + if forward { 1 } else { count - 1 }) % count;
+                next.checked_sub(1)
+                    .map_or_else(String::new, |at| options[at].clone())
+            }
+        };
+        match field {
+            Field::Model => {
+                self.model = editor(&next);
+                // O esforço escolhido pode não existir no modelo novo.
+                if !self.typed_effort
+                    && !self.effort.text().is_empty()
+                    && !self
+                        .effort_options()
+                        .iter()
+                        .any(|e| e == self.effort.text())
+                {
+                    self.effort = editor("");
+                }
+            }
+            Field::Role => self.role = editor(&next),
+            _ => self.effort = editor(&next),
+        }
+        self.dirty = true;
+        Some(true)
     }
 
     pub fn is_new(&self) -> bool {
@@ -166,6 +313,18 @@ impl ProfileForm {
     /// Aplica uma edição ao campo em foco. Devolve `true` se algo mudou na
     /// tela.
     pub fn apply(&mut self, op: &EditOp) -> bool {
+        if let Some(changed) = self.choose(op) {
+            return changed;
+        }
+        let changed = self.apply_field(op);
+        // Apagado o que se escrevia, a lista volta.
+        self.typed_model &= !self.model.text().is_empty();
+        self.typed_effort &= !self.effort.text().is_empty();
+        self.typed_role &= !self.role.text().is_empty();
+        changed
+    }
+
+    fn apply_field(&mut self, op: &EditOp) -> bool {
         match self.focus {
             Field::Provider => {
                 let Some(forward) = direction(op) else {
@@ -177,6 +336,12 @@ impl ProfileForm {
                 self.provider = all[(at + step) % all.len()];
                 // As permissões são do provedor anterior: voltam ao padrão.
                 self.permissions = vec![None; self.provider.adapter().permission_settings().len()];
+                // O modelo e o esforço também são de um CLI.
+                self.model = editor("");
+                self.effort = editor("");
+                (self.typed_model, self.typed_effort) = (false, false);
+                self.models = Vec::new();
+                self.models_status = None;
                 self.dirty = true;
                 true
             }
@@ -314,16 +479,19 @@ impl ProfileForm {
             placeholder: placeholder.to_string(),
             focused: self.focus == field,
         };
-        let default_cli = "padrão do CLI";
+        let default_cli = crate::tr!("CLI default", "padrão do CLI");
         let mut lines = vec![
             row(
-                "Nome",
+                crate::tr!("Name", "Nome"),
                 Field::Name,
                 &self.name,
-                "ex.: Codex Backend Developer",
+                crate::tr!(
+                    "e.g. Codex Backend Developer",
+                    "ex.: Codex Backend Developer"
+                ),
             ),
             FormLine::Choice {
-                label: "Provedor",
+                label: crate::tr!("Provider", "Provedor"),
                 value: adapter.display_name().to_string(),
                 focused: self.focus == Field::Provider,
                 alert: false,
@@ -332,21 +500,32 @@ impl ProfileForm {
             FormLine::Choice {
                 label: "Interface",
                 value: match self.interface {
-                    Interface::Chat => "chat do CLT",
-                    Interface::Terminal => "terminal do CLI",
+                    Interface::Chat => crate::tr!("CLT chat", "chat do CLT"),
+                    Interface::Terminal => crate::tr!("CLI terminal", "terminal do CLI"),
                 }
                 .to_string(),
                 focused: self.focus == Field::Interface,
                 alert: false,
                 unset: false,
             },
-            row("Modelo", Field::Model, &self.model, default_cli),
-            row("Esforço", Field::Effort, &self.effort, default_cli),
-            row("Papel", Field::Role, &self.role, "ex.: Backend Developer"),
+            self.listed_row(crate::tr!("Model", "Modelo"), Field::Model, &self.model),
+            self.listed_row(crate::tr!("Effort", "Esforço"), Field::Effort, &self.effort),
+            self.listed_row("Role", Field::Role, &self.role),
             FormLine::Area {
-                label: "Instruções",
+                label: crate::tr!("Instructions", "Instruções"),
                 editor: &self.instructions,
-                placeholder: "o que este agente deve saber e fazer".to_string(),
+                placeholder: if self.role_known() {
+                    crate::tr!(
+                        "optional: what to add to the role's",
+                        "opcional: o que somar às da role"
+                    )
+                } else {
+                    crate::tr!(
+                        "what this agent should know and do",
+                        "o que este agente deve saber e fazer"
+                    )
+                }
+                .to_string(),
                 focused: self.focus == Field::Instructions,
                 rows: AREA_ROWS,
                 width: AREA_WIDTH,
@@ -360,7 +539,7 @@ impl ProfileForm {
                 .flatten()
                 .and_then(|position| setting.choices.get(position));
             lines.push(FormLine::Choice {
-                label: setting.label,
+                label: setting.label.get(),
                 value: choice
                     .map_or(default_cli, |choice| choice.value)
                     .to_string(),
@@ -371,17 +550,63 @@ impl ProfileForm {
         }
         let command = adapter.executables().first().copied().unwrap_or_default();
         lines.extend([
-            row("Argumentos", Field::Args, &self.args, "nenhum"),
-            row("Ambiente", Field::Env, &self.env, "NOME=valor"),
             row(
-                "Executável",
+                crate::tr!("Arguments", "Argumentos"),
+                Field::Args,
+                &self.args,
+                crate::tr!("none", "nenhum"),
+            ),
+            row(
+                crate::tr!("Environment", "Ambiente"),
+                Field::Env,
+                &self.env,
+                crate::tr!("NAME=value", "NOME=valor"),
+            ),
+            row(
+                crate::tr!("Executable", "Executável"),
                 Field::Executable,
                 &self.executable,
-                &format!("{command} (no PATH)"),
+                &crate::trf!("{command} (on PATH)", "{command} (no PATH)"),
             ),
-            row("Ícone", Field::Icon, &self.icon, adapter.icon()),
+            row(
+                crate::tr!("Icon", "Ícone"),
+                Field::Icon,
+                &self.icon,
+                adapter.icon(),
+            ),
         ]);
         lines
+    }
+
+    /// Uma linha de modelo, esforço ou role: escolha em lista quando há uma,
+    /// campo de texto quando não.
+    fn listed_row<'a>(
+        &'a self,
+        label: &'static str,
+        field: Field,
+        text: &'a PromptEditor,
+    ) -> FormLine<'a> {
+        let focused = self.focus == field;
+        let nothing = match field {
+            Field::Role => crate::tr!("none", "nenhuma"),
+            _ => crate::tr!("CLI default", "padrão do CLI"),
+        };
+        if self.options_of(field).is_none() {
+            return FormLine::Row {
+                label,
+                editor: text,
+                placeholder: nothing.to_string(),
+                focused,
+            };
+        }
+        let unset = text.text().is_empty();
+        FormLine::Choice {
+            label,
+            value: if unset { nothing } else { text.text() }.to_string(),
+            focused,
+            alert: false,
+            unset,
+        }
     }
 
     /// Linha, em [`Self::lines`], do campo em foco.
@@ -399,7 +624,11 @@ impl ProfileForm {
         let alert = if unattended.is_empty() {
             String::new()
         } else {
-            format!("reduz confirmações: {}", unattended.join(", "))
+            crate::trf!(
+                "fewer confirmations: {}",
+                "reduz confirmações: {}",
+                unattended.join(", ")
+            )
         };
         vec![
             FooterLine {
@@ -417,19 +646,71 @@ impl ProfileForm {
     fn hint(&self) -> String {
         let adapter = self.provider.adapter();
         match self.focus {
-            Field::Name => "como o perfil aparece no seletor e nas abas".to_string(),
-            Field::Provider => "←/→ troca de CLI (as permissões voltam ao padrão)".to_string(),
+            Field::Name => crate::tr!(
+                "how the profile shows in the picker and tabs",
+                "como o perfil aparece no seletor e nas abas"
+            )
+            .to_string(),
+            Field::Provider => crate::tr!(
+                "←/→ switches CLI (permissions reset to default)",
+                "←/→ troca de CLI (as permissões voltam ao padrão)"
+            )
+            .to_string(),
             Field::Interface => match self.interface {
-                Interface::Chat => "←/→ troca · o CLT desenha a conversa com o agente".to_string(),
-                Interface::Terminal => "←/→ troca · a aba mostra o terminal do CLI".to_string(),
+                Interface::Chat => crate::tr!(
+                    "←/→ switches · CLT draws the conversation with the agent",
+                    "←/→ troca · o CLT desenha a conversa com o agente"
+                )
+                .to_string(),
+                Interface::Terminal => crate::tr!(
+                    "←/→ switches · the tab shows the CLI terminal",
+                    "←/→ troca · a aba mostra o terminal do CLI"
+                )
+                .to_string(),
             },
-            Field::Model => "vazio: o modelo padrão do CLI · o CLT não confere o nome".to_string(),
-            Field::Effort => match adapter.efforts() {
-                [] => "depende do modelo (low, medium, high, xhigh…) · vazio: padrão".to_string(),
-                list => format!("{} · vazio: padrão do CLI", list.join(", ")),
+            Field::Model if self.options_of(Field::Model).is_some() => crate::tr!(
+                "←/→ picks · or type another name",
+                "←/→ escolhe · ou escreva outro nome"
+            )
+            .to_string(),
+            Field::Model => match &self.models_status {
+                Some(status) => crate::trf!(
+                    "{status} · empty: CLI default",
+                    "{status} · vazio: padrão do CLI"
+                ),
+                None => crate::tr!(
+                    "empty: the CLI's default model · CLT does not check the name",
+                    "vazio: o modelo padrão do CLI · o CLT não confere o nome"
+                )
+                .to_string(),
             },
-            Field::Role => "vai ao agente como \"Papel: …\", antes das instruções".to_string(),
-            Field::Instructions => format!(
+            Field::Effort if self.options_of(Field::Effort).is_some() => crate::tr!(
+                "←/→ picks among the CLI and model levels",
+                "←/→ escolhe entre os níveis do CLI e do modelo"
+            )
+            .to_string(),
+            Field::Effort => crate::tr!(
+                "depends on the model (low, medium, high…) · empty: default",
+                "depende do modelo (low, medium, high…) · vazio: padrão"
+            )
+            .to_string(),
+            Field::Role if self.role_known() => crate::tr!(
+                "←/→ picks · its instructions go to the agent · /edit-role",
+                "←/→ escolhe · as instruções dela vão ao agente · /edit-role"
+            )
+            .to_string(),
+            Field::Role if self.role.text().trim().is_empty() => crate::tr!(
+                "←/→ picks what this agent does · /create-role creates another",
+                "←/→ escolhe o que este agente faz · /create-role cria outra"
+            )
+            .to_string(),
+            Field::Role => crate::tr!(
+                "no role has this name: only the name goes to the agent",
+                "nenhuma role tem este nome: só o nome vai ao agente"
+            )
+            .to_string(),
+            Field::Instructions => crate::trf!(
+                "{} · Alt+Enter: new line",
                 "{} · Alt+Enter: nova linha",
                 adapter.instructions_via().describe()
             ),
@@ -444,18 +725,34 @@ impl ProfileForm {
                     .flatten()
                     .and_then(|position| setting.choices.get(position));
                 match choice {
-                    None => format!("←/→ escolhe · sem escolha, {} não é passado", setting.flag),
+                    None => crate::trf!(
+                        "←/→ picks · if unset, {} is not passed",
+                        "←/→ escolhe · sem escolha, {} não é passado",
+                        setting.flag
+                    ),
                     Some(choice) => format!("{} · {}", setting.flag, choice.note),
                 }
             }
-            Field::Args => {
-                "repassados ao CLI como estão · aspas agrupam · sem expansões".to_string()
-            }
-            Field::Env => {
-                "NOME=valor, separadas por espaço · credenciais não são guardadas".to_string()
-            }
-            Field::Executable => "um nome de comando ou um caminho absoluto (~ aceito)".to_string(),
-            Field::Icon => "um caractere · vazio: o ícone do provedor".to_string(),
+            Field::Args => crate::tr!(
+                "passed to the CLI as is · quotes group · no expansion",
+                "repassados ao CLI como estão · aspas agrupam · sem expansões"
+            )
+            .to_string(),
+            Field::Env => crate::tr!(
+                "NAME=value, space-separated · credentials are not stored",
+                "NOME=valor, separadas por espaço · credenciais não são guardadas"
+            )
+            .to_string(),
+            Field::Executable => crate::tr!(
+                "a command name or an absolute path (~ accepted)",
+                "um nome de comando ou um caminho absoluto (~ aceito)"
+            )
+            .to_string(),
+            Field::Icon => crate::tr!(
+                "one character · empty: the provider's icon",
+                "um caractere · vazio: o ícone do provedor"
+            )
+            .to_string(),
         }
     }
 }
@@ -632,9 +929,9 @@ mod tests {
         let (_, settings) = form.submit().expect("válido");
         assert_eq!(settings.provider, Provider::Claude);
         assert!(settings.permissions.is_empty());
-        // O Claude Code tem um ajuste de permissão só (além do provedor e
-        // da interface).
-        assert_eq!(choice_values(&form).len(), 3);
+        // O Claude Code tem um ajuste de permissão só (além do provedor, da
+        // interface, do modelo e do esforço, escolhidos em lista).
+        assert_eq!(choice_values(&form).len(), 5);
         // A dica das instruções diz como elas chegam a este CLI.
         focus(&mut form, Field::Instructions);
         assert!(form.footer()[1].text.contains("prompt de sistema"));
@@ -735,5 +1032,59 @@ mod tests {
         type_text(&mut form, "ANTHROPIC_API_KEY=abc");
         let error = form.submit().expect_err("deveria recusar");
         assert!(error.contains("credencial"), "{error}");
+    }
+
+    #[test]
+    fn model_and_effort_are_picked_from_the_lists_of_the_cli() {
+        use crate::agents::catalog::EffortEntry;
+        let entry = |id: &str, levels: &[&str]| ModelEntry {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            efforts: levels
+                .iter()
+                .map(|level| EffortEntry {
+                    level: (*level).to_string(),
+                    description: String::new(),
+                })
+                .collect(),
+            default_effort: None,
+            context_window: None,
+            hidden: false,
+        };
+        let mut form = ProfileForm::new(Provider::Codex);
+        form.set_models(
+            vec![
+                entry("grande", &["low", "xhigh"]),
+                entry("pequeno", &["low"]),
+            ],
+            None,
+        );
+        focus(&mut form, Field::Model);
+        form.apply(&EditOp::Right);
+        assert_eq!(form.settings().model, "grande");
+        focus(&mut form, Field::Effort);
+        form.apply(&EditOp::Left);
+        assert_eq!(form.settings().effort, "xhigh");
+        // O modelo novo não tem esse nível: o esforço volta ao padrão.
+        focus(&mut form, Field::Model);
+        form.apply(&EditOp::Right);
+        assert_eq!(form.settings().model, "pequeno");
+        assert_eq!(form.settings().effort, "");
+        // Um nome fora da lista ainda pode ser escrito, e apagado.
+        type_text(&mut form, "outro-9");
+        assert_eq!(form.settings().model, "outro-9");
+        for _ in 0.."outro-9".len() {
+            form.apply(&EditOp::Backspace);
+        }
+        form.apply(&EditOp::Right);
+        assert_eq!(form.settings().model, "grande");
+        // Trocar de CLI troca as listas e zera a escolha.
+        focus(&mut form, Field::Provider);
+        form.apply(&EditOp::Right);
+        assert_eq!(form.settings().model, "");
+        focus(&mut form, Field::Model);
+        form.apply(&EditOp::Right);
+        assert_eq!(form.settings().model, "opus");
     }
 }
