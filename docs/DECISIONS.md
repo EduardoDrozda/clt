@@ -6138,5 +6138,6 @@ baixar o binário pronto, escolheu o binário pronto.
 **Limites.** O binário é ligado à biblioteca C do sistema: roda em Linux
 com a do Ubuntu 22.04 ou mais nova; não há binário estático. A soma vem do
 mesmo lugar que o binário: protege contra download corrompido, não contra
-uma versão adulterada na origem. O fluxo de publicação não foi executado
-até esta decisão ser escrita.
+uma versão adulterada na origem. Conferido de verdade na `v0.1.0`: o fluxo
+publicou os dois pacotes, e o comando de `curl` instalou o binário de
+x86_64 em uma pasta isolada desta máquina; o de aarch64 não foi executado.

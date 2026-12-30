@@ -1059,7 +1059,7 @@ Pequenas, registradas para não se perderem:
 - Instalador: a instalação por `curl … | sh`, com binário pronto, veio
   depois ([ADR-126](DECISIONS.md#adr-126)); os binários são só para Linux
   com a biblioteca C do Ubuntu 22.04 ou mais nova (não há binário
-  estático), e o fluxo de publicação ainda não rodou de verdade; não
+  estático), e o binário de aarch64 nunca foi executado; não
   instala o Rust nem o compilador C (diz o que falta); só foi executado nesta máquina (Ubuntu
   26.04 no WSL2, com `dash` como `/bin/sh`); a primeira compilação do zero
   por ele não foi cronometrada ([ADR-105](DECISIONS.md#adr-105)).
