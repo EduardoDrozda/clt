@@ -257,7 +257,7 @@ binário pronto da versão publicada:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EduardoDrozda/clt/main/install.sh | sh
 curl -fsSL …/install.sh | sh -s -- --prefix /opt/clt     # outro lugar
-curl -fsSL …/install.sh | sh -s -- --version v0.1.0      # uma versão específica
+curl -fsSL …/install.sh | sh -s -- --version v0.2.0      # uma versão específica
 curl -fsSL …/install.sh | sh -s -- --from-source         # baixa o código e compila
 curl -fsSL …/install.sh | sh -s -- --uninstall           # remove o binário
 ```
