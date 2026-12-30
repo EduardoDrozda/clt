@@ -2815,9 +2815,9 @@ fn the_slash_key_opens_the_command_library() {
     let view = h.palette();
     assert_eq!((view.line, view.cursor), ("/", 1));
     // Todos os comandos, na ordem da especificação, com o primeiro marcado.
-    assert_eq!(view.items.len(), 27);
+    assert_eq!(view.items.len(), 28);
     assert_eq!(view.items[0].label, "/help [comando]");
-    assert_eq!(view.items[26].label, "/quit");
+    assert_eq!(view.items[27].label, "/quit");
     assert_eq!(view.selected, Some(0));
     assert_eq!(view.headline, "/help [comando]");
     assert_eq!(view.hint, "Lista os comandos ou detalha um.");
@@ -10180,4 +10180,79 @@ fn a_conversation_the_agent_no_longer_has_gives_way_to_a_new_one() {
         h.wait_state(saved, AgentState::Idle);
         assert_eq!(h.entries().len(), 7, "{provider:?}");
     }
+}
+
+/// Um PNG que basta para o CLT: o que ele confere são os primeiros bytes.
+fn png(name: &str) -> std::path::PathBuf {
+    let path = std::fs::canonicalize(temp_dir("imagem"))
+        .expect("caminho canônico")
+        .join(name);
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\nconteudo").expect("imagem");
+    path
+}
+
+#[test]
+fn a_pasted_or_named_image_goes_with_the_prompt_to_each_agent() {
+    for provider in [Provider::Codex, Provider::Antigravity, Provider::Claude] {
+        let mut h = Harness::persistent_chat();
+        let id = h.open_chat_agent(provider, "Dev");
+        let first = png("minha tela.png");
+        let second = png("outra.png");
+
+        // Colado (ou arrastado) como o terminal escreve, e por comando.
+        h.app.apply(Action::FocusInput);
+        h.app.apply(Action::Edit(EditOp::Insert(format!(
+            "'{}'",
+            first.display()
+        ))));
+        let draft = h.app.draft().expect("rascunho").text().to_string();
+        assert_eq!(draft, format!("[imagem: {}] ", first.display()));
+        h.command(&format!("/image {}", second.display()));
+        let draft = h.app.draft().expect("rascunho").text().to_string();
+        assert!(draft.contains("outra.png]"), "{draft}");
+
+        h.app.apply(Action::FocusInput);
+        h.app
+            .apply(Action::Edit(EditOp::Insert("o que há?".to_string())));
+        h.app.apply(Action::SubmitPrompt);
+        h.wait_state(id, AgentState::Idle);
+        let entries = h.entries();
+        assert!(
+            entries.iter().any(|entry| matches!(entry,
+                Entry::Agent(text) if text == "vi 2 imagem(ns)")),
+            "{provider:?}: {entries:?}"
+        );
+    }
+}
+
+#[test]
+fn an_image_that_is_gone_or_is_not_one_sends_nothing() {
+    let mut h = Harness::persistent_chat();
+    let id = h.open_chat_agent(Provider::Codex, "Dev");
+    let path = png("some.png");
+    h.app.apply(Action::FocusInput);
+    h.app
+        .apply(Action::Edit(EditOp::Insert(path.display().to_string())));
+    std::fs::remove_file(&path).expect("apagar");
+    h.app.apply(Action::SubmitPrompt);
+    h.log_notice();
+    assert!(
+        h.notices
+            .iter()
+            .any(|n| n.contains("imagem não encontrada")),
+        "{:?}",
+        h.notices
+    );
+    assert!(h.entries().is_empty());
+    let draft = h.app.draft().expect("rascunho").text().to_string();
+    assert!(draft.contains("some.png"), "o rascunho fica: {draft}");
+    h.wait_state(id, AgentState::Idle);
+
+    let text = path.with_file_name("falsa.png");
+    std::fs::write(&text, "só texto").expect("arquivo");
+    let error = h
+        .app
+        .run_command_line(&format!("/image {}", text.display()))
+        .expect_err("recusada");
+    assert!(error.contains("não é uma imagem"), "{error}");
 }

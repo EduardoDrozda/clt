@@ -89,7 +89,7 @@ impl Talk {
     }
 
     fn prompt(&self, text: &str) {
-        self.conversation.send(Command::Prompt(text.to_string()));
+        self.conversation.send(Command::Prompt(text.into()));
     }
 
     /// Nada mais chega por um instante.

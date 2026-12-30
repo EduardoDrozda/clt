@@ -213,7 +213,12 @@ binário, baixa o código e compila; `--from-source`; versões malformadas são
 recusadas.
 
 Com a V2.5 ([ADR-127](DECISIONS.md#adr-127)): **916 ao todo**
-(com a conversa que o agente não tem mais, que dá lugar a uma nova). De unidade:
+(com a conversa que o agente não tem mais, que dá lugar a uma nova).
+
+Com as imagens ([ADR-128](DECISIONS.md#adr-128)): **921 ao todo**. De
+unidade: o base64, as marcas e os modos como um terminal escreve um caminho
+arrastado. De aplicação: colar e `/image` com os três agentes simulados, que
+contam o que receberam; o arquivo que sumiu ou não é imagem não envia nada. De unidade:
 a conversa em texto e de volta (com o que ficou pela metade fechado, o
 corte e o que não é conversa); o histórico repetido não é mostrado duas
 vezes. Do banco: a conversa de uma execução, a passagem para a execução

@@ -453,6 +453,7 @@ formulário.
 | `/create-agent [nome]`, `/edit-agent [perfil]`, `/remove-agent [perfil]` | perfis de agentes |
 | `/add-agent [perfil]` · `/hire` | abre um agente no chat |
 | `/stop-agent [aba]` · `/fire` | encerra o processo do agente e deixa a aba, com confirmação |
+| `/image <caminho>` | anexa uma imagem ao prompt: põe `[imagem: caminho]` na área de entrada (ver abaixo); também `/imagem` |
 | `/resume-agent [perfil]` | em uma aba guardada ou encerrada, sem argumento: retoma a conversa dela, no lugar; com um perfil (ou em uma aba em execução): abre outra aba e pede ao CLI a conversa mais recente |
 | `/list-agents` | os agentes abertos, com o estado de cada um, os perfis e a legenda dos indicadores |
 | `/create-terminal`, `/close-terminal [aba]` | abre um shell; fecha uma aba |
@@ -471,6 +472,15 @@ formulário.
 | `/team init`, `/team plan <objetivo>` | cria o arquivo do plano com um modelo; põe no prompt o pedido para um agente escrevê-lo — você revisa e envia |
 | `/team run`, `/team cancel` | confere o plano e, com confirmação, inicia; encerra a execução e os agentes dela, com confirmação |
 | `/team done <tarefa>`, `/team retry <tarefa>` | dá uma tarefa por concluída, por sua conta; abre outro agente para uma tarefa que falhou |
+
+**Imagens no chat.** Cole ou arraste o arquivo para o terminal, em uma aba
+de chat, ou use `/image <caminho>`. Aparece `[imagem: caminho]` na área de
+entrada: escreva o pedido e envie; para desistir, apague a marca. Vale PNG,
+JPEG, GIF e WebP de até 5 MB, no máximo 8 por prompt. O arquivo é lido no
+envio — se sumiu, nada é enviado. Na conversa aparece só o nome. Colar a
+imagem direto da área de transferência (um print) ainda não funciona: salve
+em um arquivo. Em uma aba de terminal, o caminho colado fica como texto, e
+quem lê é o CLI.
 
 **Comandos do próprio agente.** No modo Terminal tudo o que você digita vai
 para o agente, como sempre. Na área de entrada do CLT, um texto que começa com

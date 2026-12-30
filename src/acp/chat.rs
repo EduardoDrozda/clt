@@ -259,10 +259,36 @@ pub struct Setting {
     pub choices: Vec<(String, String)>,
 }
 
+/// Uma imagem que vai com um prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    /// O arquivo, para quem o lê direto (o Codex).
+    pub path: String,
+    pub mime: &'static str,
+    /// O conteúdo em base64, para quem o recebe na mensagem.
+    pub data: String,
+}
+
+/// O que se envia ao agente.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Prompt {
+    pub text: String,
+    pub images: Vec<Image>,
+}
+
+impl From<&str> for Prompt {
+    fn from(text: &str) -> Self {
+        Self {
+            text: text.to_string(),
+            images: Vec::new(),
+        }
+    }
+}
+
 /// O que quem conversa pede.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
-    Prompt(String),
+    Prompt(Prompt),
     /// Interrompe o turno em andamento.
     Cancel,
     Answer {
@@ -506,6 +532,8 @@ pub struct AcpDialect {
     core: Core,
     /// Os ajustes como o agente os anunciou por último.
     settings: Vec<Setting>,
+    /// O agente disse que aceita imagens no prompt.
+    images: bool,
 }
 
 /// Os ajustes de escolha que um agente ACP anuncia em `configOptions`.
@@ -555,6 +583,7 @@ impl AcpDialect {
         Self {
             core: Core::new(open),
             settings: Vec::new(),
+            images: false,
         }
     }
 
@@ -713,6 +742,8 @@ impl Dialect for AcpDialect {
                     self.core.fail(AcpError::Version(version).to_string(), out);
                 }
                 (Asked::Initialize, None) => {
+                    self.images =
+                        result["agentCapabilities"]["promptCapabilities"]["image"] == true;
                     let cwd = self.core.open.cwd.clone();
                     match self.core.open.resume.clone() {
                         Some(session) if result["agentCapabilities"]["loadSession"] == true => {
@@ -780,11 +811,19 @@ impl Dialect for AcpDialect {
 
     fn on_command(&mut self, command: Command, out: &mut Out) {
         match command {
-            Command::Prompt(text) => {
-                if self.core.may_prompt(out) {
+            Command::Prompt(prompt) => {
+                if !prompt.images.is_empty() && !self.images {
+                    out.event(Event::Rejected(
+                        "este agente não aceita imagens: nada foi enviado".to_string(),
+                    ));
+                    out.event(Event::TurnEnded(Stop::Cancelled));
+                } else if self.core.may_prompt(out) {
                     self.core.phase = Phase::Turn(None);
-                    let params = json!({"sessionId": self.core.session,
-                        "prompt": [{"type": "text", "text": text}]});
+                    let mut content = vec![json!({"type": "text", "text": prompt.text})];
+                    content.extend(prompt.images.iter().map(|image| {
+                        json!({"type": "image", "mimeType": image.mime, "data": image.data})
+                    }));
+                    let params = json!({"sessionId": self.core.session, "prompt": content});
                     self.core.ask(Asked::Prompt, "session/prompt", params, out);
                 }
             }
@@ -1269,11 +1308,17 @@ impl Dialect for CodexDialect {
 
     fn on_command(&mut self, command: Command, out: &mut Out) {
         match command {
-            Command::Prompt(text) => {
+            Command::Prompt(prompt) => {
                 if self.core.may_prompt(out) {
                     self.core.phase = Phase::Turn(None);
-                    let mut params = json!({"threadId": self.core.session,
-                        "input": [{"type": "text", "text": text}]});
+                    let mut content = vec![json!({"type": "text", "text": prompt.text})];
+                    content.extend(
+                        prompt
+                            .images
+                            .iter()
+                            .map(|image| json!({"type": "localImage", "path": image.path})),
+                    );
+                    let mut params = json!({"threadId": self.core.session, "input": content});
                     // O que foi escolhido desde o último turno vai com este,
                     // e o Codex o mantém nos seguintes.
                     for kind in std::mem::take(&mut self.changed) {

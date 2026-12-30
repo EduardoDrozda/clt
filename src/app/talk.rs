@@ -18,8 +18,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthChar;
 
+use super::attach;
 use super::persist::Past;
 use super::{App, Meter, Mode, NoticeLevel, Overlay, Tab, TabKind};
+use crate::acp::chat::Prompt;
 use crate::acp::chat::{
     Choice, Command, Conversation, Detail, Event, Open, Setting, SettingKind, Sign, Stop,
     ToolStatus,
@@ -582,7 +584,9 @@ impl Talk {
                 self.phase = Phase::Idle;
                 if let Some(text) = self.queued.take() {
                     // Em repouso, o envio não tem por que ser recusado.
-                    let _ = self.prompt(&text);
+                    if let Err(why) = self.prompt(&text) {
+                        self.note(format!("{why} — o prompt não foi enviado"), true);
+                    }
                 }
             }
             Event::User(text) => self.say(
@@ -745,7 +749,7 @@ impl Talk {
     }
 
     /// Envia um prompt. Devolve o motivo, se ele não pôde ser enviado.
-    pub fn prompt(&mut self, text: &str) -> Result<(), &'static str> {
+    pub fn prompt(&mut self, text: &str) -> Result<(), String> {
         match self.phase {
             Phase::Idle => {}
             Phase::Opening if self.queued.is_none() => {
@@ -753,10 +757,14 @@ impl Talk {
                 self.queued = Some(text.to_string());
                 return Ok(());
             }
-            Phase::Opening => return Err("a conversa ainda está abrindo"),
-            Phase::Working => return Err("o agente ainda está respondendo (Esc interrompe)"),
-            Phase::Closed { .. } => return Err("a conversa acabou"),
+            Phase::Opening => return Err("a conversa ainda está abrindo".to_string()),
+            Phase::Working => {
+                return Err("o agente ainda está respondendo (Esc interrompe)".to_string());
+            }
+            Phase::Closed { .. } => return Err("a conversa acabou".to_string()),
         }
+        // As imagens são lidas agora: se uma falta, nada é enviado.
+        let images = attach::load(text)?;
         let sent = match self.preface.take() {
             Some(preface) => format!("{preface}\n\n{text}"),
             None => text.to_string(),
@@ -766,7 +774,7 @@ impl Talk {
         self.turn_since = Some(Instant::now());
         self.unseen = None;
         self.scroll = 0;
-        self.send(Command::Prompt(sent));
+        self.send(Command::Prompt(Prompt { text: sent, images }));
         Ok(())
     }
 
@@ -884,7 +892,7 @@ impl Talk {
                 Entry::User(text) => {
                     // Uma coluna de folga de cada lado, dentro do fundo.
                     rows.extend(
-                        wrap(text, width.saturating_sub(2))
+                        wrap(&attach::shortened(text), width.saturating_sub(2))
                             .into_iter()
                             .map(|line| Row::new(Tone::Mine, format!(" {line}"))),
                     );
@@ -1810,6 +1818,19 @@ impl App {
         true
     }
 
+    /// `/image`: confere o arquivo e põe a marca dele na área de entrada.
+    pub(super) fn attach_image(&mut self, written: &str) -> Result<(), String> {
+        let dir = match self.work_dir() {
+            Some(dir) => dir.to_path_buf(),
+            None => {
+                std::env::current_dir().map_err(|error| format!("sem diretório atual: {error}"))?
+            }
+        };
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let path = attach::resolve(written, &dir, home.as_deref())?;
+        self.offer_in_prompt(&format!("{} ", attach::marker(&path)))
+    }
+
     /// Guarda `text` para seguir quando a conversa da aba `id` abrir.
     pub(super) fn queue_talk(&mut self, id: TerminalId, text: &str) -> bool {
         self.talks
@@ -2524,7 +2545,10 @@ mod tests {
         talk.preface = Some("Papel: Tech Lead".into());
         assert_eq!(talk.state(), AgentState::Starting);
         talk.prompt("oi").expect("fica à espera");
-        assert_eq!(talk.prompt("outro"), Err("a conversa ainda está abrindo"));
+        assert_eq!(
+            talk.prompt("outro"),
+            Err("a conversa ainda está abrindo".to_string())
+        );
         assert!(talk.entries.is_empty());
         talk.apply(
             Event::Ready {
@@ -2543,7 +2567,7 @@ mod tests {
         );
         assert_eq!(
             talk.prompt("mais"),
-            Err("o agente ainda está respondendo (Esc interrompe)")
+            Err("o agente ainda está respondendo (Esc interrompe)".to_string())
         );
     }
 
@@ -2563,7 +2587,7 @@ mod tests {
         talk.apply(Event::Closed("o agente encerrou".into()), true, now());
         assert_eq!(talk.state(), AgentState::Error);
         assert_eq!(talk.pending_approval(), None);
-        assert_eq!(talk.prompt("oi"), Err("a conversa acabou"));
+        assert_eq!(talk.prompt("oi"), Err("a conversa acabou".to_string()));
         assert_eq!(
             texts(&talk, 60).last().map(String::as_str),
             Some("· conversa encerrada: o agente encerrou")

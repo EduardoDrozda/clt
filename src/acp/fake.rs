@@ -196,6 +196,8 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
             .or(message["params"]["input"][0]["text"].as_str())
             .unwrap_or("")
             .to_string();
+        let seen =
+            images_in(&message["params"]["prompt"]).max(images_in(&message["params"]["input"]));
         let result = match method {
             "initialize" if options.app_server => Ok(json!({"userAgent": "codex-ficticio"})),
             "account/read" if options.logged_out => Ok(json!({"account": null})),
@@ -287,6 +289,10 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                     send(ended("completed"))?;
                 } else if said.contains("falhar") {
                     send(ended("failed"))?;
+                } else if seen > 0 {
+                    let told = format!("vi {seen} imagem(ns)");
+                    send(note("item/agentMessage/delta", json!({"delta": told})))?;
+                    send(ended("completed"))?;
                 } else {
                     send(note(
                         "item/reasoning/summaryTextDelta",
@@ -319,6 +325,7 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 let mut capabilities = json!({
                     "auth": {"status": {}, "logout": {}},
                     "loadSession": true,
+                    "promptCapabilities": {"image": true},
                     "sessionCapabilities": {"close": {}, "list": {}},
                 });
                 if options.quota != FakeQuota::None {
@@ -451,6 +458,13 @@ pub fn run(options: &FakeOptions) -> io::Result<i32> {
                 Err(json!({"code": -32003, "message": "limite esgotado"}))
             }
             "session/prompt" if said.contains("recusar") => Ok(json!({"stopReason": "refusal"})),
+            "session/prompt" if seen > 0 => {
+                send(chunk(
+                    "agent_message_chunk",
+                    &format!("vi {seen} imagem(ns)"),
+                ))?;
+                Ok(json!({"stopReason": "end_turn"}))
+            }
             "session/prompt" => {
                 send(chunk("agent_thought_chunk", "pensando"))?;
                 send(chunk("agent_message_chunk", "po"))?;
@@ -506,6 +520,21 @@ const CONFIG: [FakeOption; 3] = [
         &[("default", "Manual"), ("plan", "Plan"), ("auto", "Auto")],
     ),
 ];
+
+/// Quantas imagens vieram no conteúdo de um prompt, com o que as acompanha.
+fn images_in(content: &Value) -> usize {
+    let filled = |value: &Value| value.as_str().is_some_and(|text| !text.is_empty());
+    content.as_array().map_or(0, |parts| {
+        parts
+            .iter()
+            .filter(|part| match part["type"].as_str() {
+                Some("localImage") => filled(&part["path"]),
+                Some("image") => filled(&part["data"]) || filled(&part["source"]["data"]),
+                _ => false,
+            })
+            .count()
+    })
+}
 
 fn config_options(chosen: &[String; 3]) -> Value {
     let options: Vec<Value> = CONFIG
@@ -698,6 +727,10 @@ fn claude(options: &FakeOptions) -> io::Result<i32> {
                     send(result("success", false, ""))?;
                 } else if said.contains("falhar") {
                     send(result("success", true, "limite esgotado"))?;
+                } else if images_in(&message["message"]["content"]) > 0 {
+                    let seen = images_in(&message["message"]["content"]);
+                    send(text(&format!("vi {seen} imagem(ns)")))?;
+                    send(result("success", false, ""))?;
                 } else {
                     send(delta("thinking_delta", "thinking", "pensando"))?;
                     send(text("po"))?;

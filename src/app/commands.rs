@@ -44,6 +44,8 @@ const ARG_COMMAND: &[ArgSpec] = &[ArgSpec::optional(
     ArgKind::Command,
     "comando a detalhar; sem ele, lista todos",
 )];
+const ARG_IMAGE: &[ArgSpec] =
+    &[ArgSpec::optional("caminho", ArgKind::Text, "o arquivo da imagem").greedy()];
 const ARG_SESSION_NAME: &[ArgSpec] = &[ArgSpec::optional(
     "nome",
     ArgKind::Text,
@@ -323,6 +325,20 @@ fn library() -> Vec<Command<Handler>> {
             context: Context::Tab,
             availability: READY,
             handler: stop_agent,
+        },
+        Command {
+            name: "image",
+            aliases: &["imagem"],
+            summary: "Anexa uma imagem ao prompt",
+            details: &[
+                "Põe [imagem: caminho] na área de entrada; escreva o pedido e",
+                "envie. PNG, JPEG, GIF ou WebP, até 5 MB. Vale também colar ou",
+                "arrastar o arquivo para o terminal, em uma aba de chat.",
+            ],
+            args: ARG_IMAGE,
+            context: Context::Chat,
+            availability: READY,
+            handler: attach_image,
         },
         Command {
             name: "resume-agent",
@@ -745,6 +761,14 @@ fn stop_agent(app: &mut App, args: &[String]) -> Result<(), String> {
     }
     app.set_overlay(Overlay::Confirm(Confirm::StopAgent(id)));
     Ok(())
+}
+
+fn attach_image(app: &mut App, args: &[String]) -> Result<(), String> {
+    let written = args.join(" ");
+    if written.trim().is_empty() {
+        return Err("escreva /image <caminho do arquivo>".to_string());
+    }
+    app.attach_image(&written)
 }
 
 fn resume_agent(app: &mut App, args: &[String]) -> Result<(), String> {
@@ -1851,6 +1875,7 @@ mod tests {
                 "remove-agent",
                 "add-agent",
                 "stop-agent",
+                "image",
                 "resume-agent",
                 "list-agents",
                 "create-terminal",

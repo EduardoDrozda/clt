@@ -1913,7 +1913,7 @@ fn command_library_fits_a_standard_window() {
         "/create-chat [nome]       Cria um chat na sessão selecionada · /meeting",
         "/rename-chat [nome]       Renomeia o chat selecionado",
         "/remove-agent [perfil]    Remove um perfil de agente",
-        "↓ +17",
+        "↓ +18",
         // O pé acompanha a opção marcada: a sintaxe e o que o comando faz.
         "│  /help [comando]   ",
         "│  Lista os comandos ou detalha um.",
@@ -1938,12 +1938,12 @@ fn command_library_fits_a_standard_window() {
     assert_eq!(cursor_after(&app, 80, 24), (column + 1, line));
 
     // A lista acompanha a opção marcada.
-    for _ in 0..14 {
+    for _ in 0..15 {
         app.apply(Action::OverlayDown);
     }
     let screen = text(&render(&app, 80, 24).0);
     assert!(screen.contains("/create-terminal"), "{screen}");
-    assert!(screen.contains("↑ +5 · ↓ +12"), "{screen}");
+    assert!(screen.contains("↑ +6 · ↓ +12"), "{screen}");
     assert!(
         screen.contains("│  Abre um shell no chat selecionado."),
         "{screen}"

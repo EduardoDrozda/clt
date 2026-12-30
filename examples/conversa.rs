@@ -80,7 +80,7 @@ fn main() {
                         value: value.to_string(),
                     });
                 }
-                conversation.send(Command::Prompt(prompt.clone()));
+                conversation.send(Command::Prompt(prompt.as_str().into()));
             }
             Event::Approval { id, .. } => conversation.send(Command::Answer {
                 id,

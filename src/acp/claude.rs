@@ -587,13 +587,18 @@ impl Dialect for ClaudeDialect {
 
     fn on_command(&mut self, command: Command, out: &mut Out) {
         match command {
-            Command::Prompt(text) => {
+            Command::Prompt(prompt) => {
                 if self.core.may_prompt(out) {
                     self.core.phase = Phase::Turn(None);
                     self.streamed = false;
                     self.cancelling = false;
+                    let mut content = vec![json!({"type": "text", "text": prompt.text})];
+                    content.extend(prompt.images.iter().map(|image| {
+                        json!({"type": "image", "source": {"type": "base64",
+                            "media_type": image.mime, "data": image.data}})
+                    }));
                     out.send.push(json!({"type": "user",
-                        "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+                        "message": {"role": "user", "content": content},
                         "parent_tool_use_id": null, "session_id": self.core.session}));
                 }
             }

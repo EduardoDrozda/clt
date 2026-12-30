@@ -13,6 +13,7 @@
 //! `commands`, e a janela em que são digitados, em `palette`; os estados dos
 //! agentes e os avisos que eles disparam, em `states`.
 
+pub mod attach;
 pub mod commands;
 pub mod form;
 mod home;
@@ -1353,6 +1354,21 @@ impl App {
     /// Aplica uma edição ao rascunho do chat selecionado. As setas verticais,
     /// na primeira ou na última linha, percorrem o histórico de prompts.
     fn edit(&mut self, op: &EditOp) -> bool {
+        // O caminho de uma imagem colado (ou arrastado para o terminal) em
+        // uma aba de chat vira um anexo. Numa aba de terminal fica como
+        // veio: quem lê é o CLI.
+        let terminal_tab = self
+            .selected_chat()
+            .and_then(Chat::active_tab)
+            .is_some_and(|tab| !self.talks.contains_key(&tab.terminal));
+        let attached = match op {
+            EditOp::Insert(text) if self.mode == Mode::Input && !terminal_tab => {
+                attach::pasted_image(text)
+                    .map(|path| EditOp::Insert(format!("{} ", attach::marker(&path))))
+            }
+            _ => None,
+        };
+        let op = attached.as_ref().unwrap_or(op);
         // Uma barra no início de um prompt vazio abre a biblioteca de
         // comandos; o que se digita a seguir é o comando.
         if self.mode == Mode::Input

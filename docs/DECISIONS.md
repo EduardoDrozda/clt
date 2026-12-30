@@ -6205,3 +6205,25 @@ três agentes reais, em 2026-12-29: um prompt curto, fechar o CLT, reabrir
 sobre o primeiro, respondido certo pelos três. A aba fechada antes da
 primeira mensagem foi conferida com o Codex e o Claude Code reais, sem
 prompt — foi ela que mostrou o erro de retomada corrigido acima.
+
+---
+
+<a id="adr-128"></a>
+## ADR-128 — Imagens no prompt do chat
+
+**Contexto.** Os três protocolos aceitam imagem no prompt. Conferido em
+2026-12-29 com os três agentes reais: uma imagem de cinco círculos verdes,
+contada certo por todos.
+
+**Decisão.** O anexo é uma **marca no próprio texto**,
+`[imagem: /caminho]`, posta por `/image` ou ao colar o caminho de uma
+imagem que existe em uma aba de chat (entre aspas, com espaços escapados,
+`file://` ou `C:\…`, no WSL). Não há estado novo: a marca aparece na área
+de entrada, é apagada como texto e vai junto no rascunho e no histórico. O
+arquivo é lido **no envio**; se falta ou não é imagem, nada é enviado e o
+rascunho fica. O agente recebe o texto como está, mais a imagem:
+`localImage` (Codex), bloco `image` em base64 (Claude Code e ACP). Um agente
+ACP que não declara `promptCapabilities.image` tem o envio recusado.
+
+**Limites.** Até 5 MB por arquivo e 8 por prompt. Não há colagem da área de
+transferência. A conversa guarda a marca, não a imagem.
