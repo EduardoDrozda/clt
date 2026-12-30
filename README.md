@@ -256,7 +256,7 @@ binário pronto da versão publicada:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EduardoDrozda/clt/main/install.sh | sh
 curl -fsSL …/install.sh | sh -s -- --prefix /opt/clt     # outro lugar
-curl -fsSL …/install.sh | sh -s -- --version v0.5.2      # uma versão específica
+curl -fsSL …/install.sh | sh -s -- --version v0.5.3      # uma versão específica
 curl -fsSL …/install.sh | sh -s -- --from-source         # baixa o código e compila
 curl -fsSL …/install.sh | sh -s -- --uninstall           # remove o binário
 ```
@@ -947,7 +947,8 @@ ao primeiro perfil instalado ([ADR-108](docs/DECISIONS.md#adr-108)).
 | Navegação | `/` | biblioteca de comandos |
 | Comandos | `↑` `↓`, `Tab`, `Enter`, `Esc` | escolher, completar, executar, fechar |
 | Navegação | `c` / `S` | novo chat na sessão / nova sessão (formulários) |
-| Navegação | `r` / `d` | renomear / remover o chat ou a sessão selecionada |
+| Navegação | `r` / `d` | renomear / remover o chat selecionado |
+| Navegação | `R` / `D` | renomear / remover a sessão dele |
 | Navegação | `x` | fechar a aba (pede confirmação se houver processo vivo) |
 | Navegação | `b` | mostrar ou ocultar a barra lateral |
 | Navegação | `PgUp` `PgDn` `Home` `End` | rolar o histórico do terminal |

@@ -54,14 +54,9 @@ pub fn render(
         .set_string(rule.x, rule.y, "━".repeat(rule.width.into()), rule_style);
 
     if app.tabs().is_empty() {
-        let text = match (app.selected_chat(), app.selected_session()) {
-            (Some(_), _) => crate::tr!(" no open terminal", " nenhum terminal aberto").to_string(),
-            (None, Some(session)) => match app.chats_of(session.id).count() {
-                0 => crate::tr!(" session with no chats", " sessão sem chats").to_string(),
-                1 => crate::tr!(" session · 1 chat", " sessão · 1 chat").to_string(),
-                count => crate::trf!(" session · {count} chats", " sessão · {count} chats"),
-            },
-            (None, None) => String::new(),
+        let text = match app.selected_chat() {
+            Some(_) => crate::tr!(" no open terminal", " nenhum terminal aberto"),
+            None => "",
         };
         let hint = Span::styled(text, theme.dim());
         frame.render_widget(Paragraph::new(Line::from(hint)), area);

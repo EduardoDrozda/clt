@@ -139,10 +139,7 @@ impl Context {
     pub fn requirement(self) -> Option<Text> {
         match self {
             Context::Any => None,
-            Context::Session => Some(crate::tx!(
-                "requires a selected session",
-                "requer uma sessão selecionada"
-            )),
+            Context::Session => Some(crate::tx!("requires a session", "requer uma sessão")),
             Context::Chat => Some(crate::tx!(
                 "requires a selected chat",
                 "requer um chat selecionado"

@@ -508,11 +508,11 @@ fn header(frame: &mut Frame, app: &App, theme: &Theme, regions: &Regions) {
     // seleção tem prioridade; de um caminho que não cabe, fica o fim.
     let room = usize::from(area.width.saturating_sub(title_width + 2));
     let dir = app.work_dir().map(display_path);
-    let what = match (app.selected_chat(), app.selected_session()) {
-        _ if regions.sidebar.width > 0 => String::new(),
-        (Some(chat), _) => format!("chat {:02} · {}", chat.id(), chat.name()),
-        (None, Some(session)) => crate::trf!("session {}", "sessão {}", app.session_title(session)),
-        (None, None) => String::new(),
+    let what = match app.selected_chat() {
+        Some(chat) if regions.sidebar.width == 0 => {
+            format!("chat {:02} · {}", chat.id(), chat.name())
+        }
+        _ => String::new(),
     };
     let right = if what.is_empty() {
         match dir {
@@ -763,27 +763,12 @@ fn footer(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
         ),
         // As dicas acompanham a seleção: sem chat, não há abas, terminal
         // nem prompt para anunciar.
-        (Overlay::None, Mode::Navigation) if app.selected_session().is_none() => (
+        (Overlay::None, Mode::Navigation) if app.selected_chat().is_none() => (
             crate::tr!(" NAVIGATE ", " NAVEGAÇÃO "),
             theme::BLUE,
             vec![
                 ("S", crate::tr!("New session", "Nova sessão")),
                 ("C", crate::tr!("Talk", "Conversa")),
-                ("?", crate::tr!("Help", "Ajuda")),
-                ("/", crate::tr!("Commands", "Comandos")),
-                ("q", crate::tr!("Quit", "Sair")),
-            ],
-        ),
-        (Overlay::None, Mode::Navigation) if app.selected_chat().is_none() => (
-            crate::tr!(" NAVIGATE ", " NAVEGAÇÃO "),
-            theme::BLUE,
-            vec![
-                ("↑↓", crate::tr!("Sessions & chats", "Sessões e chats")),
-                ("Enter", crate::tr!("Open", "Abrir")),
-                ("c", crate::tr!("New chat", "Novo chat")),
-                ("r", crate::tr!("Rename", "Renomear")),
-                ("d", crate::tr!("Remove", "Remover")),
-                ("S", crate::tr!("New session", "Nova sessão")),
                 ("?", crate::tr!("Help", "Ajuda")),
                 ("/", crate::tr!("Commands", "Comandos")),
                 ("q", crate::tr!("Quit", "Sair")),
@@ -1087,7 +1072,7 @@ const HELP_LEFT: &[HelpSection] = &[
         &[
             (
                 crate::tx!("↑ ↓", "↑ ↓"),
-                crate::tx!("sessions & chats", "sessões e chats"),
+                crate::tx!("switch chat", "trocar de chat"),
             ),
             (
                 crate::tx!("← →  1–9", "← →  1–9"),
@@ -1140,8 +1125,14 @@ const HELP_LEFT: &[HelpSection] = &[
                 crate::tx!("C", "C"),
                 crate::tx!("loose talk", "conversa solta"),
             ),
-            (crate::tx!("r", "r"), crate::tx!("rename", "renomear")),
-            (crate::tx!("d", "d"), crate::tx!("remove", "remover")),
+            (
+                crate::tx!("r  d", "r  d"),
+                crate::tx!("rename, remove chat", "renomear, remover"),
+            ),
+            (
+                crate::tx!("R  D", "R  D"),
+                crate::tx!("same, for session", "o mesmo, na sessão"),
+            ),
         ],
     ),
 ];
@@ -1795,6 +1786,17 @@ fn confirm_dialog(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, confi
                         crate::tr!(
                             "Its running team plan is cancelled.",
                             "O plano de equipe em execução nele é cancelado."
+                        )
+                        .to_string(),
+                    );
+                }
+                if !app.is_talks(chat.session()) && app.chats_of(chat.session()).count() == 1 {
+                    messages.push(
+                        crate::tr!(
+                            "It is the session's only chat: an empty one takes its place \
+                             (D removes the session).",
+                            "É o único chat da sessão: um vazio entra no lugar dele \
+                             (D remove a sessão)."
                         )
                         .to_string(),
                     );

@@ -22,10 +22,10 @@ pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &V
         return;
     }
     let (Some(tab), Some(terminal)) = (app.active_tab(), app.active_terminal()) else {
-        // Sem terminal: só o que se sabe da sessão ou do chat selecionado.
+        // Sem terminal: só o que se sabe do chat selecionado.
         let separator = || Span::styled(SEPARATOR, theme.style(theme::BORDER, theme::BG_ALT));
-        let mut spans = match (app.selected_chat(), app.selected_session()) {
-            (Some(chat), _) => {
+        let mut spans = match app.selected_chat() {
+            Some(chat) => {
                 let mut spans = vec![Span::styled(
                     format!(" Chat {:02} · {}", chat.id(), chat.name()),
                     bar,
@@ -36,11 +36,7 @@ pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &V
                 }
                 spans
             }
-            (None, Some(session)) => vec![Span::styled(
-                crate::trf!(" Session {}", " Sessão {}", app.session_title(session)),
-                bar,
-            )],
-            (None, None) => {
+            None => {
                 let line = Line::from(Span::styled(
                     crate::tr!(" no session", " nenhuma sessão"),
                     bar,

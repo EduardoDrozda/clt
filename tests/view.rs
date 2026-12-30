@@ -277,12 +277,9 @@ fn interface_never_uses_white_or_host_default_colors() {
     app.apply(Action::Remove);
     assert_no_white(&render(&app, 100, 30).0, "remover chat");
     app.apply(Action::OverlayCancel);
-    app.apply(Action::SelectRow(0));
-    assert_no_white(&render(&app, 100, 30).0, "resumo da sessão");
-    app.apply(Action::Remove);
+    app.apply(Action::RemoveSession);
     assert_no_white(&render(&app, 100, 30).0, "remover sessão");
     app.apply(Action::OverlayCancel);
-    app.apply(Action::SelectRow(1));
 
     app.apply(Action::Quit);
     let (buffer, _) = render(&app, 100, 30);
@@ -631,8 +628,8 @@ fn sidebar_scrolls_to_keep_the_selected_chat_visible() {
     };
 
     let sidebar = draw(&app, &mut state);
-    // 31 linhas: a da sessão e as dos 30 chats.
-    assert!(sidebar[0].contains("31/31"), "{sidebar:?}");
+    // Contam os 30 chats; o título da sessão, não.
+    assert!(sidebar[0].contains("30/30"), "{sidebar:?}");
     assert!(sidebar.last().unwrap().starts_with("▌○ 30"), "{sidebar:?}");
     assert!(
         !sidebar.iter().any(|row| row.contains(" 01 ")),
@@ -646,12 +643,7 @@ fn sidebar_scrolls_to_keep_the_selected_chat_visible() {
     app.apply(Action::SelectRow(1));
     let sidebar = draw(&app, &mut state);
     assert!(sidebar[1].starts_with("▌○ 01"), "{sidebar:?}");
-    assert!(sidebar[0].contains("2/31"), "{sidebar:?}");
-    app.apply(Action::SelectRow(0));
-    let sidebar = draw(&app, &mut state);
-    assert!(sidebar[1].starts_with("▌ VIEW-"), "{sidebar:?}");
-    assert!(sidebar[2].starts_with(" ○ 01"), "{sidebar:?}");
-    assert!(sidebar[0].contains("1/31"), "{sidebar:?}");
+    assert!(sidebar[0].contains("1/30"), "{sidebar:?}");
 }
 
 #[test]
@@ -862,7 +854,7 @@ fn mouse_selects_chats_and_moves_the_focus() {
     let second = state.row_hits[2];
     let action = click(&app, &state, regions.sidebar.x + 3, second.y);
     assert_eq!(action, Some(Action::SelectRow(2)));
-    // Clique na linha da sessão: seleciona a sessão.
+    // Clique no título da sessão: vai ao primeiro chat dela.
     let session = state.row_hits[0];
     let action = click(&app, &state, regions.sidebar.x + 3, session.y);
     assert_eq!(action, Some(Action::SelectRow(0)));
@@ -893,12 +885,12 @@ fn help_fits_in_a_standard_window() {
     let screen = text(&render(&app, 80, 24).0);
     for expected in [
         "Navegação",
-        "sessões e chats",
+        "trocar de chat",
         "trocar de aba",
         "Sessões e chats",
         "nova sessão",
-        "renomear",
-        "remover",
+        "renomear, remover",
+        "o mesmo, na sessão",
         "barra lateral",
         "comandos (/help)",
         "ajuda / sair",
@@ -922,64 +914,6 @@ fn help_fits_in_a_standard_window() {
 }
 
 // -- sessões e chats -----------------------------------------------------------
-
-#[test]
-fn session_row_shows_a_summary_instead_of_a_terminal() {
-    let mut app = app(100, 30);
-    open_agent(&mut app);
-    app.apply(Action::FocusNavigation);
-    app.apply(Action::SelectRow(0));
-
-    let (buffer, state) = render(&app, 100, 30);
-    let panel = region_text(&buffer, state.regions.panel).join("\n");
-    for expected in [
-        "view-",
-        "Git        branch ",
-        "Chats      1 · 1 processo em execução",
-        "Criada     agora há pouco",
-        "Atividade  agora há pouco",
-        "Enter  ir para o primeiro chat",
-        "c      novo chat nesta sessão",
-        "d      remover a sessão",
-    ] {
-        assert!(panel.contains(expected), "faltou {expected:?}:\n{panel}");
-    }
-    // O terminal do chat não vaza para o resumo da sessão.
-    assert!(!panel.contains("agente simulado"), "{panel}");
-    let screen = text(&buffer);
-    assert!(screen.contains("sessão · 1 chat"), "{screen}");
-    assert!(screen.contains(" Sessão view-"), "{screen}");
-    assert!(
-        screen.contains("> Selecione um chat para escrever um prompt"),
-        "{screen}"
-    );
-    // A linha da sessão está selecionada na barra lateral.
-    let sidebar = region_text(&buffer, state.regions.sidebar);
-    assert!(sidebar[1].starts_with("▌ VIEW-"), "{sidebar:?}");
-    assert!(state.cursor.is_none());
-    // O rodapé só anuncia o que vale para uma sessão.
-    let footer = region_text(&buffer, state.regions.footer).remove(0);
-    assert!(
-        footer.contains("↑↓ Sessões e chats   Enter Abrir   c Novo chat   r Renomear   d Remover"),
-        "{footer}"
-    );
-    for absent in ["Abas", "Prompt", "Terminal", "Fechar aba"] {
-        assert!(!footer.contains(absent), "{absent:?} em {footer}");
-    }
-    // Um caminho mais largo que o resumo mostra o fim, não o começo.
-    let path = region_text(&buffer, state.regions.panel)
-        .into_iter()
-        .find(|line| line.contains("/view-"))
-        .expect("linha do diretório");
-    let path = path.trim();
-    assert!(path.chars().count() <= 48, "{path:?}");
-    let dir = app.selected_session().unwrap().project_dir.clone();
-    let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-    assert!(path.ends_with(&name), "{path:?}");
-    // Os tempos relativos pedem um novo quadro dentro de um minuto.
-    let wake = state.wake_at.expect("novo quadro agendado");
-    assert!(wake <= std::time::Instant::now() + std::time::Duration::from_secs(60));
-}
 
 #[test]
 fn chat_form_shows_fields_options_and_the_cursor() {
@@ -1074,8 +1008,7 @@ fn forms_report_errors_and_fit_in_small_windows() {
     app.apply(Action::OverlayCancel);
 
     // Uma sessão, não: o nome vazio é recusado.
-    app.apply(Action::SelectRow(0));
-    app.apply(Action::Rename);
+    app.apply(Action::RenameSession);
     assert!(text(&render(&app, 100, 30).0).contains("Renomear a sessão"));
     app.apply(Action::Edit(EditOp::DeleteToLineStart));
     app.apply(Action::OverlayAccept);
@@ -1120,6 +1053,7 @@ fn removal_confirmations_say_what_is_kept() {
         "Remover chat",
         "Remover o chat 01 · Novo chat?",
         "1 processo em execução será encerrado.",
+        "É o único chat da sessão: um vazio entra no lugar",
         "O rascunho e o histórico de prompts dele são apagados.",
         "Ficam como estão: os arquivos do projeto e as branches.",
         "s confirmar",
@@ -1129,8 +1063,7 @@ fn removal_confirmations_say_what_is_kept() {
     }
     app.apply(Action::OverlayCancel);
 
-    app.apply(Action::SelectRow(0));
-    app.apply(Action::Remove);
+    app.apply(Action::RemoveSession);
     let screen = text(&render(&app, 100, 30).0);
     for expected in [
         "Remover sessão",
@@ -1202,8 +1135,7 @@ fn worktree_chat_is_identified_in_the_bars_and_in_the_confirmation() {
 fn without_sessions_the_interface_invites_to_create_one() {
     let start = std::fs::canonicalize(temp_dir("view-vazia")).unwrap();
     let mut app = app_in(&start, 100, 30);
-    app.apply(Action::SelectRow(0));
-    app.apply(Action::Remove);
+    app.apply(Action::RemoveSession);
     app.apply(Action::OverlayAccept);
     assert!(app.sessions().is_empty());
 
@@ -1270,7 +1202,7 @@ fn without_sessions_the_interface_invites_to_create_one() {
     app.apply(Action::OverlayAccept);
     assert_eq!(*app.overlay(), Overlay::None);
     let screen = text(&render(&app, 100, 30).0);
-    assert!(screen.contains("Loja"), "{screen}");
+    assert!(screen.contains("LOJA"), "{screen}");
     assert!(!screen.contains("nenhuma sessão"), "{screen}");
     assert_eq!(app.sessions().len(), 1);
     assert_eq!(app.sessions()[0].project_dir, start);
@@ -1907,8 +1839,8 @@ fn command_library_fits_a_standard_window() {
         "│  /                ",
         "/help [comando]           Lista os comandos ou detalha um",
         "/create-session [nome]    Cria uma sessão para um projeto",
-        "/rename-session [nome]    Renomeia a sessão selecionada",
-        "/create-chat [nome]       Cria um chat na sessão selecionada",
+        "/rename-session [nome]    Renomeia a sessão atual",
+        "/create-chat [nome]       Cria um chat na sessão atual",
         "/rename-chat [nome]       Renomeia o chat selecionado",
         "/new-conversation [nome]  Cria uma conversa fora das sessões",
         "↓ +25",
@@ -1952,11 +1884,12 @@ fn command_library_fits_a_standard_window() {
 #[test]
 fn command_library_tells_apart_what_cannot_run_now() {
     let theme = Theme::new(ColorDepth::TrueColor);
-    let mut app = app(100, 30);
-    // Com a sessão selecionada, e não um chat.
-    app.apply(Action::SelectRow(0));
-    open_commands(&mut app, "");
-    let (buffer, _) = render(&app, 100, 30);
+    let (mut empty, mut app) = (app(100, 30), app(100, 30));
+    // Sem sessão e, portanto, sem chat.
+    empty.apply(Action::RemoveSession);
+    empty.apply(Action::OverlayAccept);
+    open_commands(&mut empty, "");
+    let (buffer, _) = render(&empty, 100, 30);
     let screen = text(&buffer);
     let fg_of = |needle: &str| {
         let (y, line) = screen
@@ -1968,8 +1901,8 @@ fn command_library_tells_apart_what_cannot_run_now() {
         buffer[(x as u16, y as u16)].fg
     };
     // Um comando que pode ser usado agora vem na cor de destaque; um que
-    // pede outra seleção (não há chat selecionado), apagado.
-    assert_eq!(fg_of("/create-chat [nome]"), theme.color(theme::BLUE));
+    // pede um chat, apagado.
+    assert_eq!(fg_of("/create-session [nome]"), theme.color(theme::BLUE));
     assert_eq!(fg_of("/rename-chat [nome]"), theme.color(theme::TEXT_DIM));
     // A opção marcada tem o fundo de seleção.
     let selected = screen
@@ -1983,6 +1916,7 @@ fn command_library_tells_apart_what_cannot_run_now() {
     assert_eq!(buffer[(x, selected)].bg, theme.color(theme::SELECTED));
 
     // O que se digita filtra a lista.
+    open_commands(&mut app, "");
     type_form(&mut app, "memo");
     let (buffer, _) = render(&app, 100, 30);
     let screen = text(&buffer);

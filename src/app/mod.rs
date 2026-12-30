@@ -307,27 +307,12 @@ impl LauncherEntry {
     }
 }
 
-/// O que está selecionado na barra lateral.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Selection {
-    Session(SessionId),
-    Chat(ChatId),
-}
-
-/// Uma linha da barra lateral: uma sessão ou um dos chats dela.
+/// Uma linha da barra lateral: o título de uma sessão ou um dos chats dela.
+/// Só os chats se selecionam.
 #[derive(Clone, Copy, Debug)]
 pub enum Row<'a> {
     Session(&'a Session),
     Chat(&'a Chat),
-}
-
-impl Row<'_> {
-    pub fn selection(&self) -> Selection {
-        match self {
-            Row::Session(session) => Selection::Session(session.id),
-            Row::Chat(chat) => Selection::Chat(chat.id()),
-        }
-    }
 }
 
 /// Ação destrutiva aguardando confirmação.
@@ -404,7 +389,7 @@ pub struct Notice {
 pub enum Action {
     /// `F2`: começa ou para o ditado.
     ToggleDictation,
-    /// Próxima linha da barra lateral (sessão ou chat).
+    /// Próximo chat da barra lateral.
     NextRow,
     PrevRow,
     /// Seleciona uma linha da barra lateral e leva o foco à navegação.
@@ -424,10 +409,13 @@ pub enum Action {
         line: usize,
         col: usize,
     },
-    /// Abre o formulário de renomeação da sessão ou do chat selecionado.
+    /// Abre o formulário de renomeação do chat selecionado.
     Rename,
-    /// Pede a remoção da sessão ou do chat selecionado.
+    /// Pede a remoção do chat selecionado.
     Remove,
+    /// O mesmo, para a sessão do chat selecionado.
+    RenameSession,
+    RemoveSession,
     NextTab,
     PrevTab,
     SelectTab(usize),
@@ -549,7 +537,7 @@ pub struct App {
     sessions: Vec<Session>,
     /// Chats de todas as sessões, em ordem de número.
     chats: Vec<Chat>,
-    selection: Option<Selection>,
+    selection: Option<ChatId>,
     start_dir: PathBuf,
     /// Pasta em que trabalham as conversas soltas, e que identifica a sessão
     /// que as guarda.
@@ -818,9 +806,7 @@ impl App {
 
     /// Posição do chat selecionado em `self.chats`.
     fn chat_index(&self) -> Option<usize> {
-        let Some(Selection::Chat(id)) = self.selection else {
-            return None;
-        };
+        let id = self.selection?;
         self.chats.iter().position(|chat| chat.id() == id)
     }
 
@@ -1109,12 +1095,14 @@ impl App {
             }
             Action::Rename => self.open_rename_form(),
             Action::Remove => self.request_remove(),
+            Action::RenameSession => self.run_key("/rename-session"),
+            Action::RemoveSession => self.run_key("/remove-session"),
             Action::NextTab => self.step_tab(1),
             Action::PrevTab => self.step_tab(-1),
             Action::SelectTab(index) => self.select_tab(index),
             Action::FocusTerminal => {
                 if self.selected_chat().is_none() {
-                    return self.enter_session();
+                    return self.open_session_form(None);
                 }
                 if self.active_tab().is_none() {
                     return self.apply(Action::OpenLauncher);

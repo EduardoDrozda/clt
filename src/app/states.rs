@@ -10,9 +10,10 @@
 
 use unicode_width::UnicodeWidthChar;
 
-use super::{App, Chat, Mode, NoticeLevel, Overlay, Selection, Tab, TabKind};
+use super::{App, Chat, Mode, NoticeLevel, Overlay, Tab, TabKind};
 use crate::agents::AgentState;
 use crate::agents::state::{Process, Report};
+use crate::chats::ChatId;
 use crate::terminal::{
     BlockKind, ProcessStatus, ReportedState, StatusSummary, Terminal, TerminalId,
 };
@@ -401,22 +402,23 @@ impl App {
     /// visto. Fica no modo Navegação: as teclas seguintes não vão para o
     /// agente, e responder ao pedido continua sendo um gesto do usuário.
     pub(super) fn next_attention(&mut self) -> bool {
-        let order: Vec<(Selection, usize, Attention)> =
-            self.rows()
-                .iter()
-                .filter_map(|row| match row {
-                    super::Row::Chat(chat) => Some(*chat),
-                    super::Row::Session(_) => None,
-                })
-                .flat_map(|chat| {
-                    chat.tabs.iter().enumerate().map(|(index, tab)| {
-                        (Selection::Chat(chat.id()), index, self.attention(tab))
-                    })
-                })
-                .collect();
+        let order: Vec<(ChatId, usize, Attention)> = self
+            .rows()
+            .iter()
+            .filter_map(|row| match row {
+                super::Row::Chat(chat) => Some(*chat),
+                super::Row::Session(_) => None,
+            })
+            .flat_map(|chat| {
+                chat.tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, tab)| (chat.id(), index, self.attention(tab)))
+            })
+            .collect();
         let current = self
             .selected_chat()
-            .map(|chat| (Selection::Chat(chat.id()), chat.active_index()));
+            .map(|chat| (chat.id(), chat.active_index()));
         // A procura começa depois da aba em que se está e dá a volta: a
         // atual é a última candidata.
         let start = order
@@ -443,9 +445,7 @@ impl App {
             .rows()
             .iter()
             .find_map(|row| match row {
-                super::Row::Chat(chat) if Selection::Chat(chat.id()) == selection => {
-                    chat.tabs.get(index)
-                }
+                super::Row::Chat(chat) if chat.id() == selection => chat.tabs.get(index),
                 _ => None,
             })
             .map(|tab| (tab.terminal, tab.label.clone(), self.state_text(tab)));

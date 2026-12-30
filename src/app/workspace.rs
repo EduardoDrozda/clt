@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::form::{self, Form, GitContext, RenameTarget, Request};
-use super::{App, BranchView, Chat, Confirm, Mode, NoticeLevel, Overlay, Row, Selection};
+use super::{App, BranchView, Chat, Confirm, Mode, NoticeLevel, Overlay, Row};
 use crate::chats::{self, ChatId, DEFAULT_CHAT_NAME, Workplace};
 use crate::config::display_path;
 use crate::git::{self, GitError};
@@ -114,7 +114,9 @@ impl App {
         rows
     }
 
-    pub fn selection(&self) -> Option<Selection> {
+    /// O chat selecionado na barra lateral. As sessões são só títulos: `None`
+    /// quer dizer que não há chat nenhum.
+    pub fn selection(&self) -> Option<ChatId> {
         self.selection
     }
 
@@ -123,31 +125,22 @@ impl App {
         let selection = self.selection?;
         self.rows()
             .iter()
-            .position(|row| row.selection() == selection)
+            .position(|row| matches!(row, Row::Chat(chat) if chat.id() == selection))
     }
 
-    /// O chat selecionado, quando a seleção é um chat.
+    /// O chat selecionado.
     pub fn selected_chat(&self) -> Option<&Chat> {
-        match self.selection? {
-            Selection::Chat(id) => self.chat(id),
-            Selection::Session(_) => None,
-        }
+        self.chat(self.selection?)
     }
 
-    /// A sessão selecionada ou a sessão do chat selecionado.
+    /// A sessão do chat selecionado.
     pub fn selected_session(&self) -> Option<&Session> {
-        match self.selection? {
-            Selection::Session(id) => self.session(id),
-            Selection::Chat(id) => self.session(self.chat(id)?.session()),
-        }
+        self.session(self.selected_chat()?.session())
     }
 
-    /// Diretório da seleção: o de trabalho do chat ou o do projeto da sessão.
+    /// Diretório de trabalho do chat selecionado.
     pub fn work_dir(&self) -> Option<&Path> {
-        match self.selection? {
-            Selection::Chat(id) => self.chat(id).map(Chat::work_dir),
-            Selection::Session(id) => self.session(id).map(|s| s.project_dir.as_path()),
-        }
+        self.selected_chat().map(Chat::work_dir)
     }
 
     /// Branch em uso no diretório da seleção, lida do próprio diretório.
@@ -225,7 +218,8 @@ impl App {
         if exact.is_none()
             && let Some(chat) = self.recent_chat_in(&dir)
         {
-            self.selection = Some(Selection::Chat(chat));
+            self.selection = Some(chat);
+            self.fill_sessions();
             self.reload_branch();
             return Ok(());
         }
@@ -254,27 +248,56 @@ impl App {
                 let id = session.id;
                 self.sessions.push(session);
                 self.new_project = Some(id);
-                let first = NewChat {
-                    session: id,
-                    name: DEFAULT_CHAT_NAME.to_string(),
-                    auto_name: true,
-                    work_dir: dir,
-                    branch: None,
-                    worktree: false,
-                };
-                let record = self.store.create_chat(&first, now)?;
-                self.chats.push(Chat::new(record));
                 id
             }
         };
         // Volta ao chat em que se trabalhou por último.
-        let recent = self
-            .chats_of(session)
-            .max_by_key(|chat| (chat.record.last_activity_at, chat.id()))
-            .map(Chat::id);
-        self.selection = Some(recent.map_or(Selection::Session(session), Selection::Chat));
+        self.selection = Some(match self.recent_chat_of(session) {
+            Some(chat) => chat,
+            None => self.first_chat(session, dir)?,
+        });
+        self.fill_sessions();
         self.reload_branch();
         Ok(())
+    }
+
+    /// Cria o chat vazio de uma sessão que não tem nenhum: como só os chats
+    /// se selecionam, sem um a sessão ficaria fora do alcance.
+    fn first_chat(&mut self, session: SessionId, work_dir: PathBuf) -> Result<ChatId, StoreError> {
+        let new = NewChat {
+            session,
+            name: DEFAULT_CHAT_NAME.to_string(),
+            auto_name: true,
+            work_dir,
+            branch: None,
+            worktree: false,
+        };
+        let record = self.store.create_chat(&new, Timestamp::now())?;
+        let id = record.id;
+        self.chats.push(Chat::new(record));
+        Ok(id)
+    }
+
+    /// Dá um chat às sessões que uma versão anterior deixou sem nenhum. Uma
+    /// falha não impede o CLT de abrir: a sessão fica só com o título.
+    fn fill_sessions(&mut self) {
+        let empty: Vec<(SessionId, PathBuf)> = self
+            .projects()
+            .filter(|session| self.chats_of(session.id).next().is_none())
+            .map(|session| (session.id, session.project_dir.clone()))
+            .collect();
+        for (session, dir) in empty {
+            if let Err(error) = self.first_chat(session, dir) {
+                tracing::warn!(%error, session = session.0, "sessão sem chat");
+            }
+        }
+    }
+
+    /// O chat usado por último em uma sessão.
+    fn recent_chat_of(&self, session: SessionId) -> Option<ChatId> {
+        self.chats_of(session)
+            .max_by_key(|chat| (chat.record.last_activity_at, chat.id()))
+            .map(Chat::id)
     }
 
     /// O chat usado por último entre os que trabalham exatamente em `dir`.
@@ -300,7 +323,7 @@ impl App {
             return Ok(());
         }
         if let Some(chat) = self.recent_chat_in(&dir) {
-            self.select(Selection::Chat(chat));
+            self.select(chat);
             return Ok(());
         }
         let session = self.selected_session().ok_or_else(|| {
@@ -320,26 +343,46 @@ impl App {
     // -- seleção --------------------------------------------------------------
 
     pub(super) fn step_row(&mut self, delta: isize) -> bool {
-        let rows: Vec<Selection> = self.rows().iter().map(Row::selection).collect();
-        if rows.is_empty() {
+        // Só os chats: os títulos das sessões ficam pelo caminho.
+        let chats: Vec<ChatId> = self
+            .rows()
+            .iter()
+            .filter_map(|row| match row {
+                Row::Chat(chat) => Some(chat.id()),
+                Row::Session(_) => None,
+            })
+            .collect();
+        if chats.is_empty() {
             return false;
         }
-        let count = rows.len() as isize;
-        let next = match self.selected_row() {
+        let count = chats.len() as isize;
+        let next = match chats.iter().position(|chat| Some(*chat) == self.selection) {
             Some(at) => (at as isize + delta).rem_euclid(count) as usize,
             None => 0,
         };
-        self.select(rows[next])
+        self.select(chats[next])
     }
 
+    /// Um clique em uma linha. No título de uma sessão, vai ao primeiro chat
+    /// dela — ou fica onde está, se já é um deles.
     pub(super) fn select_row(&mut self, index: usize) -> bool {
-        let Some(selection) = self.rows().get(index).map(Row::selection) else {
-            return false;
+        let chat = match self.rows().get(index) {
+            Some(Row::Chat(chat)) => Some(chat.id()),
+            Some(Row::Session(session)) => {
+                let here = self
+                    .selected_chat()
+                    .is_some_and(|chat| chat.session() == session.id);
+                self.chats_of(session.id)
+                    .next()
+                    .map(Chat::id)
+                    .filter(|_| !here)
+            }
+            None => None,
         };
-        self.select(selection)
+        chat.is_some_and(|chat| self.select(chat))
     }
 
-    fn select(&mut self, selection: Selection) -> bool {
+    fn select(&mut self, selection: ChatId) -> bool {
         if self.selection == Some(selection) {
             return false;
         }
@@ -361,19 +404,6 @@ impl App {
         self.clear_attention();
         self.sync_focus();
         self.reload_branch();
-    }
-
-    /// Enter sobre uma sessão: vai ao primeiro chat dela; se não há nenhum,
-    /// oferece criar.
-    pub(super) fn enter_session(&mut self) -> bool {
-        let Some(Selection::Session(id)) = self.selection else {
-            return self.open_session_form(None);
-        };
-        let first = self.chats_of(id).next().map(Chat::id);
-        match first {
-            Some(chat) => self.select(Selection::Chat(chat)),
-            None => self.open_chat_form(),
-        }
     }
 
     // -- formulários ----------------------------------------------------------
@@ -413,27 +443,9 @@ impl App {
     }
 
     pub(super) fn open_rename_form(&mut self) -> bool {
-        if let Some(Selection::Session(id)) = self.selection
-            && self.is_talks(id)
-        {
-            self.notify(
-                crate::tr!(
-                    "the Conversations group cannot be renamed",
-                    "o grupo Conversas não se renomeia"
-                ),
-                NoticeLevel::Info,
-            );
-            return true;
-        }
-        let form = match self.selection {
-            Some(Selection::Chat(id)) => self
-                .chat(id)
-                .map(|chat| Form::rename(RenameTarget::Chat(id), chat.name())),
-            Some(Selection::Session(id)) => self
-                .session(id)
-                .map(|session| Form::rename(RenameTarget::Session(id), &session.name)),
-            None => None,
-        };
+        let form = self
+            .selected_chat()
+            .map(|chat| Form::rename(RenameTarget::Chat(chat.id()), chat.name()));
         match form {
             Some(form) => self.set_overlay(Overlay::Form(Box::new(form))),
             None => false,
@@ -517,7 +529,11 @@ impl App {
         let id = session.id;
         self.sessions.push(session);
         self.new_project = Some(id);
-        self.select(Selection::Session(id));
+        // Um chat já pronto: é nele que se começa.
+        let chat = self
+            .first_chat(id, dir)
+            .map_err(|error| error.to_string())?;
+        self.select(chat);
         Ok(())
     }
 
@@ -559,19 +575,21 @@ impl App {
         }
         let session = self.sessions.remove(index);
         self.project_teams.remove(&id);
-        let lost = match self.selection {
-            Some(Selection::Session(selected)) => selected == id,
-            Some(Selection::Chat(chat)) => gone.iter().any(|c| c.id() == chat),
-            None => false,
-        };
-        if lost {
-            // A seleção passa à sessão que ocupou o lugar, ou à anterior.
-            self.selection = self
+        if self
+            .selection
+            .is_some_and(|chat| gone.iter().any(|gone| gone.id() == chat))
+        {
+            // A seleção passa à sessão que ocupou o lugar, ou à anterior; sem
+            // projetos, a uma conversa solta.
+            let next = self
                 .sessions
                 .get(index)
                 .filter(|next| next.project_dir != self.talks_dir)
                 .or_else(|| self.projects().last())
-                .map(|next| Selection::Session(next.id));
+                .map(|next| next.id);
+            self.selection = next
+                .and_then(|next| self.recent_chat_of(next))
+                .or_else(|| self.chats.last().map(Chat::id));
         }
         self.after_selection_change();
         self.notify(
@@ -836,7 +854,7 @@ impl App {
         if let Some(session) = self.sessions.iter_mut().find(|s| s.id == new.session) {
             session.last_activity_at = now;
         }
-        self.select(Selection::Chat(id));
+        self.select(id);
         Ok(id)
     }
 
@@ -970,8 +988,7 @@ impl App {
             );
             return;
         }
-        // Quem herda a seleção: o chat seguinte da sessão, o anterior ou a
-        // própria sessão.
+        // Quem herda a seleção: o chat seguinte da sessão ou o anterior.
         let session = self.chats[index].session();
         let siblings: Vec<ChatId> = self.chats_of(session).map(Chat::id).collect();
         let at = siblings.iter().position(|c| *c == id).unwrap_or(0);
@@ -985,16 +1002,24 @@ impl App {
         self.team_drop(id);
         self.drop_flow(id);
         self.close_terminals(&chat);
-        if self.selection == Some(Selection::Chat(id)) {
-            // Sem conversas, o grupo delas não aparece: não se seleciona.
-            let fallback = if self.is_talks(session) {
-                self.projects()
-                    .last()
-                    .map(|project| Selection::Session(project.id))
-            } else {
-                Some(Selection::Session(session))
-            };
-            self.selection = heir.map(Selection::Chat).or(fallback);
+        // O último chat de um projeto dá lugar a um vazio: sem nenhum, a
+        // sessão não seria alcançada. As conversas soltas não: o grupo some.
+        let mut heir = heir;
+        if heir.is_none() && !self.is_talks(session) {
+            let dir = self.session(session).map(|s| s.project_dir.clone());
+            match dir.map(|dir| self.first_chat(session, dir)) {
+                Some(Ok(fresh)) => heir = Some(fresh),
+                Some(Err(error)) => tracing::warn!(%error, "sessão sem chat"),
+                None => {}
+            }
+        }
+        if self.selection == Some(id) {
+            self.selection = heir
+                .or_else(|| {
+                    let project = self.projects().last()?.id;
+                    self.recent_chat_of(project)
+                })
+                .or_else(|| self.chats.last().map(Chat::id));
         }
         self.after_selection_change();
         self.notify(
@@ -1016,26 +1041,12 @@ impl App {
         }
     }
 
-    /// Pede a confirmação para remover o que está selecionado.
+    /// Pede a confirmação para remover o chat selecionado.
     pub(super) fn request_remove(&mut self) -> bool {
-        if let Some(Selection::Session(id)) = self.selection
-            && self.is_talks(id)
-        {
-            self.notify(
-                crate::tr!(
-                    "the Conversations group disappears when the last conversation is removed",
-                    "o grupo Conversas some quando a última conversa é removida"
-                ),
-                NoticeLevel::Info,
-            );
-            return true;
+        match self.selection {
+            Some(id) => self.set_overlay(Overlay::Confirm(Confirm::RemoveChat(id))),
+            None => false,
         }
-        let confirm = match self.selection {
-            Some(Selection::Chat(id)) => Confirm::RemoveChat(id),
-            Some(Selection::Session(id)) => Confirm::RemoveSession(id),
-            None => return false,
-        };
-        self.set_overlay(Overlay::Confirm(confirm))
     }
 
     /// Registra atividade no chat selecionado e na sessão dele.

@@ -116,6 +116,9 @@ fn navigation_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('C') => Action::NewTalk,
         KeyCode::Char('r') => Action::Rename,
         KeyCode::Char('d') => Action::Remove,
+        // As maiúsculas são da sessão do chat selecionado.
+        KeyCode::Char('R') => Action::RenameSession,
+        KeyCode::Char('D') => Action::RemoveSession,
         KeyCode::Char('b') => Action::ToggleSidebar,
         KeyCode::Char('o') => Action::ToggleDetails,
         KeyCode::Char('x') => Action::CloseTab,
@@ -591,6 +594,12 @@ mod tests {
         assert_eq!(nav(KeyCode::Char('c')), Some(Action::NewChat));
         assert_eq!(nav(KeyCode::Char('r')), Some(Action::Rename));
         assert_eq!(nav(KeyCode::Char('d')), Some(Action::Remove));
+        for (letter, action) in [('R', Action::RenameSession), ('D', Action::RemoveSession)] {
+            assert_eq!(
+                navigation_key(key(KeyCode::Char(letter), KeyModifiers::SHIFT)),
+                Some(action)
+            );
+        }
         assert_eq!(
             navigation_key(key(KeyCode::Char('S'), KeyModifiers::SHIFT)),
             Some(Action::NewSession)

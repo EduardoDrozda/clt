@@ -6443,3 +6443,20 @@ em uso está sempre na barra de contexto.
 **Junto.** A linha de atividade ([ADR-122](#adr-122)) diz só *Pensando*,
 *Trabalhando* ou *Respondendo*. O comando e o raciocínio já estão na conversa;
 repetidos ali, tomavam a linha com código.
+
+<a id="adr-135"></a>
+## ADR-135 — Só os chats se selecionam
+
+**Contexto.** As setas paravam também no título de cada sessão, e `d` removia o
+chat ou a sessão, conforme a linha. O usuário pediu que só os chats sejam
+selecionáveis, `d` para o chat e outra tecla para a sessão.
+
+**Decisão.**
+
+- A seleção é sempre um chat; a sessão atual é a dele. `r`/`d` renomeiam e
+  removem o chat; `R`/`D`, a sessão — como `S`, a maiúscula é da sessão.
+- Uma sessão nunca fica sem chat, ou não seria alcançada: a nova já vem com um,
+  o último removido dá lugar a um vazio (a confirmação avisa), e as que uma
+  versão anterior deixou vazias ganham um ao abrir.
+- Um clique no título vai ao primeiro chat da sessão.
+- O resumo da sessão (caminho, branch, datas) saiu: não há mais onde mostrá-lo.

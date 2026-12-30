@@ -326,18 +326,15 @@ fn library() -> Vec<Command<Handler>> {
         Command {
             name: "rename-session",
             aliases: &[],
-            summary: tx!(
-                "Rename the selected session",
-                "Renomeia a sessão selecionada"
-            ),
+            summary: tx!("Rename the current session", "Renomeia a sessão atual"),
             details: &[
                 tx!(
                     "With a name, renames right away; without it, opens the form.",
                     "Com o nome, renomeia na hora; sem ele, abre o formulário."
                 ),
                 tx!(
-                    "Also with the r key, with the session selected.",
-                    "Também pela tecla r, com a sessão selecionada."
+                    "Also with the R key (uppercase), in Navigation.",
+                    "Também pela tecla R (maiúscula), na Navegação."
                 ),
             ],
             args: ARG_SESSION_RENAME,
@@ -353,6 +350,10 @@ fn library() -> Vec<Command<Handler>> {
                 "Remove uma sessão e os chats dela"
             ),
             details: &[
+                tx!(
+                    "Without a name, the session of the selected chat (also the D key).",
+                    "Sem o nome, a sessão do chat selecionado (também a tecla D)."
+                ),
                 tx!("Asks for confirmation.", "Pede confirmação."),
                 tx!(
                     "The project directory, branches and worktrees are left as they are.",
@@ -368,8 +369,8 @@ fn library() -> Vec<Command<Handler>> {
             name: "create-chat",
             aliases: &[],
             summary: tx!(
-                "Create a chat in the selected session",
-                "Cria um chat na sessão selecionada"
+                "Create a chat in the current session",
+                "Cria um chat na sessão atual"
             ),
             details: &[
                 tx!(
@@ -1222,8 +1223,8 @@ fn rename_session(app: &mut App, args: &[String]) -> Result<(), String> {
         .selected_session()
         .filter(|session| !app.is_talks(session.id))
         .ok_or(tr!(
-            "select the session to rename",
-            "selecione a sessão a renomear"
+            "loose conversations have no session to rename (r renames the chat)",
+            "conversas soltas não têm sessão a renomear (r renomeia o chat)"
         ))?;
     let id = session.id;
     match args.first() {
@@ -1253,8 +1254,8 @@ fn remove_session(app: &mut App, args: &[String]) -> Result<(), String> {
     };
     if app.is_talks(id) {
         return Err(tr!(
-            "select the session to remove",
-            "selecione a sessão a remover"
+            "loose conversations have no session to remove (d removes the chat)",
+            "conversas soltas não têm sessão a remover (d remove o chat)"
         )
         .into());
     }
@@ -2158,6 +2159,14 @@ impl App {
         parser::check(&invocation, self).map_err(|error| error.to_string())?;
         tracing::debug!(command = invocation.command.name, "comando");
         (invocation.command.handler)(self, &invocation.args)
+    }
+
+    /// Uma tecla que faz o mesmo que um comando: a recusa vira um aviso.
+    pub(super) fn run_key(&mut self, line: &str) -> bool {
+        if let Err(message) = self.run_command_line(line) {
+            self.notify(message, NoticeLevel::Info);
+        }
+        true
     }
 
     fn session_named(&self, name: &str) -> Result<SessionId, String> {

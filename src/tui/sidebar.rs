@@ -97,7 +97,14 @@ pub fn render(
     // Título e, quando a lista não cabe, a posição dentro dela.
     let mut title = vec![Span::styled(TITLE.get(), theme.dim())];
     if shown.len() > visible {
-        let position = format!("{}/{} ", selected.map_or(0, |s| s + 1), rows.len());
+        // Contam os chats: os títulos não se selecionam.
+        let chats = |rows: &[Row]| {
+            rows.iter()
+                .filter(|row| matches!(row, Row::Chat(_)))
+                .count()
+        };
+        let at = selected.map_or(0, |at| chats(&rows[..=at]));
+        let position = format!("{at}/{} ", chats(&rows));
         let gap = usize::from(area.width).saturating_sub(TITLE.get().width() + position.width());
         title.push(Span::styled(" ".repeat(gap), theme.dim()));
         title.push(Span::styled(position, theme.dim()));
@@ -127,7 +134,7 @@ pub fn render(
         let y = area.y + HEADER_ROWS + line as u16;
         let is_selected = selected == Some(index);
         let content = match row {
-            Row::Session(session) => session_line(app, theme, session, is_selected, width),
+            Row::Session(session) => session_line(app, theme, session, width),
             Row::Chat(chat) => chat_line(app, theme, chat, is_selected, width, &mut state.blink),
         };
         frame.render_widget(Paragraph::new(content), Rect::new(area.x, y, area.width, 1));
@@ -145,29 +152,21 @@ fn selection_bar<'a>(app: &App, theme: &Theme, selected: bool, bg: Rgb) -> Span<
     }
 }
 
-fn session_line<'a>(
-    app: &App,
-    theme: &Theme,
-    session: &Session,
-    selected: bool,
-    width: usize,
-) -> Line<'a> {
-    let bg = if selected { theme::SELECTED } else { theme::BG };
+fn session_line<'a>(app: &App, theme: &Theme, session: &Session, width: usize) -> Line<'a> {
     // O nome da sessão vai em maiúsculas e em roxo: é o título de um grupo
     // de chats, e não se confunde com eles.
     let name = truncate(
         &app.session_title(session).to_uppercase(),
         width.saturating_sub(2),
     );
-    let padding = width.saturating_sub(2 + name.width());
     Line::from(vec![
-        selection_bar(app, theme, selected, bg),
-        Span::styled(" ", theme.style(theme::TEXT, bg)),
+        Span::styled("  ", theme.base()),
         Span::styled(
             name,
-            theme.style(theme::PURPLE, bg).add_modifier(Modifier::BOLD),
+            theme
+                .style(theme::PURPLE, theme::BG)
+                .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" ".repeat(padding), theme.style(theme::TEXT, bg)),
     ])
 }
 

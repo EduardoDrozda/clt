@@ -12,20 +12,19 @@ use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
 use super::layout;
-use super::sidebar::{truncate, truncate_start};
+use super::sidebar::truncate;
 use super::theme::{self, Theme};
 use super::view::ViewState;
 use crate::app::{App, Mode};
-use crate::config::display_path;
-use crate::sessions::{Session, Timestamp};
+use crate::sessions::Timestamp;
 use crate::terminal::{CellAttrs, Snapshot};
 
-/// De quanto em quanto tempo o resumo de uma sessão é redesenhado, para os
+/// De quanto em quanto tempo o cartão de uma aba guardada é redesenhado, para os
 /// tempos relativos ("há 5 min") não ficarem parados.
 const SUMMARY_REFRESH: Duration = Duration::from_secs(60);
 
 /// Desenha o terminal da aba ativa ou, sem terminal, o que há a dizer sobre
-/// a seleção: o resumo da sessão ou a tela inicial de um chat sem abas.
+/// a seleção: o cartão de uma aba guardada ou a tela inicial.
 pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &mut ViewState) {
     // Uma aba de chat não tem terminal: o CLT desenha a conversa.
     if let Some(talk) = app.active_talk() {
@@ -33,10 +32,10 @@ pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &m
         return;
     }
     let Some(terminal) = app.active_terminal() else {
-        match (app.selected_chat(), app.selected_session()) {
-            (None, Some(session)) => session_summary(frame, app, theme, area, session, state),
-            (Some(_), _) if app.active_is_saved() => saved_tab(frame, app, theme, area, state),
-            (chat, _) => empty_state(frame, theme, area, chat.is_some()),
+        if app.active_is_saved() {
+            saved_tab(frame, app, theme, area, state);
+        } else {
+            empty_state(frame, theme, area, app.selected_chat().is_some());
         }
         return;
     };
@@ -295,128 +294,6 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         lines.push(current);
     }
     lines
-}
-
-/// Resumo da sessão selecionada: o que está guardado sobre ela e o que dá
-/// para fazer a partir dali.
-/// Largura do resumo de uma sessão, centralizado no painel.
-const SUMMARY_WIDTH: u16 = 48;
-
-fn session_summary(
-    frame: &mut Frame,
-    app: &App,
-    theme: &Theme,
-    area: Rect,
-    session: &Session,
-    state: &mut ViewState,
-) {
-    let now = Timestamp::now();
-    let field = |name: &str, value: String| {
-        Line::from(vec![
-            Span::styled(format!("{name:<11}"), theme.dim()),
-            Span::styled(value, theme.base()),
-        ])
-    };
-    let chats = app.chats_of(session.id).count();
-    let running = app.running_in_session(session.id);
-    let exists = session.project_dir.is_dir();
-
-    let width = SUMMARY_WIDTH.min(area.width);
-    let room = usize::from(width);
-    let mut lines = vec![
-        Line::from(Span::styled(
-            truncate(app.session_title(session), room),
-            theme
-                .style(theme::BLUE, theme::BG)
-                .add_modifier(Modifier::BOLD),
-        )),
-        // De um caminho que não cabe, fica o fim: é o que o distingue.
-        Line::from(Span::styled(
-            truncate_start(&display_path(&session.project_dir), room),
-            theme.dim(),
-        )),
-        Line::default(),
-    ];
-    if !exists {
-        lines.push(Line::from(Span::styled(
-            crate::tr!(
-                "the directory no longer exists",
-                "o diretório não existe mais"
-            ),
-            theme.style(theme::RED, theme::BG),
-        )));
-    }
-    lines.push(field(
-        "Git",
-        match app.branch() {
-            Some(branch) => format!("branch {branch}"),
-            None if exists => crate::tr!("not a repository", "não é um repositório").to_string(),
-            None => super::view::unavailable().to_string(),
-        },
-    ));
-    lines.push(field(
-        "Chats",
-        match (chats, running) {
-            (0, _) => crate::tr!("none", "nenhum").to_string(),
-            (count, 0) => count.to_string(),
-            (count, 1) => crate::trf!(
-                "{count} · 1 running process",
-                "{count} · 1 processo em execução"
-            ),
-            (count, running) => crate::trf!(
-                "{count} · {running} running processes",
-                "{count} · {running} processos em execução"
-            ),
-        },
-    ));
-    lines.push(field(
-        crate::tr!("Created", "Criada"),
-        session.created_at.ago(now),
-    ));
-    lines.push(field(
-        crate::tr!("Activity", "Atividade"),
-        session.last_activity_at.ago(now),
-    ));
-    lines.push(Line::default());
-    if chats > 0 {
-        lines.push(shortcut(
-            theme,
-            "Enter",
-            7,
-            crate::tr!("go to the first chat", "ir para o primeiro chat"),
-        ));
-    }
-    lines.push(shortcut(
-        theme,
-        "c",
-        7,
-        crate::tr!("new chat in this session", "novo chat nesta sessão"),
-    ));
-    lines.push(shortcut(
-        theme,
-        "r",
-        7,
-        crate::tr!("rename the session", "renomear a sessão"),
-    ));
-    lines.push(shortcut(
-        theme,
-        "d",
-        7,
-        crate::tr!("remove the session", "remover a sessão"),
-    ));
-    lines.push(shortcut(
-        theme,
-        "S",
-        7,
-        crate::tr!("new session", "nova sessão"),
-    ));
-
-    let height = lines.len() as u16;
-    let target = layout::centered(area, width, height);
-    frame.render_widget(Paragraph::new(lines).style(theme.base()), target);
-
-    let refresh = Instant::now() + SUMMARY_REFRESH;
-    state.wake_at = Some(state.wake_at.map_or(refresh, |at| at.min(refresh)));
 }
 
 /// Desenha `snapshot` em `area`.

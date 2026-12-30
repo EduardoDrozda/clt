@@ -1139,23 +1139,18 @@ fn a_second_session_is_created_and_removed_from_the_interface() {
     host.expect("> Loja");
     host.type_text(&other.display().to_string());
     host.press(Key::Enter);
-    host.expect_row(5, "sessão nova selecionada", |row| {
-        row.starts_with("▌ LOJA")
-    });
-    let text = host.expect("novo chat nesta sessão");
-    assert!(text.contains("Chats      nenhum"), "{text}");
-
-    // Enter em uma sessão sem chats oferece criar o primeiro.
-    host.press(Key::Enter);
-    host.expect("Novo chat em Loja");
-    host.press(Key::Enter);
+    // A sessão nova já vem com um chat, e é ele que fica selecionado.
     host.expect_row(6, "chat da sessão nova", |row| {
         row.starts_with("▌○ 02 Novo chat")
     });
+    assert!(host.row(5).starts_with("  LOJA"), "{:?}", host.row(5));
 
+    // As setas vão de chat em chat, sem parar no título da sessão.
     host.press(Key::Up);
-    host.expect_row(5, "sessão selecionada", |row| row.starts_with("▌ LOJA"));
-    host.press(Key::Char('d'));
+    host.expect_row(3, "chat 01", |row| row.starts_with("▌○ 01"));
+    host.press(Key::Down);
+    host.expect_row(6, "chat 02", |row| row.starts_with("▌○ 02"));
+    host.press(Key::Char('D'));
     host.expect("Remover a sessão \"Loja\" e o chat dela?");
     host.confirm();
     host.expect_row(5, "sessão removida", |row| !row.contains("LOJA"));
@@ -1190,22 +1185,24 @@ fn a_session_created_without_a_directory_stays_where_clt_was_opened() {
         // Enter: a sessão nova fica nesse diretório, ao lado da que já
         // existia para ele.
         host.press(Key::Enter);
-        host.expect_row(5, "sessão nova selecionada", |row| {
-            row.starts_with("▌ SCALARE")
+        host.expect_row(6, "chat da sessão nova", |row| {
+            row.starts_with("▌○ 02 Novo chat")
         });
-        let text = host.expect("novo chat nesta sessão");
-        assert!(text.contains("Chats      nenhum"), "{text}");
+        assert!(host.row(5).starts_with("  SCALARE"), "{:?}", host.row(5));
         assert!(
             host.row(2).contains(&folder[..8].to_uppercase()),
             "{:?}",
             host.row(2)
         );
 
-        host.press(Key::Enter);
-        host.expect("Novo chat em Scalare");
+        host.press(Key::Char('r'));
+        host.expect("Renomear o chat 02");
+        for _ in 0.."Novo chat".len() {
+            host.press(Key::Backspace);
+        }
         host.type_text("Relatório");
         host.press(Key::Enter);
-        host.expect_row(6, "chat da sessão nova", |row| {
+        host.expect_row(6, "chat renomeado", |row| {
             row.starts_with("▌○ 02 Relatório")
         });
         host.quit_idle();
@@ -1532,7 +1529,7 @@ fn the_command_library_opens_with_a_slash_and_runs_commands() {
 
     // Digitar filtra; Tab completa; o pé explica o argumento da vez.
     host.type_text("create-c");
-    host.expect("Cria um chat na sessão selecionada.");
+    host.expect("Cria um chat na sessão atual.");
     host.press(Key::Tab);
     host.expect("nome: nome do chat; sem ele, abre o formulário.");
     host.type_text("Pelo comando");

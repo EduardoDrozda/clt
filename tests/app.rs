@@ -11,8 +11,7 @@ use clt::app::form::{Form, FormLine};
 use clt::app::palette::{InfoLine, PaletteView};
 use clt::app::prompt::{EditOp, MAX_PROMPT_BYTES, PromptEditor};
 use clt::app::{
-    Action, App, Chat, Confirm, Events, Mode, NoticeLevel, Overlay, SavedHint, Selection, Setup,
-    TabKind,
+    Action, App, Chat, Confirm, Events, Mode, NoticeLevel, Overlay, Row, SavedHint, Setup, TabKind,
 };
 use clt::chats::ChatId;
 use clt::config::settings::{Overrides, Settings};
@@ -260,35 +259,36 @@ impl Harness {
         assert_eq!(*self.app.overlay(), Overlay::None);
     }
 
-    /// Desce (ou sobe) na barra lateral até o próximo chat, passando pelas
-    /// linhas de sessão.
-    fn step_chat(&mut self, action: Action) {
-        for _ in 0..self.app.rows().len() {
-            self.app.apply(action.clone());
-            if self.app.selected_chat().is_some() {
-                return;
-            }
-        }
-        panic!("nenhum chat para selecionar");
-    }
-
     fn next_chat(&mut self) {
-        self.step_chat(Action::NextRow);
+        self.app.apply(Action::NextRow);
     }
 
     fn prev_chat(&mut self) {
-        self.step_chat(Action::PrevRow);
+        self.app.apply(Action::PrevRow);
     }
 
-    /// Seleciona uma linha da barra lateral pelo que ela representa.
-    fn select(&mut self, selection: Selection) {
-        let index = self
-            .app
-            .rows()
-            .iter()
-            .position(|row| row.selection() == selection)
-            .expect("linha na barra lateral");
+    /// Clica na linha de um chat.
+    fn select(&mut self, id: ChatId) {
+        let row = |row: &Row| matches!(row, Row::Chat(chat) if chat.id() == id);
+        let index = self.app.rows().iter().position(row).expect("o chat");
         self.app.apply(Action::SelectRow(index));
+    }
+
+    /// Clica no título de uma sessão: vai ao primeiro chat dela.
+    fn select_session(&mut self, id: SessionId) {
+        let row = |row: &Row| matches!(row, Row::Session(session) if session.id == id);
+        let index = self.app.rows().iter().position(row).expect("a sessão");
+        self.app.apply(Action::SelectRow(index));
+    }
+
+    /// Remove a sessão do chat selecionado. Sendo a única, não sobra chat.
+    fn remove_session(&mut self) {
+        self.app.apply(Action::RemoveSession);
+        assert!(matches!(
+            self.app.overlay(),
+            Overlay::Confirm(Confirm::RemoveSession(_))
+        ));
+        self.app.apply(Action::OverlayAccept);
     }
 
     /// Digita no campo em foco do formulário aberto.
@@ -880,12 +880,12 @@ fn chat_navigation_wraps_and_shows_that_chats_terminal() {
     assert_eq!(h.chat_position(), 1);
     let text = screen(h.app.active_terminal().unwrap());
     assert!(!text.contains("NO CHAT UM"), "{text}");
-    // Depois do último chat a seleção dá a volta, passando pela sessão.
-    h.app.apply(Action::NextRow);
-    assert_eq!(h.app.selection(), Some(Selection::Session(SessionId(1))));
-    assert!(h.app.selected_chat().is_none());
+    // Depois do último chat a seleção dá a volta; o título da sessão, que
+    // está no caminho, não é selecionado.
     h.app.apply(Action::NextRow);
     assert_eq!(h.chat_position(), 0);
+    h.app.apply(Action::PrevRow);
+    assert_eq!(h.chat_position(), 1);
     assert!(
         !h.app.apply(Action::SelectRow(99)),
         "índice inválido é ignorado"
@@ -1312,7 +1312,7 @@ fn sessions_and_chats_survive_a_restart() {
         assert_eq!(chat_ids(&h.app), [1, 3]);
 
         // Usar o chat 1 por último faz dele o ponto de retorno.
-        h.select(Selection::Chat(ChatId(1)));
+        h.select(ChatId(1));
         std::thread::sleep(std::time::Duration::from_millis(5));
         h.open_agent();
         h.app.shutdown();
@@ -1344,7 +1344,7 @@ fn removing_a_chat_asks_first_and_ends_its_processes() {
     h.open_agent();
     h.app.apply(Action::FocusNavigation);
 
-    h.select(Selection::Chat(ChatId(1)));
+    h.select(ChatId(1));
     h.app.apply(Action::Remove);
     assert_eq!(
         *h.app.overlay(),
@@ -1372,20 +1372,22 @@ fn removing_a_chat_asks_first_and_ends_its_processes() {
     assert_eq!(h.app.notice().expect("aviso").level, NoticeLevel::Info);
     assert!(h.dir.is_dir(), "o diretório de trabalho não é tocado");
 
-    // Sem chats, a seleção fica na sessão — que continua existindo.
+    // O último dá lugar a um vazio: a sessão continua ao alcance.
     h.app.apply(Action::Remove);
     h.app.apply(Action::OverlayAccept);
-    assert!(h.app.chats().is_empty());
-    assert_eq!(h.app.selection(), Some(Selection::Session(SessionId(1))));
+    assert_eq!(chat_ids(&h.app), [3]);
+    assert_eq!(h.chat().session(), SessionId(1));
+    assert_eq!(h.chat().work_dir(), h.dir);
+    assert!(h.chat().has_auto_name() && h.app.tabs().is_empty());
     assert_eq!(h.app.mode(), Mode::Navigation);
     wait_until("nenhum processo restante", || h.app.running_count() == 0);
 }
 
 #[test]
-fn a_session_row_has_no_prompt_and_no_terminal() {
+fn without_any_chat_there_is_no_prompt_and_no_terminal() {
     let mut h = Harness::new();
-    h.app.apply(Action::PrevRow);
-    assert_eq!(h.app.selection(), Some(Selection::Session(SessionId(1))));
+    h.remove_session();
+    assert_eq!(h.app.selection(), None);
     assert!(h.app.draft().is_none());
     assert!(h.app.tabs().is_empty());
 
@@ -1396,23 +1398,106 @@ fn a_session_row_has_no_prompt_and_no_terminal() {
     assert_eq!(*h.app.overlay(), Overlay::None);
     assert!(h.app.open_command("true").is_err());
 
-    // Enter leva ao primeiro chat da sessão.
+    // Enter oferece criar uma sessão, que já vem com um chat.
     h.app.apply(Action::FocusTerminal);
-    assert_eq!(h.chat().id(), 1);
+    h.type_form("Nova");
+    h.accept_form();
+    h.accept_form();
+    assert_eq!(h.chat().id(), 2);
+}
+
+#[test]
+fn only_chats_are_selected_and_capital_keys_act_on_their_session() {
+    let mut h = Harness::new();
+    let other = std::fs::canonicalize(temp_dir("app-so-chats")).unwrap();
+    h.command("/create-session Loja");
+    h.type_form(&other.display().to_string());
+    h.accept_form();
+    h.new_chat();
+    let (first, second) = (SessionId(1), SessionId(2));
+    assert_eq!(chat_ids(&h.app), [1, 2, 3]);
+
+    // As setas passam pelos três chats e nunca param em um título.
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        h.next_chat();
+        seen.push(h.chat().id().0);
+    }
+    assert_eq!(seen, [1, 2, 3, 1]);
+
+    // Um clique no título vai ao primeiro chat da sessão; no da sessão em
+    // que já se está, nada muda.
+    h.select_session(second);
+    assert_eq!(h.chat().id(), 2);
+    h.next_chat();
+    h.select_session(second);
+    assert_eq!(h.chat().id(), 3);
+
+    // `d` é do chat; `D` e `R`, da sessão dele.
+    h.app.apply(Action::Remove);
+    assert_eq!(
+        *h.app.overlay(),
+        Overlay::Confirm(Confirm::RemoveChat(ChatId(3)))
+    );
+    h.app.apply(Action::OverlayCancel);
+    h.app.apply(Action::RenameSession);
+    h.type_form(" virtual");
+    h.accept_form();
+    assert_eq!(h.app.session(second).unwrap().name, "Loja virtual");
+    h.remove_session();
+    assert_eq!(chat_ids(&h.app), [1]);
+    assert_eq!(h.app.selected_session().unwrap().id, first);
+
+    // Uma conversa solta não é de sessão nenhuma.
+    h.command("/new-conversation");
+    for (action, said) in [
+        (Action::RenameSession, "não têm sessão a renomear"),
+        (Action::RemoveSession, "não têm sessão a remover"),
+    ] {
+        h.app.apply(action);
+        assert_eq!(*h.app.overlay(), Overlay::None);
+        let text = &h.app.notice().expect("aviso").text;
+        assert!(text.contains(said), "{text}");
+    }
+}
+
+#[test]
+fn a_session_left_without_chats_by_an_older_version_gets_one() {
+    let database = temp_dir("app-sem-chats").join("clt.db");
+    let dir = std::fs::canonicalize(temp_dir("app-sem-chats-projeto")).unwrap();
+    let other = std::fs::canonicalize(temp_dir("app-sem-chats-outro")).unwrap();
+    {
+        let mut store = Store::open(&database).expect("abrir o banco");
+        for (name, dir) in [("Um", &dir), ("Dois", &other)] {
+            store
+                .create_session(name, dir, clt::sessions::Timestamp(1))
+                .unwrap();
+        }
+    }
+    let h = Harness::start(Store::open(&database).unwrap(), Some(&dir));
+    assert_eq!(h.chat().session(), SessionId(1));
+    let dirs: Vec<&Path> = h.app.chats().iter().map(Chat::work_dir).collect();
+    assert_eq!(dirs, [dir.as_path(), other.as_path()]);
 }
 
 #[test]
 fn opening_from_the_command_line_creates_the_chat_it_needs() {
     let mut h = Harness::new();
+    let dir = std::fs::canonicalize(temp_dir("app-linha-de-comando")).unwrap();
+    h.command("/create-session Outra");
+    h.type_form(&dir.display().to_string());
+    h.accept_form();
+    h.select(ChatId(1));
     h.app.apply(Action::Remove);
     h.app.apply(Action::OverlayAccept);
-    assert!(h.app.selected_chat().is_none());
+    h.select(ChatId(2));
 
-    h.app.ensure_chat().expect("criar o chat");
-    assert_eq!(h.chat().id(), 2);
+    // O selecionado trabalha em outro lugar: vale o do diretório de partida.
+    h.app.ensure_chat().expect("achar o chat");
+    assert_eq!(h.chat().id(), 3);
     assert_eq!(h.chat().work_dir(), h.dir);
     h.app.ensure_chat().expect("já existe");
-    assert_eq!(chat_ids(&h.app), [2]);
+    assert_eq!(chat_ids(&h.app), [2, 3]);
     h.open_agent();
 }
 
@@ -1779,11 +1864,13 @@ fn sessions_are_created_renamed_and_removed() {
     h.accept_form();
     assert_eq!(*h.app.overlay(), Overlay::None);
     assert_eq!(h.app.sessions().len(), 2);
-    assert_eq!(h.app.selection(), Some(Selection::Session(SessionId(2))));
     let session = h.app.selected_session().unwrap();
+    assert_eq!(session.id, SessionId(2));
     assert_eq!(session.name, "Loja");
     assert_eq!(session.project_dir, other);
-    assert_eq!(h.app.chats_of(SessionId(2)).count(), 0);
+    // Já vem com um chat, no diretório dela.
+    assert_eq!(h.chat().id(), 2);
+    assert_eq!(h.chat().work_dir(), other);
 
     // A mesma sessão — mesmo nome, mesmo diretório — não é criada de novo.
     h.app.apply(Action::NewSession);
@@ -1799,44 +1886,34 @@ fn sessions_are_created_renamed_and_removed() {
     h.app.apply(Action::OverlayCancel);
     assert_eq!(h.app.sessions().len(), 2);
 
-    // Enter em uma sessão sem chats oferece criar o primeiro.
-    h.app.apply(Action::FocusTerminal);
-    h.type_form("Carrinho");
-    h.accept_form();
-    assert_eq!(h.chat().id(), 2);
-    assert_eq!(h.chat().session(), SessionId(2));
-    assert_eq!(h.chat().work_dir(), other);
     h.open_agent();
     let pid = h.app.active_terminal().unwrap().pid().expect("pid");
     h.app.apply(Action::FocusNavigation);
 
-    h.select(Selection::Session(SessionId(2)));
-    h.app.apply(Action::Rename);
+    h.app.apply(Action::RenameSession);
     h.type_form(" virtual");
     h.accept_form();
     assert_eq!(h.app.session(SessionId(2)).unwrap().name, "Loja virtual");
 
     // Remover a sessão leva junto os chats e os processos dela — e só.
-    h.app.apply(Action::Remove);
+    h.app.apply(Action::RemoveSession);
     assert_eq!(
         *h.app.overlay(),
         Overlay::Confirm(Confirm::RemoveSession(SessionId(2)))
     );
     h.app.apply(Action::OverlayCancel);
     assert_eq!(h.app.sessions().len(), 2);
-    h.app.apply(Action::Remove);
-    h.app.apply(Action::OverlayAccept);
+    h.remove_session();
     assert_eq!(h.app.sessions().len(), 1);
     assert_eq!(chat_ids(&h.app), [1]);
-    assert_eq!(h.app.selection(), Some(Selection::Session(SessionId(1))));
+    assert_eq!(h.chat().id(), 1);
     wait_until("processo da sessão removida encerrado", || {
         !process_alive(pid)
     });
     assert!(other.is_dir(), "o diretório do projeto não é tocado");
 
     // Sem nenhuma sessão a aplicação continua de pé, à espera de uma nova.
-    h.app.apply(Action::Remove);
-    h.app.apply(Action::OverlayAccept);
+    h.remove_session();
     assert!(h.app.sessions().is_empty());
     assert_eq!(h.app.selection(), None);
     assert!(h.app.rows().is_empty());
@@ -1870,7 +1947,7 @@ fn a_session_without_a_directory_is_created_where_clt_was_opened() {
             (SessionId(2), "Scalare")
         );
         assert_eq!(session.project_dir, dir);
-        assert_eq!(h.app.selection(), Some(Selection::Session(SessionId(2))));
+        assert_eq!(h.chat().id(), 2);
 
         // Pela tecla, com o nome digitado e dois Enter, é o mesmo.
         h.app.apply(Action::NewSession);
@@ -1885,13 +1962,13 @@ fn a_session_without_a_directory_is_created_where_clt_was_opened() {
         );
 
         // Um chat da sessão nova trabalha nesse diretório.
-        h.select(Selection::Session(SessionId(2)));
+        h.select_session(SessionId(2));
         h.app.apply(Action::NewChat);
         h.type_form("Relatório");
         h.accept_form();
         assert_eq!(h.chat().session(), SessionId(2));
         assert_eq!(h.chat().work_dir(), dir);
-        assert_eq!(chat_ids(&h.app), [1, 2]);
+        assert_eq!(chat_ids(&h.app), [1, 2, 3, 4]);
     }
     {
         // Ao abrir de novo no mesmo diretório, com três sessões nele, vale a
@@ -1902,9 +1979,7 @@ fn a_session_without_a_directory_is_created_where_clt_was_opened() {
         assert_eq!(h.chat().name(), "Relatório");
 
         // Remover uma delas não toca as outras, que continuam no diretório.
-        h.select(Selection::Session(SessionId(2)));
-        h.app.apply(Action::Remove);
-        h.app.apply(Action::OverlayAccept);
+        h.remove_session();
         let left: Vec<(SessionId, PathBuf)> = h
             .app
             .sessions()
@@ -1915,7 +1990,7 @@ fn a_session_without_a_directory_is_created_where_clt_was_opened() {
             left,
             [(SessionId(1), dir.clone()), (SessionId(3), dir.clone())]
         );
-        assert_eq!(chat_ids(&h.app), [1]);
+        assert_eq!(chat_ids(&h.app), [1, 3]);
         assert!(dir.is_dir(), "o diretório do projeto não é tocado");
     }
     {
@@ -3026,15 +3101,6 @@ fn chats_are_created_and_removed_by_command() {
     assert_eq!(h.refusal(), "número: \"dois\" não é o número de um chat");
     h.app.apply(Action::OverlayCancel);
 
-    // Com a sessão selecionada (e não um chat), falta dizer qual.
-    let session = h.app.sessions()[0].id;
-    h.select(Selection::Session(session));
-    h.command("/remove-chat");
-    assert_eq!(
-        h.refusal(),
-        "nenhum chat selecionado: /remove-chat <número>"
-    );
-    h.app.apply(Action::OverlayCancel);
     // Um nome inválido não cria nada.
     h.command("/create-chat    ");
     assert!(
@@ -3043,6 +3109,14 @@ fn chats_are_created_and_removed_by_command() {
     );
     h.app.apply(Action::OverlayCancel);
     assert_eq!(h.app.chats().len(), 3);
+    // Sem chat nenhum, falta dizer qual.
+    h.remove_session();
+    h.command("/remove-chat");
+    assert_eq!(
+        h.refusal(),
+        "nenhum chat selecionado: /remove-chat <número>"
+    );
+    h.app.apply(Action::OverlayCancel);
 }
 
 #[test]
@@ -3160,8 +3234,7 @@ fn renaming_a_chat_pins_its_name_until_it_is_cleared() {
     assert_eq!(h.refusal(), "o nome pode ter no máximo 60 caracteres");
     h.app.apply(Action::OverlayCancel);
     assert_eq!(h.chat().name(), "Novo chat");
-    let session = h.app.sessions()[0].id;
-    h.select(Selection::Session(session));
+    h.remove_session();
     h.command("/rename-chat Outro");
     assert_eq!(h.refusal(), "/rename-chat requer um chat selecionado");
     h.app.apply(Action::OverlayCancel);
@@ -3211,13 +3284,13 @@ fn automatic_names_are_saved_and_keep_following_the_tab_after_a_restart() {
     // Depois de reiniciar, o chat continua acompanhando a primeira aba, e o
     // nome escolhido continua fixo.
     let mut h = Harness::start(Store::open(&path).unwrap(), Some(&project));
-    h.select(Selection::Chat(ChatId(1)));
+    h.select(ChatId(1));
     assert!(h.chat().has_auto_name());
     assert_eq!(h.chat().name(), "Assunto final");
     h.open_agent();
     h.set_title("Depois do reinício");
     assert_eq!(h.chat().name(), "Depois do reinício");
-    h.select(Selection::Chat(ChatId(2)));
+    h.select(ChatId(2));
     h.open_agent();
     h.set_title("Não muda");
     assert_eq!(h.chat().name(), "Fixo");
@@ -3305,7 +3378,7 @@ fn sessions_are_created_and_removed_by_command() {
     assert!(other.is_dir(), "o diretório do projeto fica como está");
 
     // Sem o nome, a sessão selecionada (ou a do chat selecionado).
-    h.select(Selection::Session(first.id));
+    h.select_session(first.id);
     h.command("/remove-session");
     assert_eq!(
         *h.app.overlay(),
@@ -3603,9 +3676,7 @@ fn help_lists_the_library_and_details_a_command() {
         lines[0],
         "/help [comando] | Lista os comandos ou detalha um"
     );
-    assert!(
-        lines.contains(&"/create-chat [nome] | Cria um chat na sessão selecionada".to_string())
-    );
+    assert!(lines.contains(&"/create-chat [nome] | Cria um chat na sessão atual".to_string()));
     assert!(
         lines.contains(&"/add-agent [perfil] | Abre um agente no chat selecionado".to_string())
     );
@@ -3692,7 +3763,7 @@ fn help_lists_the_library_and_details_a_command() {
             "",
             "ação | init, add, search, cite, consolidate; sem ela, mostra tudo",
             "texto | a nota (add), os termos (search) ou o número (cite)",
-            "contexto | requer uma sessão selecionada",
+            "contexto | requer uma sessão",
         ]
     );
     h.app.apply(Action::OverlayCancel);
@@ -3766,8 +3837,7 @@ fn the_agent_list_shows_what_is_open_and_which_profiles_exist() {
 #[test]
 fn a_command_that_needs_another_selection_says_so() {
     let mut h = Harness::new();
-    let session = h.app.sessions()[0].id;
-    h.select(Selection::Session(session));
+    h.remove_session();
     for (line, expected) in [
         ("/add-agent Codex", "/add-agent requer um chat selecionado"),
         (
@@ -3796,9 +3866,9 @@ fn a_command_that_needs_another_selection_says_so() {
     assert!(view.items[0].muted);
     assert_eq!(view.hint, "Agora não: requer um chat selecionado.");
     h.app.apply(Action::OverlayCancel);
-    // Criar um chat só precisa da sessão.
     h.command("/create-chat Outro");
-    assert_eq!(h.chat().name(), "Outro");
+    assert_eq!(h.refusal(), "/create-chat requer uma sessão");
+    h.app.apply(Action::OverlayCancel);
 
     // Linhas malformadas são recusadas sem executar nada.
     for (line, expected) in [
@@ -3846,7 +3916,7 @@ fn a_slash_in_an_empty_prompt_opens_the_library() {
     assert_eq!(h.app.mode(), Mode::Input);
 
     // O comando fica no histórico do chat em que foi escrito.
-    h.select(Selection::Chat(ChatId(1)));
+    h.select(ChatId(1));
     h.app.apply(Action::FocusInput);
     assert!(h.edit(EditOp::Up));
     assert_eq!(h.draft().text(), "/create-chat Pelo prompt");
@@ -3854,7 +3924,7 @@ fn a_slash_in_an_empty_prompt_opens_the_library() {
     assert!(h.app.apply(Action::SubmitPrompt));
     assert_eq!(h.app.chats().len(), 3);
     assert_eq!(h.chat().id(), ChatId(3));
-    h.select(Selection::Chat(ChatId(1)));
+    h.select(ChatId(1));
     assert!(h.draft().is_empty());
     assert!(!screen(h.app.active_terminal().unwrap()).contains("ENVIADO"));
 
@@ -6330,7 +6400,7 @@ fn removing_a_chat_takes_its_saved_tabs_and_history_with_it() {
     assert_ne!(first, second);
 
     let mut h = h.restart();
-    h.select(Selection::Chat(first));
+    h.select(first);
     assert_eq!(h.app.tabs().len(), 1);
     h.command(&format!("/remove-chat {}", first.0));
     h.app.apply(Action::OverlayAccept);
@@ -7524,7 +7594,7 @@ fn a_citation_never_points_to_the_memory_of_another_project() {
     h.type_form(&other.display().to_string());
     h.accept_form();
     let second = h.app.sessions()[1].id;
-    h.select(Selection::Session(second));
+    assert_eq!(h.app.selected_session().unwrap().id, second);
     // O resultado 1 é da memória do primeiro projeto: aqui ele apontaria
     // para outro arquivo.
     h.command("/memory cite 1");
@@ -7540,8 +7610,8 @@ fn a_citation_never_points_to_the_memory_of_another_project() {
     h.app.apply(Action::OverlayCancel);
 
     // De volta à primeira sessão, a referência vale.
-    h.select(Selection::Session(first));
-    h.select(Selection::Chat(chat));
+    h.select_session(first);
+    h.select(chat);
     h.command("/memory cite 1");
     assert_eq!(
         h.draft().text(),
@@ -8130,12 +8200,11 @@ fn removing_a_chat_or_a_session_leaves_the_memory_alone() {
             )
         })
         .collect();
-    let session = h.app.sessions()[0].id;
     // O chat sai, com o histórico dele.
     h.send_prompt("um prompt deste chat");
     h.command("/remove-chat");
     h.app.apply(Action::OverlayAccept);
-    assert!(h.app.chats().is_empty());
+    assert!(h.app.chats().iter().all(|chat| chat.id() != ChatId(1)));
     for (name, text) in &before {
         assert_eq!(
             &std::fs::read_to_string(h.memory_dir().join(name)).unwrap(),
@@ -8143,7 +8212,6 @@ fn removing_a_chat_or_a_session_leaves_the_memory_alone() {
         );
     }
     // A sessão sai também.
-    h.select(Selection::Session(session));
     h.command("/remove-session");
     h.app.apply(Action::OverlayAccept);
     assert!(h.app.sessions().is_empty());
@@ -8212,7 +8280,7 @@ fn a_chat_in_a_worktree_is_pointed_to_the_memory_of_the_project() {
 
     // A mesma busca, citada do chat que trabalha no diretório do projeto: o
     // caminho é escrito para quem vai ler, na hora de citar.
-    h.select(Selection::Chat(in_project));
+    h.select(in_project);
     h.command("/memory cite 1");
     assert_eq!(
         h.draft().text(),
@@ -9062,7 +9130,6 @@ fn looking_at_an_agent_that_reported_an_error_does_not_put_it_at_rest() {
          [[task]]\nid = \"b\"\nprofile = \"Dev\"\nneeds = [\"a\"]\nprompt = \"Continue.\"\n",
     );
     let chat = h.chat().id();
-    let session = h.app.selected_session().expect("uma sessão").id;
     h.run_plan();
     h.wait_task(chat, "a", "espera você — o agente informou um erro");
     assert_eq!(h.app.team_alert(), Some("plano espera você"));
@@ -9073,8 +9140,8 @@ fn looking_at_an_agent_that_reported_an_error_does_not_put_it_at_rest() {
     // marca de erro sai da aba, e o agente passa a "ocioso"…
     let shown = |h: &Harness| h.app.tab_state(&h.chat().tabs()[0]);
     assert_eq!(shown(&h), AgentState::Error);
-    h.select(Selection::Session(session));
-    h.select(Selection::Chat(chat));
+    h.new_chat();
+    h.select(chat);
     assert_eq!(shown(&h), AgentState::Idle, "o erro foi visto");
 
     // …mas olhar não é o agente parar: a tarefa não é dada por concluída
@@ -11083,7 +11150,7 @@ fn a_new_project_asks_about_the_team_only_with_two_agents() {
     h.create_project("A", &dir);
     assert_eq!(*h.app.overlay(), Overlay::None);
 
-    h.select(Selection::Chat(first));
+    h.select(first);
     h.fake_profile("Dois", &fake);
     h.create_project("B", &dir);
     let session = h.app.selected_session().expect("a sessão nova").id;
@@ -11441,7 +11508,7 @@ fn a_chat_can_leave_the_team_alone() {
     h.app.apply(Action::FocusNavigation);
     h.new_chat();
     assert!(h.app.chat_has_team(h.chat().id()));
-    h.select(Selection::Chat(chat));
+    h.select(chat);
     h.command("/team chat-on");
     assert!(h.app.chat_has_team(chat));
 }
@@ -11492,7 +11559,7 @@ fn the_team_comes_back_paused_and_continues_when_asked() {
     h.app.shutdown();
     drop(h);
     let mut h = Harness::chat_team_at(db, dir);
-    h.select(Selection::Chat(chat));
+    h.select(chat);
     // Reabrir não faz ninguém trabalhar.
     assert_eq!(h.app.team_alert(), Some("equipe espera você"));
     let backend = h.tab_called("Backend").expect("a aba");
