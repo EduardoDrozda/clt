@@ -1,0 +1,45 @@
+# Publica uma versão do CLT: a cada tag `v*`, compila o binário para Linux
+# (x86_64 e aarch64) e o anexa à versão no GitHub, com a soma SHA-256 que o
+# install.sh confere antes de instalar.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # A imagem mais antiga disponível: o binário roda em sistemas com
+          # a biblioteca C dela ou mais nova.
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust estável
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Compilar
+        run: cargo build --release --locked
+      - name: Empacotar
+        run: |
+          asset=clt-${{ matrix.arch }}-unknown-linux-gnu.tar.gz
+          tar -czf "$asset" -C target/release clt
+          sha256sum "$asset" > "$asset.sha256"
+      - name: Anexar à versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          asset=clt-${{ matrix.arch }}-unknown-linux-gnu.tar.gz
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes || true
+          gh release upload "$TAG" "$asset" "$asset.sha256" --clobber

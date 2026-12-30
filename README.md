@@ -34,14 +34,21 @@ situação de cada fase está no [roadmap](docs/ROADMAP.md).
 
 ## Instalação
 
-Precisa de Linux (ou WSL2), do Rust 1.89 ou mais recente e de um compilador
-C (`sudo apt install build-essential` no Ubuntu).
+Em Linux (ou WSL2), uma linha baixa o binário pronto e o instala em
+`~/.local/bin/clt`, sem `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/EduardoDrozda/clt/main/install.sh | sh
+clt                   # abre no diretório atual
+```
+
+Ou, a partir do código (precisa do Rust 1.89 ou mais recente e de um
+compilador C — `sudo apt install build-essential` no Ubuntu):
 
 ```sh
 git clone https://github.com/EduardoDrozda/clt.git
 cd clt
 ./install.sh          # compila e instala em ~/.local/bin/clt, sem sudo
-clt                   # abre no diretório atual
 ```
 
 `./install.sh` de novo atualiza; `./install.sh --uninstall` remove o
@@ -244,9 +251,27 @@ cargo build --release
 ./install.sh --uninstall        # remove o binário instalado (os dados ficam)
 ```
 
-O instalador compila o CLT nesta máquina — precisa do Rust e de um
-compilador C, como em [Desenvolvimento](#desenvolvimento) — e copia o
-binário. Rodar de novo atualiza. Ele não usa `sudo` e não altera o `PATH`
+Sem clonar o repositório, o mesmo instalador vem pela internet e baixa o
+binário pronto da versão publicada:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/EduardoDrozda/clt/main/install.sh | sh
+curl -fsSL …/install.sh | sh -s -- --prefix /opt/clt     # outro lugar
+curl -fsSL …/install.sh | sh -s -- --version v0.1.0      # uma versão específica
+curl -fsSL …/install.sh | sh -s -- --from-source         # baixa o código e compila
+curl -fsSL …/install.sh | sh -s -- --uninstall           # remove o binário
+```
+
+Há binário para Linux em x86_64 e aarch64. Antes de instalar, o instalador
+confere a soma SHA-256 publicada junto com o binário e testa se ele roda
+nesta máquina; se a soma não confere, nada é instalado. Sem binário que
+sirva (outra arquitetura, sistema antigo, versão ainda não publicada), ele
+avisa, baixa o código e compila — o que pede `git`, Rust e um compilador C
+([ADR-126](docs/DECISIONS.md#adr-126)).
+
+De dentro do repositório, o instalador compila o CLT nesta máquina —
+precisa do Rust e de um compilador C, como em
+[Desenvolvimento](#desenvolvimento) — e copia o binário. Rodar de novo atualiza. Ele não usa `sudo` e não altera o `PATH`
 nem os arquivos do seu shell: se a pasta do binário não estiver no `PATH`,
 ele diz qual linha acrescentar. Os dados do CLT (`~/.clt`) e as pastas
 `.clt/` dos projetos não são tocados, nem ao desinstalar.

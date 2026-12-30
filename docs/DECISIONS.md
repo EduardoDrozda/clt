@@ -6101,3 +6101,42 @@ relatou isso em 2026-12-29.
 **Limites.** O SDK marca `get_usage` como experimental: se o formato mudar,
 a leitura volta a N/D com o motivo. Conferido com o `claude` real desta
 máquina (plano e dois limites lidos, sem prompt).
+
+---
+
+<a id="adr-126"></a>
+## ADR-126 — Instalação por `curl … | sh`, com binário pronto
+
+**Contexto.** O instalador da [ADR-105](#adr-105) só compilava a partir de
+um clone. Pedido do usuário em 2026-12-29: instalar como outros programas,
+com uma linha de `curl` que puxa o `install.sh`; entre clonar e compilar ou
+baixar o binário pronto, escolheu o binário pronto.
+
+**Decisão.**
+
+- **Um instalador, dois caminhos.** Executado como arquivo dentro do
+  repositório, compila como antes. Recebido pela entrada (`curl … | sh`),
+  ou com `--version`, baixa o binário da versão publicada no GitHub
+  (`releases/latest/download`, ou a versão pedida).
+- **Nada é instalado sem conferir.** O pacote vem com um arquivo `.sha256`;
+  a soma é conferida com `sha256sum`. Soma ausente ou diferente: erro, e
+  nada é instalado. Depois, o binário precisa responder a `--version`
+  nesta máquina.
+- **Sem binário que sirva** (arquitetura sem pacote, versão ainda não
+  publicada, binário que não roda aqui), o instalador avisa, baixa o
+  código com `git` e compila. `--from-source` pede isso de saída. Uma soma
+  errada nunca cai nesse caminho: é erro.
+- **Publicação por tag.** `.github/workflows/release.yml`: a cada tag `v*`,
+  compila em Ubuntu 22.04 para x86_64 e aarch64, empacota
+  `clt-<arquitetura>-unknown-linux-gnu.tar.gz` com a soma e anexa à versão.
+- **O resto não muda:** sem `sudo`, sem tocar no `PATH`, nos arquivos do
+  shell ou nos dados do CLT; a troca do binário continua sendo por `mv`.
+  A pasta temporária do download é apagada ao sair.
+- `CLT_INSTALL_SITE` troca o endereço de onde baixar; é o que os testes
+  usam, com uma pasta local, para nunca irem à internet.
+
+**Limites.** O binário é ligado à biblioteca C do sistema: roda em Linux
+com a do Ubuntu 22.04 ou mais nova; não há binário estático. A soma vem do
+mesmo lugar que o binário: protege contra download corrompido, não contra
+uma versão adulterada na origem. O fluxo de publicação não foi executado
+até esta decisão ser escrita.

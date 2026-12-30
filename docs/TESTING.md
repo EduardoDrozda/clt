@@ -205,6 +205,13 @@ Com o uso do Claude Code lido do próprio `claude`
 `claude` simulado: plano, limites e uso extra sem adaptador; um login que
 não é de assinatura não é lido.
 
+Com a instalação por `curl … | sh` ([ADR-126](DECISIONS.md#adr-126)):
+**909 ao todo**. Do instalador, recebido pela entrada e com uma pasta local
+no lugar do GitHub: baixa e instala o binário publicado (a última versão e
+uma específica), sem compilar; soma errada ou ausente não instala nada; sem
+binário, baixa o código e compila; `--from-source`; versões malformadas são
+recusadas.
+
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como
   veio;

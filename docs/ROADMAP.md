@@ -1056,9 +1056,11 @@ Pequenas, registradas para não se perderem:
 - Orquestração (Fase 10): o alerta do plano no cabeçalho não diz de qual
   chat é; `▲ plano espera você` não leva à aba com uma tecla, como a tecla
   `a` faz com quem pede aprovação — o caminho é `/team`.
-- Instalador: só compila a partir de um clone do repositório — não há
-  binário pronto, nem instalação por `curl … | sh`; não instala o Rust nem
-  o compilador C (diz o que falta); só foi executado nesta máquina (Ubuntu
+- Instalador: a instalação por `curl … | sh`, com binário pronto, veio
+  depois ([ADR-126](DECISIONS.md#adr-126)); os binários são só para Linux
+  com a biblioteca C do Ubuntu 22.04 ou mais nova (não há binário
+  estático), e o fluxo de publicação ainda não rodou de verdade; não
+  instala o Rust nem o compilador C (diz o que falta); só foi executado nesta máquina (Ubuntu
   26.04 no WSL2, com `dash` como `/bin/sh`); a primeira compilação do zero
   por ele não foi cronometrada ([ADR-105](DECISIONS.md#adr-105)).
 - Limpeza: o mecanismo de "comando de fase futura"

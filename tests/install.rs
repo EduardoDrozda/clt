@@ -20,6 +20,9 @@ const TOOLS: [&str; 10] = [
     "cat", "chmod", "cp", "dirname", "grep", "mkdir", "mv", "rm", "sed", "uname",
 ];
 
+/// O que só a instalação pela internet usa.
+const NET_TOOLS: [&str; 6] = ["curl", "git", "gzip", "mktemp", "sha256sum", "tar"];
+
 const FAKE_CARGO: &str = r#"#!/bin/sh
 # cargo falso: grava o que recebeu e "compila" um clt de mentira.
 printf '%s\n' "$PWD" > "$FAKE_LOG.cwd"
@@ -130,6 +133,90 @@ impl Rig {
 
     fn run(&self, args: &[&str]) -> Out {
         self.run_env(args, &[])
+    }
+
+    /// Roda o instalador como `curl … | sh -s -- <args>`: o script chega
+    /// pela entrada, sem arquivo nem repositório por perto. O `PATH` ganha
+    /// o que só esse caminho usa, e o endereço de onde baixar é uma pasta
+    /// do teste.
+    fn run_piped(&self, args: &[&str], site: &Path, env: &[(&str, &str)]) -> Out {
+        let extra = self.root.join("utilitarios-de-rede");
+        if !extra.exists() {
+            fs::create_dir_all(&extra).expect("pasta");
+            for tool in NET_TOOLS {
+                let real = ["/usr/bin", "/bin"]
+                    .iter()
+                    .map(|dir| Path::new(dir).join(tool))
+                    .find(|path| path.exists())
+                    .unwrap_or_else(|| panic!("{tool} não encontrado"));
+                symlink(real, extra.join(tool)).expect("link");
+            }
+        }
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("install.sh");
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-s")
+            .arg("--")
+            .args(args)
+            .stdin(fs::File::open(script).expect("abrir o instalador"))
+            .current_dir(&self.root)
+            .env_clear()
+            .env(
+                "PATH",
+                format!("{}:{}", self.tools.display(), extra.display()),
+            )
+            .env("HOME", &self.home)
+            .env("TMPDIR", &self.root)
+            .env("CARGO", &self.cargo)
+            .env("CARGO_TARGET_DIR", &self.target)
+            .env("FAKE_LOG", &self.log)
+            .env("CLT_INSTALL_SITE", format!("file://{}", site.display()));
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        let output = command.output().expect("executar o instalador");
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        Out {
+            code: output.status.code().expect("código de saída"),
+            text,
+        }
+    }
+
+    /// Publica, na pasta `site`, um pacote com um `clt` de mentira para
+    /// esta máquina, na versão `tag` (ou como a última). Devolve o caminho
+    /// do arquivo da soma.
+    fn publish(&self, site: &Path, tag: Option<&str>, says: &str) -> PathBuf {
+        let dir = match tag {
+            Some(tag) => site.join("releases").join("download").join(tag),
+            None => site.join("releases").join("latest").join("download"),
+        };
+        fs::create_dir_all(&dir).expect("pasta");
+        let stage = self.root.join("pacote");
+        fs::create_dir_all(&stage).expect("pasta");
+        executable(
+            &stage.join("clt"),
+            &format!("#!/bin/sh\necho \"clt {says}\"\n"),
+        );
+        let asset = format!("clt-{}-unknown-linux-gnu.tar.gz", std::env::consts::ARCH);
+        let packed = Command::new("tar")
+            .args(["-czf"])
+            .arg(dir.join(&asset))
+            .arg("-C")
+            .arg(&stage)
+            .arg("clt")
+            .status()
+            .expect("tar");
+        assert!(packed.success());
+        let sum = Command::new("sha256sum")
+            .arg(dir.join(&asset))
+            .output()
+            .expect("sha256sum");
+        let sum_file = dir.join(format!("{asset}.sha256"));
+        let hex = String::from_utf8_lossy(&sum.stdout);
+        let hex = hex.split_whitespace().next().expect("soma");
+        fs::write(&sum_file, format!("{hex}  {asset}\n")).expect("gravar");
+        sum_file
     }
 
     /// Os argumentos de cada chamada do `cargo` falso.
@@ -466,4 +553,143 @@ fn uninstalling_removes_the_binary_and_nothing_else() {
 
     // Desinstalar não compila nada: o cargo só foi chamado na instalação.
     assert_eq!(rig.cargo_calls().len(), 1);
+}
+
+// -- pela internet, sem clonar ----------------------------------------------------
+
+#[test]
+fn piped_from_the_internet_it_downloads_the_published_binary() {
+    let rig = Rig::new("inst-baixar");
+    let site = rig.root.join("site");
+    rig.publish(&site, None, "2.0.0");
+    let out = rig.run_piped(&["--prefix", rig.prefix_str()], &site, &[]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        out.text.contains("Baixando o CLT (última versão"),
+        "{}",
+        out.text
+    );
+    assert!(out.text.contains("(clt 2.0.0)"), "{}", out.text);
+    assert!(read(&rig.dest()).contains("clt 2.0.0"));
+    // Nada foi compilado, e a pasta de trabalho não ficou para trás.
+    assert!(rig.cargo_calls().is_empty());
+    let left: Vec<_> = fs::read_dir(&rig.root)
+        .expect("listar")
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("clt-install.")
+        })
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // Uma versão específica vem da pasta dela.
+    rig.publish(&site, Some("v1.5.0"), "1.5.0");
+    let out = rig.run_piped(
+        &["--prefix", rig.prefix_str(), "--version", "v1.5.0"],
+        &site,
+        &[],
+    );
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(read(&rig.dest()).contains("clt 1.5.0"));
+
+    // O que não tem cara de versão é recusado antes de qualquer coisa.
+    for bad in ["1.5.0", "v1/../x", "v1;rm"] {
+        let out = rig.run_piped(&["--version", bad], &site, &[]);
+        assert_eq!(out.code, 2, "{bad}: {}", out.text);
+        assert!(out.text.contains("versão inválida"), "{}", out.text);
+    }
+}
+
+#[test]
+fn a_binary_that_does_not_match_its_sum_is_not_installed() {
+    let rig = Rig::new("inst-soma");
+    let site = rig.root.join("site");
+    let sum = rig.publish(&site, None, "2.0.0");
+    fs::write(&sum, format!("{}  x\n", "0".repeat(64))).expect("gravar");
+    let out = rig.run_piped(&["--prefix", rig.prefix_str()], &site, &[]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(
+        out.text.contains("SHA-256 do binário baixado não confere"),
+        "{}",
+        out.text
+    );
+    assert!(!rig.prefix.exists());
+
+    // Sem a soma publicada, também não.
+    fs::remove_file(&sum).expect("apagar");
+    let out = rig.run_piped(&["--prefix", rig.prefix_str()], &site, &[]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains("mas não a soma SHA-256"), "{}", out.text);
+    assert!(!rig.prefix.exists());
+    assert!(rig.cargo_calls().is_empty());
+}
+
+#[test]
+fn without_a_binary_for_the_machine_it_downloads_the_code_and_builds() {
+    let rig = Rig::new("inst-codigo");
+    // O "site" é um repositório git com o Cargo.toml do CLT.
+    let site = rig.root.join("site");
+    fs::create_dir_all(&site).expect("pasta");
+    fs::write(
+        site.join("Cargo.toml"),
+        "[package]\nname = \"clt\"\nrust-version = \"1.89\"\n",
+    )
+    .expect("gravar");
+    let git = |args: &[&str]| {
+        let done = Command::new("git")
+            .args([
+                "-c",
+                "user.name=teste",
+                "-c",
+                "user.email=teste@example.com",
+            ])
+            .args([
+                "-c",
+                "init.defaultBranch=main",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(&site)
+            .output()
+            .expect("git");
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    };
+    git(&["init", "--quiet"]);
+    git(&["add", "Cargo.toml"]);
+    git(&["commit", "--quiet", "-m", "inicial"]);
+
+    // Nenhuma versão publicada: avisa, baixa o código e compila.
+    let out = rig.run_piped(&["--prefix", rig.prefix_str()], &site, &[]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        out.text.contains("Aviso: não foi possível baixar"),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text.contains("Baixando o código do CLT"),
+        "{}",
+        out.text
+    );
+    assert!(read(&rig.dest()).contains("clt 1.0.0"));
+    assert_eq!(rig.cargo_calls().len(), 1);
+
+    // A pedido, compila mesmo havendo binário pronto.
+    rig.publish(&site, None, "2.0.0");
+    let out = rig.run_piped(
+        &["--prefix", rig.prefix_str(), "--from-source"],
+        &site,
+        &[("FAKE_VERSION", "3.0.0")],
+    );
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(!out.text.contains("Baixando o CLT ("), "{}", out.text);
+    assert!(read(&rig.dest()).contains("clt 3.0.0"));
 }
