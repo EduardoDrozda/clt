@@ -6141,3 +6141,59 @@ mesmo lugar que o binário: protege contra download corrompido, não contra
 uma versão adulterada na origem. Conferido de verdade na `v0.1.0`: o fluxo
 publicou os dois pacotes, e o comando de `curl` instalou o binário de
 x86_64 em uma pasta isolada desta máquina; o de aarch64 não foi executado.
+
+---
+
+<a id="adr-127"></a>
+## ADR-127 — V2.5: a conversa de chat é guardada e volta; os limites vão para a barra
+
+**Contexto.** As abas de terminal já voltavam guardadas ao reabrir o CLT
+(Fase 8, [ADR-118](#adr-118)). As abas de chat, o padrão desde a
+[ADR-119](#adr-119), não eram nem registradas: fechar o CLT perdia a
+conversa da tela. E os limites das assinaturas só apareciam na janela
+`/usage`.
+
+**Decisão — conversas.**
+
+- **Uma aba de chat é registrada como qualquer execução** (tabela
+  `instances`), com o identificador que o agente deu à conversa, gravado
+  assim que chega.
+- **O CLT guarda a conversa como a mostrou** (esquema 8, tabela `talks`:
+  uma linha por execução, em JSON): falas, pensamentos, ferramentas com
+  saída e diff, pedidos de aprovação e avisos. É gravada quando a aba abre,
+  ao fim de cada turno e na saída do CLT — nunca a cada pedaço de texto.
+  Ficam as últimas 400 partes.
+- **Ao reabrir, a aba volta com a conversa na tela**, sem processo. O que
+  estava pela metade volta fechado: ferramenta em andamento como falha,
+  pedido sem resposta como retirado.
+- **Retomar é pedir ao agente a conversa pelo identificador**
+  (`session/load`, `thread/resume`, `claude --resume`), na mesma aba —
+  sozinha, quando a aba está à vista, como na ADR-118, ou com `Enter`. O
+  histórico que o agente repete ao abrir não é mostrado de novo: vale a
+  cópia do CLT, que é igual nos três agentes e tem os diffs e as
+  aprovações. O papel e as instruções do perfil não são reenviados, e o
+  modelo e o esforço ficam como a conversa os tinha.
+- **Sem identificador** (o agente não chegou a informá-lo), abre uma
+  conversa nova e o CLT diz, na conversa, que o que está acima não está no
+  contexto do agente.
+- **Fechar a aba apaga a cópia do CLT.** A conversa continua com o CLI,
+  como sempre.
+
+**Decisão — limites na barra de contexto.**
+
+- A barra de uma aba de chat ganha **`Uso:`** com até três limites da
+  assinatura daquele agente (`5h`, `sem`, e o semanal de um modelo), em
+  âmbar a partir de 80 % e vermelho a partir de 95 %.
+- **A leitura é a mesma do `/usage`** ([ADR-112](#adr-112),
+  [ADR-125](#adr-125)), sem prompt, em segundo plano. É pedida quando uma
+  conversa abre e ao fim de um turno, se a última tem mais de cinco
+  minutos — por acontecimento, nunca por relógio. Sem leitura, a barra não
+  mostra o campo.
+
+**Limites.** A conversa fica no banco do CLT em texto, como o histórico de
+prompts: o que uma ferramenta imprimiu vai junto. O tamanho do contexto e
+os tokens não são guardados (voltam quando o agente os informa). Se o
+agente não aceita mais o identificador, a aba mostra o erro e a conversa
+guardada fica só para leitura. A leitura dos limites consulta os três
+agentes de uma vez, não só o da aba. Tudo isto foi conferido com os
+agentes simulados (inclusive na tela); com os agentes reais, não.

@@ -4108,3 +4108,33 @@ fn the_chat_context_bar_says_the_model_the_effort_and_the_mode() {
     assert!(bar.contains("Modo: Somente leitura"), "{bar}");
     assert_no_white(&buffer, "barra do chat");
 }
+
+#[test]
+fn the_bar_of_a_chat_tab_shows_the_limits_of_the_subscription() {
+    let (mut app, mut events) = chat_app(160, 30);
+    // A conversa abriu: a leitura das assinaturas foi pedida, em segundo
+    // plano, e a barra ainda não tem o que mostrar.
+    let bar = |app: &App| {
+        let (buffer, state) = render(app, 160, 30);
+        assert_no_white(&buffer, "barra com limites");
+        region_text(&buffer, state.regions.context).join("")
+    };
+    assert!(!bar(&app).contains("Uso:"));
+    let deadline = std::time::Instant::now() + common::TIMEOUT;
+    while app.plan_limits(clt::agents::Provider::Codex).is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "leitura das assinaturas"
+        );
+        match events.queries.try_recv() {
+            Ok(done) => {
+                app.on_query(done);
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    }
+    // O agente fictício informa um limite semanal.
+    let text = bar(&app);
+    assert!(text.contains("Uso: sem "), "{text}");
+    assert!(text.contains('%'), "{text}");
+}

@@ -506,7 +506,13 @@ trás. Ao reabrir:
   por ele (`x` fecha a aba); se os argumentos do perfil já escolhem a
   conversa (`--continue`, `--resume`…), o CLI é aberto com eles, e o cartão
   avisa;
-- **`x`** fecha a aba guardada. A conversa continua com o CLI;
+- uma **aba de chat** volta com a **conversa na tela**, como o CLT a mostrou
+  da última vez (falas, ferramentas, diffs, aprovações), e é retomada ali
+  mesmo: o agente recebe o identificador da conversa e continua dela. Se o
+  agente não chegou a informar o identificador, abre uma conversa nova, e o
+  CLT diz que o que está acima não está no contexto dele;
+- **`x`** fecha a aba guardada. A conversa continua com o CLI; a cópia que o
+  CLT guardava de uma conversa de chat é apagada;
 - shells e abas de `--exec` não voltam;
 - o **rascunho** de cada chat volta para a área de entrada, e `↑` percorre
   os **prompts** enviados antes (os 200 mais recentes de cada chat);

@@ -172,6 +172,16 @@ impl App {
                         continue;
                     };
                     let terminal = self.manager.reserve();
+                    // Uma aba de chat volta com a conversa na tela.
+                    match self.store.talk(record.id) {
+                        Ok(Some(text)) => {
+                            let entries = super::talk::decode(&text).unwrap_or_default();
+                            self.talks
+                                .insert(terminal, super::talk::Talk::saved(entries));
+                        }
+                        Ok(None) => {}
+                        Err(error) => tracing::warn!(%error, "conversa guardada não lida"),
+                    }
                     chat.tabs.push(Tab::saved(terminal, record));
                     restored.tabs += 1;
                 }
@@ -358,10 +368,14 @@ impl App {
         if let Err(error) = self.store.close_instance(record, Timestamp::now()) {
             tracing::warn!(%error, "fechamento de aba não gravado");
         }
+        // Uma conversa de chat que o usuário fechou não fica guardada.
+        if let Err(error) = self.store.drop_talk(record) {
+            tracing::warn!(%error, "conversa da aba fechada não apagada");
+        }
     }
 
     /// Grava a ordem das abas guardáveis do chat na posição `at`.
-    fn save_arrangement(&mut self, at: usize) {
+    pub(super) fn save_arrangement(&mut self, at: usize) {
         let Some(chat) = self.chats.get(at) else {
             return;
         };
@@ -405,6 +419,10 @@ impl App {
     pub fn active_is_resumable(&self) -> bool {
         self.active_tab().is_some_and(|tab| {
             tab.saved.is_some()
+                || self
+                    .talks
+                    .get(&tab.terminal)
+                    .is_some_and(|talk| !talk.is_live())
                 || (tab.agent.is_some()
                     && self
                         .manager
@@ -519,6 +537,15 @@ impl App {
                 settings.provider.adapter().short_name(),
                 past.provider.adapter().short_name(),
             ));
+        }
+        // Uma aba de chat é retomada pelo protocolo, não pelo terminal.
+        if self
+            .chats
+            .get(index)
+            .and_then(|chat| chat.tabs.get(position))
+            .is_some_and(|tab| self.talks.contains_key(&tab.terminal))
+        {
+            return self.resume_talk(index, position, &profile, &past);
         }
         let env = settings.env_vars().unwrap_or_default();
         let data_dir = self.agent_data_dir(settings.provider, &env);
@@ -799,6 +826,7 @@ impl App {
     /// execução, a ordem das abas e os rascunhos. Vem antes de os processos
     /// serem encerrados, para o que cada CLI informou por último ser lido.
     pub(super) fn save_exit(&mut self) {
+        self.save_talks();
         let live: Vec<TerminalId> = self
             .chats
             .iter()
@@ -898,16 +926,16 @@ fn arrangement(chat: &Chat) -> (Vec<InstanceId>, Option<InstanceId>) {
 }
 
 /// O que se sabe da execução que uma aba teve, para retomar a conversa.
-struct Past {
-    record: Option<InstanceId>,
+pub(super) struct Past {
+    pub(super) record: Option<InstanceId>,
     /// A aba é guardada (não tem terminal).
     saved: bool,
     profile: ProfileId,
     profile_name: String,
     provider: Provider,
     label: String,
-    session: Option<String>,
-    session_whole: bool,
+    pub(super) session: Option<String>,
+    pub(super) session_whole: bool,
 }
 
 impl Past {

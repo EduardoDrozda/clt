@@ -10027,3 +10027,107 @@ fn a_saved_tab_waits_for_an_open_window_to_close_before_resuming() {
     h.wait_agent();
     assert!(!h.app.active_is_saved());
 }
+
+// -- conversas de chat guardadas (V2.5) -------------------------------------------
+
+impl Harness {
+    /// Como [`Self::with_chat_agents`], com o banco em um arquivo.
+    fn persistent_chat() -> Self {
+        let db = temp_dir("app-db").join("clt.db");
+        Self::build_at(
+            Store::open(&db).expect("abrir o banco"),
+            std::fs::canonicalize(temp_dir("app")).expect("caminho canônico"),
+            EngineConfig::default(),
+            Settings::default(),
+            temp_dir("app-home"),
+            Some(db),
+            common::fake_chat_path("app-chat").into_os_string(),
+        )
+    }
+
+    /// Fecha o CLT e abre outro sobre o mesmo banco, com os mesmos agentes.
+    fn restart_chat(mut self) -> Self {
+        let db = self.db.clone().expect("um banco em arquivo");
+        self.app.shutdown();
+        let (dir, home) = (self.dir.clone(), self.home.clone());
+        drop(self);
+        Self::build_at(
+            Store::open(&db).expect("reabrir o banco"),
+            dir,
+            EngineConfig::default(),
+            Settings::default(),
+            home,
+            Some(db),
+            common::fake_chat_path("app-chat").into_os_string(),
+        )
+    }
+}
+
+#[test]
+fn a_chat_conversation_comes_back_on_screen_and_is_resumed_in_its_tab() {
+    for provider in [Provider::Codex, Provider::Antigravity, Provider::Claude] {
+        let mut h = Harness::persistent_chat();
+        let id = h.open_chat_agent(provider, "Tech Lead");
+        h.send_prompt("oi");
+        h.wait_state(id, AgentState::Idle);
+        let said = h.entries();
+        assert_eq!(said.len(), 3, "{provider:?}: {said:?}");
+        let session = h.app.active_talk().expect("conversa").session.clone();
+        assert!(session.is_some(), "{provider:?}");
+
+        // Fechado e aberto de novo: a aba volta guardada, com a conversa na
+        // tela, e nenhum processo é iniciado.
+        let mut h = h.restart_chat();
+        let tab = h.app.active_tab().expect("a aba voltou");
+        assert_eq!(tab.label, "Tech Lead");
+        assert!(tab.saved.is_some());
+        let saved = tab.terminal;
+        let talk = h.app.active_talk().expect("a conversa voltou");
+        assert!(!talk.is_live());
+        assert_eq!(talk.entries, said, "{provider:?}");
+
+        // Retomada no lugar: o agente recebe o identificador da conversa, e
+        // o histórico que ele repete não aparece duas vezes.
+        h.app.apply(Action::FocusNavigation);
+        h.app.apply(Action::FocusTerminal);
+        assert!(
+            h.app.active_tab().expect("aba").saved.is_none(),
+            "{:?}",
+            h.notices
+        );
+        assert_eq!(h.app.mode(), Mode::Input);
+        h.wait_state(saved, AgentState::Idle);
+        let talk = h.app.active_talk().expect("conversa");
+        assert!(talk.is_live());
+        assert_eq!(talk.session, session, "{provider:?}");
+        assert_eq!(talk.entries, said, "{provider:?}: sem repetição");
+
+        // A conversa continua, e o que vem depois também é guardado.
+        h.send_prompt("de novo");
+        h.wait_state(saved, AgentState::Idle);
+        assert_eq!(h.entries().len(), 6, "{provider:?}");
+        let h = h.restart_chat();
+        assert_eq!(h.entries().len(), 6, "{provider:?}");
+    }
+}
+
+#[test]
+fn a_closed_chat_tab_does_not_come_back_and_its_conversation_is_not_kept() {
+    let mut h = Harness::persistent_chat();
+    let id = h.open_chat_agent(Provider::Codex, "Dev");
+    h.send_prompt("oi");
+    h.wait_state(id, AgentState::Idle);
+    let record = h
+        .app
+        .active_tab()
+        .and_then(|tab| tab.record())
+        .expect("registro");
+    assert!(h.other_store().talk(record).expect("ler").is_some());
+
+    h.app.apply(Action::CloseTab);
+    h.app.apply(Action::OverlayAccept);
+    assert!(h.app.active_tab().is_none(), "{:?}", h.notices);
+    assert_eq!(h.other_store().talk(record).expect("ler"), None);
+    let h = h.restart_chat();
+    assert!(h.app.active_tab().is_none());
+}

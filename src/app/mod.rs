@@ -559,6 +559,9 @@ pub struct App {
     limits: HashMap<usage::QueryKey, (Lookup<Vec<LimitGroup>>, Instant)>,
     /// O uso das assinaturas ([`crate::acp::usage`]), e quando foi pedido.
     subscriptions: Option<(Lookup<crate::acp::usage::Snapshot>, Instant)>,
+    /// A última leitura das assinaturas que chegou: é a que a barra de
+    /// contexto mostra, mesmo enquanto outra está em andamento.
+    plan_limits: Option<crate::acp::usage::Snapshot>,
     /// Quando ler os arquivos de sessão que ficaram para depois.
     usage_wake: Option<Instant>,
     /// Linha com que a biblioteca de comandos reabre depois do comando em
@@ -623,6 +626,7 @@ impl App {
             catalogs: HashMap::new(),
             limits: HashMap::new(),
             subscriptions: None,
+            plan_limits: None,
             usage_wake: None,
             palette_reopen: None,
             memory_found: memory::Search::default(),

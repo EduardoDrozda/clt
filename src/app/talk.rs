@@ -15,8 +15,10 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use unicode_width::UnicodeWidthChar;
 
+use super::persist::Past;
 use super::{App, Meter, Mode, NoticeLevel, Overlay, Tab, TabKind};
 use crate::acp::chat::{
     Choice, Command, Conversation, Detail, Event, Open, Setting, SettingKind, Sign, Stop,
@@ -72,6 +74,169 @@ pub enum Entry {
         text: String,
         error: bool,
     },
+}
+
+/// Partes guardadas de uma conversa: as últimas.
+pub const SAVED_ENTRIES: usize = 400;
+
+const CHOICES: [(Choice, &str); 4] = [
+    (Choice::AllowOnce, "allow_once"),
+    (Choice::AllowAlways, "allow_always"),
+    (Choice::Deny, "deny"),
+    (Choice::DenyAlways, "deny_always"),
+];
+
+fn choice_key(choice: Choice) -> &'static str {
+    CHOICES
+        .iter()
+        .find(|(known, _)| *known == choice)
+        .map_or("deny", |(_, key)| key)
+}
+
+fn choice_from(key: &Value) -> Option<Choice> {
+    let key = key.as_str()?;
+    CHOICES
+        .iter()
+        .find(|(_, known)| *known == key)
+        .map(|(choice, _)| *choice)
+}
+
+/// A conversa em texto (JSON), para ser guardada: as últimas
+/// [`SAVED_ENTRIES`] partes, como estão na tela.
+pub fn encode(entries: &[Entry]) -> String {
+    let from = entries.len().saturating_sub(SAVED_ENTRIES);
+    let items: Vec<Value> = entries[from..]
+        .iter()
+        .map(|entry| match entry {
+            Entry::User(text) => json!({"t": "user", "x": text}),
+            Entry::Agent(text) => json!({"t": "agent", "x": text}),
+            Entry::Thought(text) => json!({"t": "thought", "x": text}),
+            Entry::Tool {
+                id,
+                title,
+                status,
+                detail,
+            } => {
+                let detail: Vec<Value> = detail
+                    .iter()
+                    .map(|detail| match detail {
+                        Detail::Output(text) => json!({"out": text}),
+                        Detail::Diff { path, lines } => {
+                            let lines: Vec<Value> = lines
+                                .iter()
+                                .map(|(sign, text)| {
+                                    let sign = match sign {
+                                        Sign::Same => " ",
+                                        Sign::Added => "+",
+                                        Sign::Removed => "-",
+                                    };
+                                    json!([sign, text])
+                                })
+                                .collect();
+                            json!({"diff": path, "lines": lines})
+                        }
+                    })
+                    .collect();
+                let status = match status {
+                    ToolStatus::Pending => "pending",
+                    ToolStatus::Running => "running",
+                    ToolStatus::Done => "done",
+                    ToolStatus::Failed => "failed",
+                };
+                json!({"t": "tool", "id": id, "title": title, "status": status, "detail": detail})
+            }
+            Entry::Approval {
+                id,
+                title,
+                choices,
+                outcome,
+            } => {
+                let choices: Vec<&str> = choices.iter().copied().map(choice_key).collect();
+                let outcome = match outcome {
+                    Some(Outcome::Chose(choice)) => json!(choice_key(*choice)),
+                    Some(Outcome::Withdrawn) => json!("withdrawn"),
+                    None => Value::Null,
+                };
+                json!({"t": "ask", "id": id, "title": title, "choices": choices, "outcome": outcome})
+            }
+            Entry::Note { text, error } => json!({"t": "note", "x": text, "error": error}),
+        })
+        .collect();
+    Value::Array(items).to_string()
+}
+
+/// O contrário de [`encode`]. O que ficou pela metade quando a conversa
+/// foi guardada volta fechado: uma ferramenta em andamento volta como
+/// falha, e um pedido sem resposta, como retirado. Uma parte que esta
+/// versão não entende fica de fora; `None`: o texto não é uma conversa.
+pub fn decode(text: &str) -> Option<Vec<Entry>> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let text_of = |value: &Value| value.as_str().unwrap_or("").to_string();
+    let entries = value
+        .as_array()?
+        .iter()
+        .filter_map(|item| {
+            Some(match item["t"].as_str()? {
+                "user" => Entry::User(text_of(&item["x"])),
+                "agent" => Entry::Agent(text_of(&item["x"])),
+                "thought" => Entry::Thought(text_of(&item["x"])),
+                "tool" => {
+                    let detail = item["detail"]
+                        .as_array()
+                        .map_or(&[][..], Vec::as_slice)
+                        .iter()
+                        .filter_map(|detail| {
+                            if let Some(out) = detail["out"].as_str() {
+                                return Some(Detail::Output(out.to_string()));
+                            }
+                            let path = detail["diff"].as_str()?.to_string();
+                            let lines = detail["lines"]
+                                .as_array()?
+                                .iter()
+                                .filter_map(|line| {
+                                    let sign = match line[0].as_str()? {
+                                        "+" => Sign::Added,
+                                        "-" => Sign::Removed,
+                                        _ => Sign::Same,
+                                    };
+                                    Some((sign, line[1].as_str()?.to_string()))
+                                })
+                                .collect();
+                            Some(Detail::Diff { path, lines })
+                        })
+                        .collect();
+                    Entry::Tool {
+                        id: text_of(&item["id"]),
+                        title: text_of(&item["title"]),
+                        status: match item["status"].as_str() {
+                            Some("done") => ToolStatus::Done,
+                            _ => ToolStatus::Failed,
+                        },
+                        detail,
+                    }
+                }
+                "ask" => Entry::Approval {
+                    id: item["id"].as_u64()?,
+                    title: text_of(&item["title"]),
+                    choices: item["choices"]
+                        .as_array()
+                        .map_or(&[][..], Vec::as_slice)
+                        .iter()
+                        .filter_map(choice_from)
+                        .collect(),
+                    outcome: Some(
+                        choice_from(&item["outcome"]).map_or(Outcome::Withdrawn, Outcome::Chose),
+                    ),
+                },
+                "note" => Entry::Note {
+                    text: text_of(&item["x"]),
+                    error: item["error"] == true,
+                },
+                _ => return None,
+            })
+        })
+        .collect();
+    Some(entries)
 }
 
 /// Em que pé a conversa está.
@@ -200,6 +365,12 @@ pub struct Talk {
     asked_at: Option<Instant>,
     /// O usuário pediu o encerramento.
     stopping: bool,
+    /// A conversa foi retomada com o que o CLT guardou dela na tela: o
+    /// histórico que o agente repete ao abrir não é mostrado outra vez.
+    skip_replay: bool,
+    /// As partes da conversa como foram guardadas por último, para não
+    /// gravar de novo o que não mudou.
+    pub(super) stored: Option<usize>,
 }
 
 impl Talk {
@@ -222,7 +393,22 @@ impl Talk {
             queued: None,
             asked_at: None,
             stopping: false,
+            skip_replay: false,
+            stored: None,
         }
+    }
+
+    /// A conversa de uma aba guardada, como o CLT a mostrou da última vez:
+    /// sem processo, até ser retomada.
+    pub fn saved(entries: Vec<Entry>) -> Self {
+        let mut talk = Self::detached();
+        talk.stored = Some(entries.len());
+        talk.entries = entries;
+        talk.phase = Phase::Closed {
+            why: "conversa guardada".to_string(),
+            failed: false,
+        };
+        talk
     }
 
     fn send(&self, command: Command) {
@@ -371,8 +557,23 @@ impl Talk {
     /// Aplica um acontecimento da conversa. `shown`: o usuário está vendo
     /// esta aba.
     pub fn apply(&mut self, event: Event, shown: bool, now: Instant) {
+        // Numa conversa retomada, o que o agente manda antes de abrir é o
+        // histórico dela — que já está na tela, como o CLT o guardou.
+        if self.skip_replay
+            && !matches!(
+                event,
+                Event::Ready { .. }
+                    | Event::Closed(_)
+                    | Event::Settings(_)
+                    | Event::Commands(_)
+                    | Event::Usage { .. }
+            )
+        {
+            return;
+        }
         match event {
             Event::Ready { session, .. } => {
+                self.skip_replay = false;
                 self.session = Some(session);
                 self.phase = Phase::Idle;
                 if let Some(text) = self.queued.take() {
@@ -1183,21 +1384,30 @@ impl App {
     }
 
     /// Abre um agente do perfil `profile` como aba de chat.
-    pub(super) fn open_talk(
+    /// Abre o processo do agente do perfil `profile` para a aba de chat
+    /// `id`, no diretório do chat `index`. Com `resume`, pede a conversa
+    /// que o agente guardou com esse identificador. Devolve a conversa,
+    /// ainda fora de qualquer aba, e o que foi dito da memória do projeto.
+    fn connect_talk(
         &mut self,
         index: usize,
         profile: &Profile,
-        mode: LaunchMode,
-        focus: bool,
-    ) -> Result<TerminalId, String> {
+        resume: Option<String>,
+        id: TerminalId,
+    ) -> Result<(Talk, crate::agents::profile::MemoryNotice), String> {
         let settings = &profile.settings;
-        if mode != LaunchMode::New {
+        let mode = if resume.is_some() {
+            LaunchMode::Resume
+        } else {
+            LaunchMode::New
+        };
+        let cwd = self.chats[index].work_dir().to_path_buf();
+        if !cwd.is_dir() {
             return Err(format!(
-                "{}: retomar uma conversa ainda só vale para perfis do terminal",
-                settings.name
+                "o diretório de trabalho do chat não existe mais: {}",
+                crate::config::display_path(&cwd)
             ));
         }
-        let cwd = self.chats[index].work_dir().to_path_buf();
         // O aviso da memória do projeto, como no terminal: aqui ele vai
         // junto com o primeiro prompt, com o papel e as instruções.
         let project = self
@@ -1226,12 +1436,12 @@ impl App {
         // As variáveis do perfil vão junto; as de cobrança são recusadas
         // por quem abre o processo.
         found.env.extend(settings.env_vars().unwrap_or_default());
-        let id = self.manager.reserve();
         let events = self.talk_events.clone();
+        let resumed = resume.is_some();
         let conversation = Conversation::open(
             settings.provider,
             &found,
-            Open { cwd, resume: None },
+            Open { cwd, resume },
             move |event| {
                 let _ = events.send(TalkEvent { tab: id, event });
             },
@@ -1240,11 +1450,14 @@ impl App {
         tracing::info!(
             profile = %settings.name,
             provider = settings.provider.key(),
+            resumed,
             "abrindo agente no chat"
         );
         let mut talk = Talk::detached();
         talk.conversation = Some(conversation);
+        // Numa conversa retomada, o papel e as instruções já foram ditos.
         talk.preface = match (settings.instructions_text(), notice) {
+            _ if resumed => None,
             (Some(text), Some(notice)) => Some(format!("{text}\n\n{notice}")),
             (text, notice) => text.or(notice),
         };
@@ -1253,9 +1466,28 @@ impl App {
             (SettingKind::Effort, settings.effort.trim()),
         ]
         .into_iter()
-        .filter(|(_, value)| !value.is_empty())
+        .filter(|(_, value)| !value.is_empty() && !resumed)
         .map(|(kind, value)| (kind, value.to_string()))
         .collect();
+        Ok((talk, memory))
+    }
+
+    pub(super) fn open_talk(
+        &mut self,
+        index: usize,
+        profile: &Profile,
+        mode: LaunchMode,
+        focus: bool,
+    ) -> Result<TerminalId, String> {
+        let settings = &profile.settings;
+        if mode != LaunchMode::New {
+            return Err(format!(
+                "{}: no chat, uma conversa é retomada na aba dela (Enter na aba guardada)",
+                settings.name
+            ));
+        }
+        let id = self.manager.reserve();
+        let (talk, memory) = self.connect_talk(index, profile, None, id)?;
         self.talks.insert(id, talk);
 
         let tracking = Tracking::none("conversa pelo chat do CLT");
@@ -1286,7 +1518,112 @@ impl App {
             self.touch_selected_chat();
         }
         self.sync_focus();
+        // A aba fica guardada para a próxima vez, com a conversa dela.
+        self.record_opened(id, None);
+        self.save_talk(id, None);
+        self.save_arrangement(index);
         Ok(id)
+    }
+
+    /// Retoma, na aba `position` do chat `index`, a conversa de chat que
+    /// ela teve: abre o agente de novo e pede a ele a conversa pelo
+    /// identificador. O que o CLT guardou da conversa continua na tela.
+    /// Sem o identificador (o agente não chegou a informá-lo), abre uma
+    /// conversa nova, e diz isso.
+    pub(super) fn resume_talk(
+        &mut self,
+        index: usize,
+        position: usize,
+        profile: &Profile,
+        past: &Past,
+    ) -> Result<(), String> {
+        let Some(id) = self.chats[index].tabs.get(position).map(|tab| tab.terminal) else {
+            return Ok(());
+        };
+        let session = past.session.clone().filter(|_| past.session_whole);
+        let (mut talk, memory) = self.connect_talk(index, profile, session.clone(), id)?;
+        // O que estava na tela continua nela.
+        if let Some(old) = self.talks.remove(&id) {
+            talk.entries = old.entries;
+            talk.expanded = old.expanded;
+        }
+        let known = !talk.entries.is_empty();
+        match &session {
+            Some(_) => talk.skip_replay = known,
+            None if known => talk.note(
+                "o agente não tinha informado esta conversa: aberta uma nova (o que está acima \
+                 não está no contexto dele)",
+                false,
+            ),
+            None => {}
+        }
+        self.talks.insert(id, talk);
+
+        let mut tracking = Tracking::none("conversa pelo chat do CLT");
+        tracking.session = session.clone();
+        tracking.session_whole = session.is_some();
+        let mode = if session.is_some() {
+            LaunchMode::Resume
+        } else {
+            LaunchMode::New
+        };
+        let mut instance = AgentInstance::new(profile, mode, Timestamp::now(), tracking);
+        instance.memory = memory;
+        let settings = &profile.settings;
+        if let Some(tab) = self.chats[index].tabs.get_mut(position) {
+            tab.kind = TabKind::Agent(settings.provider);
+            tab.agent = Some(instance);
+            tab.saved = None;
+            tab.stopped = false;
+            tab.unseen = false;
+            tab.meter = Meter::default();
+            tab.state = AgentState::Starting;
+        }
+        self.mode = Mode::Input;
+        self.overlay = Overlay::None;
+        self.sync_focus();
+        self.touch_selected_chat();
+        // A execução anterior fica na história e a nova toma o lugar dela;
+        // a conversa guardada passa para a nova.
+        self.record_opened(id, past.record);
+        self.save_talk(id, past.record);
+        self.save_arrangement(index);
+        Ok(())
+    }
+
+    /// Guarda a conversa da aba de chat `id`, como está na tela. `from`: a
+    /// execução de que ela veio, quando acaba de ser retomada. Uma falha
+    /// do banco não atrapalha a conversa: fica no log.
+    pub(super) fn save_talk(&mut self, id: TerminalId, from: Option<crate::agents::InstanceId>) {
+        let Some(record) = self.find_tab(id).and_then(|(_, tab)| tab.record()) else {
+            return;
+        };
+        let Some(talk) = self.talks.get(&id) else {
+            return;
+        };
+        let text = encode(&talk.entries);
+        match self.store.save_talk(record, &text, from, Timestamp::now()) {
+            Ok(()) => {
+                if let Some(talk) = self.talks.get_mut(&id) {
+                    talk.stored = Some(talk.entries.len());
+                }
+            }
+            Err(error) => tracing::warn!(%error, "conversa não guardada"),
+        }
+    }
+
+    /// Guarda as conversas de chat abertas (na saída do CLT).
+    pub(super) fn save_talks(&mut self) {
+        let live: Vec<TerminalId> = self.talks.keys().copied().collect();
+        for id in live {
+            // Uma aba guardada que não foi retomada já está no banco.
+            if self
+                .find_tab(id)
+                .is_some_and(|(_, tab)| tab.saved.is_none())
+            {
+                self.save_talk(id, None);
+            }
+        }
     }
 
     /// Um acontecimento de uma conversa chegou. Devolve se a tela mudou.
@@ -1297,7 +1634,37 @@ impl App {
         let Some(talk) = self.talks.get_mut(&id) else {
             return false;
         };
+        let was_working = talk.phase == Phase::Working;
+        let was_opening = talk.phase == Phase::Opening;
         talk.apply(incoming.event, shown, Instant::now());
+        let rested = was_working && talk.phase != Phase::Working;
+        let opened = was_opening && talk.phase == Phase::Idle;
+        let session = talk.session.clone();
+        // O identificador que o agente deu à conversa é o que permite
+        // retomá-la: fica na aba e vai para o banco assim que aparece.
+        let new_session = self.mark_tab(id, |tab| {
+            let Some(agent) = tab.agent.as_mut() else {
+                return false;
+            };
+            if session.is_none() || agent.tracking.session == session {
+                return false;
+            }
+            agent.tracking.session = session.clone();
+            agent.tracking.session_whole = true;
+            true
+        });
+        if new_session {
+            self.save_seen(id, true);
+        }
+        // A conversa é guardada quando um turno termina, não a cada pedaço.
+        if rested {
+            self.save_talk(id, None);
+        }
+        // Os limites da assinatura, para a barra de contexto: lidos quando
+        // a conversa abre e ao fim de um turno, se a leitura já é velha.
+        if opened || rested {
+            self.want_plan_limits();
+        }
         self.talk_changed(id);
         true
     }
@@ -1784,6 +2151,114 @@ mod tests {
         assert_eq!(tones[said + 1], Tone::Blank);
         assert!(matches!(tones[said + 2], Tone::Tool(_)), "{texts:?}");
         assert_eq!(tones[done - 1], Tone::Blank);
+    }
+
+    #[test]
+    fn a_conversation_is_saved_as_text_and_comes_back_closed() {
+        let entries = vec![
+            Entry::User("edite".into()),
+            Entry::Thought("pensando".into()),
+            Entry::Tool {
+                id: "t1".into(),
+                title: "Editar a.rs".into(),
+                status: ToolStatus::Done,
+                detail: vec![
+                    Detail::Output("ok\nfeito".into()),
+                    Detail::Diff {
+                        path: "a.rs".into(),
+                        lines: vec![
+                            (Sign::Same, "fn a() {".into()),
+                            (Sign::Removed, "    1".into()),
+                            (Sign::Added, "    2".into()),
+                        ],
+                    },
+                ],
+            },
+            Entry::Approval {
+                id: 7,
+                title: "rm x".into(),
+                choices: vec![Choice::AllowOnce, Choice::Deny],
+                outcome: Some(Outcome::Chose(Choice::Deny)),
+            },
+            Entry::Agent("pronto — \"aspas\" e ✓".into()),
+            Entry::Note {
+                text: "interrompido".into(),
+                error: true,
+            },
+        ];
+        assert_eq!(decode(&encode(&entries)), Some(entries.clone()));
+
+        // O que ficou pela metade volta fechado.
+        let open = vec![
+            Entry::Tool {
+                id: "t2".into(),
+                title: "cargo test".into(),
+                status: ToolStatus::Running,
+                detail: Vec::new(),
+            },
+            Entry::Approval {
+                id: 8,
+                title: "rm y".into(),
+                choices: vec![Choice::AllowOnce],
+                outcome: None,
+            },
+        ];
+        let back = decode(&encode(&open)).expect("conversa");
+        assert!(matches!(
+            back[0],
+            Entry::Tool {
+                status: ToolStatus::Failed,
+                ..
+            }
+        ));
+        assert!(matches!(
+            back[1],
+            Entry::Approval {
+                outcome: Some(Outcome::Withdrawn),
+                ..
+            }
+        ));
+
+        // Só as últimas partes são guardadas; o que não é uma conversa não
+        // vira uma, e uma parte desconhecida fica de fora.
+        let long: Vec<Entry> = (0..SAVED_ENTRIES + 5)
+            .map(|n| Entry::User(n.to_string()))
+            .collect();
+        let kept = decode(&encode(&long)).expect("conversa");
+        assert_eq!(kept.len(), SAVED_ENTRIES);
+        assert_eq!(kept[0], Entry::User("5".into()));
+        assert_eq!(decode("não é json"), None);
+        assert_eq!(decode("{}"), None);
+        assert_eq!(
+            decode(r#"[{"t":"novidade"},{"t":"user","x":"oi"}]"#),
+            Some(vec![Entry::User("oi".into())])
+        );
+    }
+
+    #[test]
+    fn a_resumed_conversation_does_not_show_its_history_twice() {
+        let mut talk = Talk::saved(vec![Entry::User("oi".into()), Entry::Agent("olá".into())]);
+        assert!(!talk.is_live());
+        assert_eq!(talk.state(), AgentState::Stopped);
+        // Retomada: o agente repete o histórico antes de abrir.
+        talk.phase = Phase::Opening;
+        talk.skip_replay = true;
+        talk.apply(Event::User("oi".into()), true, now());
+        talk.apply(Event::Message("olá".into()), true, now());
+        assert_eq!(talk.entries.len(), 2);
+        talk.apply(
+            Event::Ready {
+                session: "s1".into(),
+                restored: true,
+            },
+            true,
+            now(),
+        );
+        // Aberta: o que vem agora é conversa nova.
+        talk.apply(Event::User("e agora?".into()), true, now());
+        talk.apply(Event::Message("continuando".into()), true, now());
+        assert_eq!(talk.entries.len(), 4);
+        assert_eq!(talk.session.as_deref(), Some("s1"));
     }
 
     #[test]

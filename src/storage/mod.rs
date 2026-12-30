@@ -32,7 +32,7 @@ use crate::chats::{Chat, ChatId};
 use crate::sessions::{Session, SessionId, Timestamp};
 
 /// Versão do esquema que este código conhece (`PRAGMA user_version`).
-const SCHEMA_VERSION: i32 = 7;
+const SCHEMA_VERSION: i32 = 8;
 
 /// `AUTOINCREMENT` garante que um número nunca volta a ser usado, mesmo
 /// depois de a linha de maior número ser apagada. Os instantes são guardados
@@ -191,6 +191,18 @@ ALTER TABLE profiles ADD COLUMN interface TEXT NOT NULL DEFAULT 'terminal';
 /// ([ADR-119](../../docs/DECISIONS.md#adr-119)).
 const SCHEMA_V7: &str = "
 UPDATE profiles SET interface = 'chat';
+";
+
+/// Esquema 8: a conversa de uma aba de chat, como o CLT a mostrou, para
+/// voltar à tela ao reabrir ([ADR-127](../../docs/DECISIONS.md#adr-127)).
+/// Ter uma linha aqui é o que diz que a execução é de uma aba de chat. A
+/// conversa some com a execução (`ON DELETE CASCADE`).
+const SCHEMA_V8: &str = "
+CREATE TABLE talks (
+    instance_id INTEGER PRIMARY KEY REFERENCES instances(id) ON DELETE CASCADE,
+    entries     TEXT    NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
 ";
 
 /// Tempo de espera por outra instância do CLT que esteja gravando.
@@ -377,6 +389,9 @@ impl Store {
             }
             if found < 7 {
                 tx.execute_batch(SCHEMA_V7)?;
+            }
+            if found < 8 {
+                tx.execute_batch(SCHEMA_V8)?;
             }
             if found < SCHEMA_VERSION {
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -796,6 +811,51 @@ impl Store {
     /// e fica só na história do chat.
     pub fn close_instance(&mut self, id: InstanceId, at: Timestamp) -> Result<(), StoreError> {
         close(&self.conn, id, at)
+    }
+
+    /// Guarda a conversa da aba de chat da execução `id`, no lugar da que
+    /// houver. Com `from`, a conversa era a da execução `from` (retomada na
+    /// mesma aba): a cópia antiga é apagada na mesma gravação.
+    pub fn save_talk(
+        &mut self,
+        id: InstanceId,
+        entries: &str,
+        from: Option<InstanceId>,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(old) = from.filter(|old| *old != id) {
+            tx.execute("DELETE FROM talks WHERE instance_id = ?1", params![old.0])?;
+        }
+        tx.execute(
+            "INSERT INTO talks (instance_id, entries, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(instance_id) DO UPDATE SET entries = ?2, updated_at = ?3",
+            params![id.0, entries, at.0],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Apaga a conversa guardada da execução `id` (a aba foi fechada).
+    pub fn drop_talk(&mut self, id: InstanceId) -> Result<(), StoreError> {
+        self.conn
+            .execute("DELETE FROM talks WHERE instance_id = ?1", params![id.0])?;
+        Ok(())
+    }
+
+    /// A conversa guardada da execução `id`. `None`: ela não é de uma aba
+    /// de chat.
+    pub fn talk(&self, id: InstanceId) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT entries FROM talks WHERE instance_id = ?1",
+                params![id.0],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     /// A aba da execução continua guardada (ninguém a fechou nem retomou)?
@@ -2985,5 +3045,50 @@ mod tests {
         assert_eq!(store.prompts(chats[0].id, 10).unwrap(), ["oi"]);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_conversation_of_a_chat_tab_is_kept_with_its_instance() {
+        let mut store = Store::open_in_memory().unwrap();
+        // Uma execução qualquer, direto no banco, para ter a quem pertencer.
+        store
+            .conn
+            .execute_batch(
+                "INSERT INTO sessions (id, project_dir, created_at, updated_at)
+                     VALUES (1, '/p', 0, 0);",
+            )
+            .ok();
+        let chat: Option<i64> = store
+            .conn
+            .query_row("SELECT id FROM chats LIMIT 1", [], |row| row.get(0))
+            .optional()
+            .unwrap();
+        let Some(chat) = chat else {
+            // Sem chat neste banco vazio, só a ausência é conferida.
+            assert_eq!(store.talk(InstanceId(1)).unwrap(), None);
+            return;
+        };
+        store
+            .conn
+            .execute(
+                "INSERT INTO instances (id, chat_id, profile_id, profile_name, provider, label,
+                     mode, started_at) VALUES (10, ?1, 1, 'p', 'codex', 'l', 'new', 0),
+                     (11, ?1, 1, 'p', 'codex', 'l', 'new', 0)",
+                params![chat],
+            )
+            .unwrap();
+        let (old, new) = (InstanceId(10), InstanceId(11));
+        assert_eq!(store.talk(old).unwrap(), None);
+        store.save_talk(old, "[1]", None, Timestamp(1)).unwrap();
+        store.save_talk(old, "[2]", None, Timestamp(2)).unwrap();
+        assert_eq!(store.talk(old).unwrap().as_deref(), Some("[2]"));
+        // Retomada: a conversa passa para a execução nova.
+        store
+            .save_talk(new, "[3]", Some(old), Timestamp(3))
+            .unwrap();
+        assert_eq!(store.talk(old).unwrap(), None);
+        assert_eq!(store.talk(new).unwrap().as_deref(), Some("[3]"));
+        store.drop_talk(new).unwrap();
+        assert_eq!(store.talk(new).unwrap(), None);
     }
 }

@@ -942,8 +942,13 @@ alternativa.
   ([ADR-117](DECISIONS.md#adr-117)): o perfil é aplicado ao abrir; `/model`
   e `/effort` valem já, na conversa; `/mode` troca o modo, só a pedido; a
   barra de contexto mostra os três.
-- **V2.5 — Restauração e uso.** Retomar conversas por `session/load`;
-  os limites do monitor na barra de contexto, em amarelo perto do fim.
+- **V2.5 — Restauração e uso · feita**
+  ([ADR-127](DECISIONS.md#adr-127)): a conversa de uma aba de chat é
+  guardada e volta à tela ao reabrir o CLT, retomada na mesma aba pelo
+  identificador dela; a barra de contexto mostra os limites da assinatura,
+  em âmbar perto do fim. O uso do Claude Code sem adaptador veio junto
+  ([ADR-125](DECISIONS.md#adr-125)). Conferida com os agentes simulados;
+  com os agentes reais, ainda não.
 
 Sem Node ([ADR-113](DECISIONS.md#adr-113)): a conversa com o Codex vai
 pelo servidor do próprio CLI (`codex app-server`), e a dos outros dois por

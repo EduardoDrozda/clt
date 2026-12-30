@@ -35,6 +35,11 @@ use crate::terminal::{Terminal, TerminalEvent, TerminalId};
 pub const SESSION_READ_GAP: Duration = Duration::from_secs(2);
 /// Por quanto tempo uma resposta sobre limites da conta é reaproveitada.
 const LIMITS_FRESH: Duration = Duration::from_secs(60);
+/// Por quanto tempo os limites da barra de contexto valem: ao fim de um
+/// turno, só uma leitura mais velha do que isto é refeita.
+const BAR_LIMITS_FRESH: Duration = Duration::from_secs(300);
+/// Quantos limites cabem na barra de contexto.
+const BAR_LIMITS: usize = 3;
 /// Largura em que os textos da janela de uso são quebrados.
 const TEXT_WIDTH: usize = 70;
 
@@ -494,6 +499,61 @@ impl App {
         }
     }
 
+    /// Pede os limites das assinaturas para a barra de contexto, se a
+    /// última leitura já tem alguns minutos. É chamado quando uma conversa
+    /// de chat abre e quando um turno termina — nunca por relógio.
+    pub(super) fn want_plan_limits(&mut self) {
+        if self
+            .subscriptions
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() < BAR_LIMITS_FRESH)
+        {
+            return;
+        }
+        self.want_subscriptions();
+    }
+
+    /// Os limites da assinatura de `provider` na última leitura, para a
+    /// barra de contexto: um nome curto, quanto foi usado (em milésimos) e
+    /// o nível. Vazio: nada foi lido, ou o agente não informou.
+    pub fn plan_limits(&self, provider: Provider) -> Vec<(String, u16, Level)> {
+        let Some(agent) = self.plan_limits.as_ref().and_then(|snapshot| {
+            snapshot
+                .agents
+                .iter()
+                .find(|agent| agent.provider == provider)
+        }) else {
+            return Vec::new();
+        };
+        agent
+            .windows
+            .iter()
+            .filter_map(|window| {
+                let used = window.used_permille?;
+                let kind = if window.label.contains("5 h") {
+                    "5h".to_string()
+                } else if window.label.contains("semanal") {
+                    "sem".to_string()
+                } else {
+                    window.label.chars().take(12).collect()
+                };
+                // O grupo só entra quando distingue (o limite de um modelo).
+                let group = window.group.trim();
+                let general = group.is_empty()
+                    || group == "Plano"
+                    || group.eq_ignore_ascii_case(provider.key());
+                let name = if general {
+                    kind
+                } else {
+                    let group: String = group.chars().take(10).collect();
+                    format!("{group} {kind}")
+                };
+                Some((name, used, Level::of(Some(used))))
+            })
+            .take(BAR_LIMITS)
+            .collect()
+    }
+
     /// As assinaturas na janela de uso: uma barra por limite.
     fn subscription_lines(&self, lines: &mut Vec<InfoLine>) {
         lines.push(InfoLine::Heading("Assinaturas".to_string()));
@@ -597,6 +657,7 @@ impl App {
         let picked = self.palette_picked();
         let key = match (key, answer) {
             (_, Answer::Subscriptions(snapshot)) => {
+                self.plan_limits = Some((*snapshot).clone());
                 self.subscriptions = Some((Lookup::Ready(*snapshot), Instant::now()));
                 self.refresh_usage_window();
                 return true;

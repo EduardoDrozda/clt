@@ -10,7 +10,8 @@ use ratatui::widgets::Paragraph;
 use super::indicator;
 use super::theme::{self, Theme};
 use super::view::{SEPARATOR, UNAVAILABLE, ViewState};
-use crate::agents::{AgentState, Source};
+use crate::acp::usage::Level;
+use crate::agents::{AgentState, Provider, Source};
 use crate::app::{self, App, TabKind};
 
 pub fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, state: &ViewState) {
@@ -221,6 +222,28 @@ fn talk_bar(
             spans.push(Span::styled(format!(" de {} mil", window / 1000), bar));
         }
         _ => spans.push(Span::styled(UNAVAILABLE, bar)),
+    }
+    // Os limites da assinatura, da última leitura (sem leitura, nada).
+    let limits = app.plan_limits(
+        tab.agent
+            .as_ref()
+            .map_or(Provider::Codex, |agent| agent.provider),
+    );
+    if tab.agent.is_some() && !limits.is_empty() {
+        spans.push(separator());
+        spans.push(Span::styled("Uso: ", bar));
+        for (index, (name, used, level)) in limits.iter().enumerate() {
+            if index > 0 {
+                spans.push(Span::styled(" · ", bar));
+            }
+            let color = match level {
+                Level::Critical => theme::RED,
+                Level::Warn => theme::ORANGE,
+                Level::Ok => theme::TEXT,
+            };
+            spans.push(Span::styled(format!("{name} "), bar));
+            spans.push(Span::styled(format!("{}%", used / 10), on(color)));
+        }
     }
     // O que vale na conversa, como o agente o chama.
     let short = |text: &str| -> String { text.chars().take(24).collect() };

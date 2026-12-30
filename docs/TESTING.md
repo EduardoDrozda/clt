@@ -212,6 +212,15 @@ uma específica), sem compilar; soma errada ou ausente não instala nada; sem
 binário, baixa o código e compila; `--from-source`; versões malformadas são
 recusadas.
 
+Com a V2.5 ([ADR-127](DECISIONS.md#adr-127)): **915 ao todo**. De unidade:
+a conversa em texto e de volta (com o que ficou pela metade fechado, o
+corte e o que não é conversa); o histórico repetido não é mostrado duas
+vezes. Do banco: a conversa de uma execução, a passagem para a execução
+que a retoma e a remoção. De aplicação, com os três agentes simulados:
+conversar, fechar o CLT, reabrir com a conversa na tela, retomar sem
+repetição e continuar; uma aba fechada não volta e a cópia é apagada. De
+tela: os limites da assinatura na barra de contexto.
+
 - unidade: cada tema troca as onze cores, nenhum tem branco, as cores de
   um tema são diferentes entre si, e o que não é da interface passa como
   veio;
