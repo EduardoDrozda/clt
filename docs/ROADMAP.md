@@ -947,8 +947,8 @@ alternativa.
   guardada e volta à tela ao reabrir o CLT, retomada na mesma aba pelo
   identificador dela; a barra de contexto mostra os limites da assinatura,
   em âmbar perto do fim. O uso do Claude Code sem adaptador veio junto
-  ([ADR-125](DECISIONS.md#adr-125)). Conferida com os agentes simulados;
-  com os agentes reais, ainda não.
+  ([ADR-125](DECISIONS.md#adr-125)). Conferida com os agentes simulados
+  e com os três reais.
 
 Sem Node ([ADR-113](DECISIONS.md#adr-113)): a conversa com o Codex vai
 pelo servidor do próprio CLI (`codex app-server`), e a dos outros dois por

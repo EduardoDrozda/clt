@@ -930,7 +930,7 @@ pub(super) struct Past {
     pub(super) record: Option<InstanceId>,
     /// A aba é guardada (não tem terminal).
     saved: bool,
-    profile: ProfileId,
+    pub(super) profile: ProfileId,
     profile_name: String,
     provider: Provider,
     label: String,
@@ -939,7 +939,7 @@ pub(super) struct Past {
 }
 
 impl Past {
-    fn of(tab: &Tab) -> Option<Self> {
+    pub(super) fn of(tab: &Tab) -> Option<Self> {
         let agent = tab.agent.as_ref()?;
         Some(Self {
             record: agent.record,

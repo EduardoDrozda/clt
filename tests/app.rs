@@ -10046,11 +10046,17 @@ impl Harness {
     }
 
     /// Fecha o CLT e abre outro sobre o mesmo banco, com os mesmos agentes.
-    fn restart_chat(mut self) -> Self {
+    fn restart_chat(self) -> Self {
+        self.restart_chat_after(|_| {})
+    }
+
+    /// Como [`Self::restart_chat`]; `between` mexe no banco com o CLT fechado.
+    fn restart_chat_after(mut self, between: impl FnOnce(&std::path::Path)) -> Self {
         let db = self.db.clone().expect("um banco em arquivo");
         self.app.shutdown();
         let (dir, home) = (self.dir.clone(), self.home.clone());
         drop(self);
+        between(&db);
         Self::build_at(
             Store::open(&db).expect("reabrir o banco"),
             dir,
@@ -10130,4 +10136,48 @@ fn a_closed_chat_tab_does_not_come_back_and_its_conversation_is_not_kept() {
     assert_eq!(h.other_store().talk(record).expect("ler"), None);
     let h = h.restart_chat();
     assert!(h.app.active_tab().is_none());
+}
+
+#[test]
+fn a_conversation_the_agent_no_longer_has_gives_way_to_a_new_one() {
+    for provider in [Provider::Codex, Provider::Antigravity] {
+        let mut h = Harness::persistent_chat();
+        let id = h.open_chat_agent(provider, "Dev");
+        h.send_prompt("oi");
+        h.wait_state(id, AgentState::Idle);
+        let record = h
+            .app
+            .active_tab()
+            .and_then(|tab| tab.record())
+            .expect("registro");
+        // Como se o agente não tivesse guardado a conversa: o identificador
+        // que ficou no banco não é o de nenhuma que ele conheça.
+        let mut h = h.restart_chat_after(|db| {
+            let conn = rusqlite::Connection::open(db).expect("abrir");
+            conn.execute(
+                "UPDATE instances SET session = 'conversa-que-sumiu' WHERE id = ?1",
+                rusqlite::params![record.0],
+            )
+            .expect("trocar");
+        });
+        let saved = h.app.active_tab().expect("aba").terminal;
+        assert_eq!(h.entries().len(), 3);
+        h.app.apply(Action::FocusNavigation);
+        h.app.apply(Action::FocusTerminal);
+        // O agente recusa a conversa pedida; no lugar abre uma nova, e a
+        // conversa diz que o que está acima não está no contexto dele.
+        h.wait_state(saved, AgentState::Idle);
+        let talk = h.app.active_talk().expect("conversa");
+        assert!(talk.is_live(), "{provider:?}");
+        assert_ne!(talk.session.as_deref(), Some("conversa-que-sumiu"));
+        let entries = h.entries();
+        assert_eq!(entries.len(), 4, "{provider:?}: {entries:?}");
+        assert!(
+            matches!(&entries[3], Entry::Note { text, .. } if text.contains("aberta uma nova")),
+            "{entries:?}"
+        );
+        h.send_prompt("segue");
+        h.wait_state(saved, AgentState::Idle);
+        assert_eq!(h.entries().len(), 7, "{provider:?}");
+    }
 }

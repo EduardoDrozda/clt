@@ -212,7 +212,8 @@ uma específica), sem compilar; soma errada ou ausente não instala nada; sem
 binário, baixa o código e compila; `--from-source`; versões malformadas são
 recusadas.
 
-Com a V2.5 ([ADR-127](DECISIONS.md#adr-127)): **915 ao todo**. De unidade:
+Com a V2.5 ([ADR-127](DECISIONS.md#adr-127)): **916 ao todo**
+(com a conversa que o agente não tem mais, que dá lugar a uma nova). De unidade:
 a conversa em texto e de volta (com o que ficou pela metade fechado, o
 corte e o que não é conversa); o histórico repetido não é mostrado duas
 vezes. Do banco: a conversa de uma execução, a passagem para a execução

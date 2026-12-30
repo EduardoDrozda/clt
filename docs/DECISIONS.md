@@ -6173,9 +6173,11 @@ conversa da tela. E os limites das assinaturas só apareciam na janela
   cópia do CLT, que é igual nos três agentes e tem os diffs e as
   aprovações. O papel e as instruções do perfil não são reenviados, e o
   modelo e o esforço ficam como a conversa os tinha.
-- **Sem identificador** (o agente não chegou a informá-lo), abre uma
-  conversa nova e o CLT diz, na conversa, que o que está acima não está no
-  contexto do agente.
+- **Sem identificador** (o agente não chegou a informá-lo), ou quando **o
+  agente não tem mais a conversa** (o Codex e o Claude Code não gravam uma
+  conversa sem nenhuma mensagem), abre uma conversa nova na mesma aba, uma
+  vez só; se havia algo na tela, o CLT diz que o que está acima não está
+  no contexto do agente.
 - **Fechar a aba apaga a cópia do CLT.** A conversa continua com o CLI,
   como sempre.
 
@@ -6195,5 +6197,11 @@ prompts: o que uma ferramenta imprimiu vai junto. O tamanho do contexto e
 os tokens não são guardados (voltam quando o agente os informa). Se o
 agente não aceita mais o identificador, a aba mostra o erro e a conversa
 guardada fica só para leitura. A leitura dos limites consulta os três
-agentes de uma vez, não só o da aba. Tudo isto foi conferido com os
-agentes simulados (inclusive na tela); com os agentes reais, não.
+agentes de uma vez, não só o da aba.
+
+**Conferência.** Com os agentes simulados, nos testes e na tela. Com os
+três agentes reais, em 2026-12-29: um prompt curto, fechar o CLT, reabrir
+(a conversa voltou à tela e foi retomada sozinha) e um segundo prompt
+sobre o primeiro, respondido certo pelos três. A aba fechada antes da
+primeira mensagem foi conferida com o Codex e o Claude Code reais, sem
+prompt — foi ela que mostrou o erro de retomada corrigido acima.

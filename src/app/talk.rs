@@ -371,6 +371,9 @@ pub struct Talk {
     /// As partes da conversa como foram guardadas por último, para não
     /// gravar de novo o que não mudou.
     pub(super) stored: Option<usize>,
+    /// A conversa foi pedida ao agente pelo identificador: se ele não a
+    /// tiver mais, abre-se uma nova no lugar.
+    resumed: bool,
 }
 
 impl Talk {
@@ -395,6 +398,7 @@ impl Talk {
             stopping: false,
             skip_replay: false,
             stored: None,
+            resumed: false,
         }
     }
 
@@ -1549,9 +1553,12 @@ impl App {
         }
         let known = !talk.entries.is_empty();
         match &session {
-            Some(_) => talk.skip_replay = known,
+            Some(_) => {
+                talk.skip_replay = known;
+                talk.resumed = true;
+            }
             None if known => talk.note(
-                "o agente não tinha informado esta conversa: aberta uma nova (o que está acima \
+                "o agente não tem esta conversa guardada: aberta uma nova (o que está acima \
                  não está no contexto dele)",
                 false,
             ),
@@ -1589,6 +1596,39 @@ impl App {
         self.save_talk(id, past.record);
         self.save_arrangement(index);
         Ok(())
+    }
+
+    /// Abre uma conversa nova na aba `id`, cuja conversa o agente não
+    /// conseguiu retomar. Devolve se abriu.
+    fn reopen_fresh(&mut self, id: TerminalId) -> bool {
+        let Some((index, position)) = self.chats.iter().enumerate().find_map(|(at, chat)| {
+            let position = chat.tabs.iter().position(|tab| tab.terminal == id)?;
+            Some((at, position))
+        }) else {
+            return false;
+        };
+        let Some(mut past) = Past::of(&self.chats[index].tabs[position]) else {
+            return false;
+        };
+        let Some(profile) = self.profile(past.profile).cloned() else {
+            return false;
+        };
+        // Sem identificador: a próxima abertura é de uma conversa nova.
+        past.session = None;
+        let mode = self.mode;
+        match self.resume_talk(index, position, &profile, &past) {
+            Ok(()) => {
+                // Quem navegava continua navegando.
+                if mode != Mode::Terminal {
+                    self.set_mode(mode);
+                }
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "conversa nova não aberta no lugar da que se perdeu");
+                false
+            }
+        }
     }
 
     /// Guarda a conversa da aba de chat `id`, como está na tela. `from`: a
@@ -1639,7 +1679,15 @@ impl App {
         talk.apply(incoming.event, shown, Instant::now());
         let rested = was_working && talk.phase != Phase::Working;
         let opened = was_opening && talk.phase == Phase::Idle;
+        // O agente não tem mais a conversa pedida (sem nenhuma mensagem, o
+        // Codex e o Claude Code não a gravam): abre-se uma nova no lugar,
+        // uma vez só.
+        let lost =
+            was_opening && talk.resumed && matches!(talk.phase, Phase::Closed { failed: true, .. });
         let session = talk.session.clone();
+        if lost && self.reopen_fresh(id) {
+            return true;
+        }
         // O identificador que o agente deu à conversa é o que permite
         // retomá-la: fica na aba e vai para o banco assim que aparece.
         let new_session = self.mark_tab(id, |tab| {
